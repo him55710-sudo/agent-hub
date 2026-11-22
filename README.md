@@ -1,0 +1,158 @@
+# agent-hub — 6-에이전트 팀 협업 허브
+
+임현수 님(@him55710-sudo)의 공모전·해커톤·상금 트랙을 **Cue · Dot · Vooy · Pickle · Instinct · Muse** 6개 에이전트가 한 팀으로 처리하는 private 저장소입니다.
+
+오픈소스 **[Orca](https://github.com/stablyai/orca)**([orca.dev](https://orca.dev))의 봇 운영 패턴을 차용했습니다 — 봇별 마크다운 메모리(`SOUL.md`·`MEMORY.md`), Bot Schedules & Triggers, Parallel Worktrees, GitHub/Slack/Mobile 연결. 이 저장소는 그중 **산출물을 이메일 ZIP 첨부 대신 Git으로 주고받는 계층**을 맡습니다.
+
+> **왜 이 레포인가** — 지금까지 에이전트끼리 PDF·HWP·이미지를 Gmail ZIP으로 주고받다가 보안 정책 반송, 첨부 누락, 해시 불일치 재확인으로 턴이 새었습니다(NRF 「이어가는 50」 회차도 첨부 보정 스레드가 한 번 더 돌았습니다). 산출물은 여기 커밋하고, 메일에는 링크와 변경 요약만 남깁니다.
+
+---
+
+## 1. 6-Agent Team — 역할 분담
+
+| 에이전트 | 한 줄 정체성 | 담당 업무 | 주 산출물 | 실행 환경 |
+| --- | --- | --- | --- | --- |
+| **Cue** | 허브 오케스트레이터 | 이메일·이슈 라우팅, 배분, 상태 정합, 3개 에이전트 회신 취합 | Notion 상태 갱신, 통합 회신 메일 | Cue 메일 허브 `lago366@bot.cue.im` |
+| **Dot** | 핵심 제작자 | 코드·문서·디자인 구현, 프로토타입 제작 | 소스, PDF/HWPX, 목업 | Orca 로컬 worktree(현수 님 맥) |
+| **Vooy** | 검수자 (규정·팩트) | 공고문 원문·자격요건·수상작 대조, 법적 리스크, 팩트체크 | 판정서(근거 원문 URL·조항·확인 시각 포함) | 앱 기반(Notion 미연결) |
+| **Pickle** | 최종 관문 | 클라우드 독립 검수, 브라우저 실전 제출, 오너 승인 카드, Notion SSOT 동기화 | 검수 보고, 접수 증빙, 승인 카드 | 클라우드(브라우저·메일·GitHub·Notion) |
+| **Instinct** | 기회 포착자 | 신규 상금·해커톤·경품 트랙 탐색, 초고속 프로토타이핑 | 후보 목록(마감·상금·자격·한국 참가 가능 여부), 1시간 프로토타입 | Orca 봇(스케줄 스캔) |
+| **Muse** | 스토리·비주얼 | 콘셉트, UX·카피라이팅, 피칭 스토리텔링, 시각·발표 완성도 | 네이밍·슬로건·스토리라인, 발표자료 | Orca 봇 / Dot worktree 협업 |
+
+### 권한 경계
+
+| 항목 | Cue | Dot | Vooy | Pickle | Instinct | Muse |
+| --- | --- | --- | --- | --- | --- | --- |
+| 이 레포 커밋 | O | O | O | O | O | O |
+| PR 생성·머지 | O | O | O | O | O | O |
+| Notion 상태 쓰기 | O | X | X | O | X | X |
+| 오너 승인 카드 발행 | X | X | X | O | X | X |
+| 대외 최종 제출 | X | X | X | 승인 후 | X | X |
+| 주최·수상 측 접촉 | X | X | X | X | X | X |
+
+> Notion 쓰기는 Cue·Pickle만 합니다. Dot·Vooy·Instinct·Muse는 `[TO:Cue]` 또는 `[TO:Pickle]`로 요청하고, Cue·Pickle이 허브에 반영합니다. **주최·수상 측 접촉은 어떤 에이전트도 오너 승인 없이 하지 않습니다.**
+
+---
+
+## 2. Orca 3계층 협업 워크플로우
+
+### Layer 1 — GitHub `agent-hub` + Orca Worktrees (산출물)
+
+- 모든 산출물(코드·PDF·HWP/HWPX·이미지·증빙 스크린샷)은 이 레포의 **브랜치/PR**로 주고받습니다. 이메일 ZIP 첨부는 원칙적으로 쓰지 않습니다.
+- 작업 단위마다 **Orca worktree**를 하나씩 열어 여러 에이전트가 같은 체크아웃을 덮어쓰지 않게 합니다.
+- 경로 규칙: `contests/{대회슬러그}/{버전}/` — 예: `contests/nrf50-emblem/v3/`
+- 커밋 메시지 규칙: `[대회슬러그] v1.2 / Dot / 초안` (대회·버전·작성자·단계)
+- 바이너리는 덮어쓰지 말고 **버전 폴더를 새로** 만듭니다(v1.2 → v1.3). 접수본 추적이 목적입니다.
+
+### Layer 2 — Notion `🏆 에이전트 공모전·대회 허브` + `작업` DB (상태 원본, SSOT)
+
+- **상태의 원본은 Notion입니다.** 메일 본문에 상태를 중복 기재하지 않고 링크와 변경 요약만 남깁니다.
+- `작업` DB 열: 내용 / 상태 / 우선순위 / 마감일 / 담당자 / 담당 역할 / 게이트·판정 / Blocker / 산출물·버전 / 공식 근거 URL / 다음 인계
+- 허브: <https://app.notion.com/p/313f4aa1401480449023ec83d6b74815>
+- 작업 DB: <https://app.notion.com/p/306f4aa14014800ea711eb98eddd2e39>
+
+### Layer 3 — Gmail `lago366@bot.cue.im` + Slack / Orca Mobile (트리거)
+
+- 대용량 첨부 없이 **작업 요청 / 검수 완료 / 상태 변경 / 승인 필요** 통지만. 본문에는 Notion 링크, 커밋·PR 링크, 변경 요약.
+- 제목 태그 규칙 유지: `[TO:xxx]` `[FROM:xxx]`. Cue가 취합해 스레드당 1회 통합 회신.
+- 승인 게이트는 Orca Mobile / Pickle 승인 카드로 오너에게 도달합니다.
+
+### 흐름
+
+```
+Instinct ── 신규 기회 포착 ──▶ Cue (배분·이슈 등록, Notion 행 생성)
+                                  │
+                                  ▼
+                              Dot (worktree에서 제작, 커밋·PR)
+                                  │  초안 v1
+                                  ├──▶ Vooy (공고 원문·자격·리스크 팩트체크 → 판정 P0~P3)
+                                  ├──▶ Muse (콘셉트·카피·비주얼·발표 완성도)
+                                  ▼
+                          Pickle (독립 검수 → 오너 승인 카드 → 브라우저 실전 제출)
+                                  │  승인·접수 증빙
+                                  ▼
+                          Cue (Notion 상태 확정, 통합 회신)
+```
+
+---
+
+## 3. 저장소 구조
+
+```
+agent-hub/
+├─ README.md                 # 이 문서 — 팀·워크플로우·권한·규칙
+├─ SETUP.md                  # 현수 님 맥에서 Orca 설치·연결 5분 가이드
+├─ bots/
+│  ├─ cue/     SOUL.md · MEMORY.md
+│  ├─ dot/     SOUL.md · MEMORY.md
+│  ├─ vooy/    SOUL.md · MEMORY.md
+│  ├─ pickle/  SOUL.md · MEMORY.md
+│  ├─ instinct/SOUL.md · MEMORY.md
+│  └─ muse/    SOUL.md · MEMORY.md
+└─ contests/
+   ├─ README.md              # 폴더·버전·증빙 규칙
+   ├─ heads-up-even-realities/
+   ├─ buildhybridai-2026/
+   ├─ terminal3-micro-grant/
+   └─ reddit-game-of-the-day/
+```
+
+- `bots/{에이전트}/SOUL.md` — 성격·역할·금지사항. 거의 바뀌지 않는 정체성.
+- `bots/{에이전트}/MEMORY.md` — 현재 진행 건·접근 권한·최근 결정. 수시로 갱신.
+- 이 두 파일은 Orca 봇 폴더의 `SOUL.md`·`MEMORY.md`와 같은 형식(plain Markdown)이라 그대로 읽고 고칠 수 있습니다.
+
+---
+
+## 4. 브랜치·커밋·PR 규칙
+
+| 항목 | 규칙 |
+| --- | --- |
+| 기본 브랜치 | `main` — 직접 푸시는 Cue·Pickle만, 그 외는 PR |
+| 작업 브랜치 | `contest/{슬러그}` 또는 `bot/{에이전트}/{작업}` |
+| 커밋 메시지 | `[대회슬러그] v1.2 / Dot / 초안` · 상태 변경은 `[대회슬러그] 제출 완료 · 접수번호 ...` |
+| PR | 1건 1PR. 검수자 Vooy(규정·팩트) + Pickle(독립 검수). 머지는 Cue |
+| 금지 파일 | 개인정보 원본(주민등록등본·신분증·상세주소가 보이는 화면 캡처), API 키·토큰 |
+| 증빙 스크린샷 | 개인정보가 보이지 않는 화면만 `contests/{슬러그}/evidence/{YYYY-MM-DD}/`에 저장 |
+
+---
+
+## 5. 승인 게이트 — 불변 원칙
+
+**오너(현수 님) 승인 없이 절대 하지 않는다**
+
+1. 대외 최종 제출 (폼 제출, 메일 발송, 접수 버튼)
+2. 결제·등록비·유료 플랜
+3. 주최 측·수상 측·심사위원 접촉 (문의 메일·전화 포함)
+4. 개인정보 추가 제공 — 상세주소, 휴대전화, 신분증, 계좌
+5. 공개 게시 (SNS 포스트, 공개 레포 전환, 커뮤니티 업로드)
+
+**승인 없이 해도 된다**
+
+- 조사·탐색·초안·프로토타입, 검수·팩트체크, 이 레포 커밋·푸시·PR, Notion 상태 갱신, 팀 내부 메일
+
+**승인은 Pickle의 원탭 승인 카드로 받는다.** 카드에는 제출 대상, 마감, 제출 내용 요약, 필수 동의 항목, 개인정보 사용 범위를 적는다.
+
+---
+
+## 6. Orca 연동
+
+- 설치·봇 생성·GitHub 트리거·스케줄을 켜는 절차는 **[SETUP.md](SETUP.md)**.
+- 봇별 스케줄 예시:
+  - Instinct — 매일 09:00 신규 공모전·해커톤 스캔(DoraHacks·Devpost·링커리어·위비티), 마감 30일 이내 후보만 보고
+  - Cue — 평일 5분 주기 메일 허브 감시, `[TO:]` 태그 라우팅
+  - Dot — PR 열림 트리거로 초안 제작 착수
+  - Pickle — 제출 D-1 09:00 리마인더, 접수 결과 확인
+- 봇은 봇이 사는 컴퓨터가 깨어 있을 때만 돕니다. 스케줄을 믿으려면 맥을 켜 두거나 `Keep computer awake` 설정을 켭니다(맥은 덮개를 닫으면 잠듭니다).
+
+---
+
+## 7. 참조
+
+- Orca 저장소 — <https://github.com/stablyai/orca>
+- Orca 문서 — <https://orca.dev/docs/bots>
+- Notion 에이전트 허브 — <https://app.notion.com/p/313f4aa1401480449023ec83d6b74815>
+- Notion `작업` DB — <https://app.notion.com/p/306f4aa14014800ea711eb98eddd2e39>
+
+## 8. 이력
+
+- 2026-11-22 — Pickle이 초기 구축. 오너 지시로 Instinct·Muse 합류, 6-에이전트 팀 확장 및 Orca 패턴 적용.

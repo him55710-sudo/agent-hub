@@ -1,0 +1,15 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+
+# secrets — 이 레포에는 어떤 키도 올리지 않는다
+.env
+.env.*
+*.key
+*.pem
+secrets/
+
+# 개인정보 원본 (등본·신분증·계좌) — 커밋 금지
+*.주민등록등본.pdf
+private/
