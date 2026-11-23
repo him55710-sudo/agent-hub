@@ -135,6 +135,14 @@ dashboard/
 ## 6. Windows Codex 러너 준비 (한 번만)
 
 ```powershell
+# 0) 워크플로 설치 — Pickle 의 GitHub 연결(App)에는 workflows 쓰기 권한이 없어
+#    이 파일만은 오너가 한 번 넣어야 합니다(약 30초).
+mkdir .github/workflows -Force
+Copy-Item scripts/codex-runner.workflow.yml .github/workflows/codex-runner.yml
+git add .github/workflows/codex-runner.yml
+git commit -m "[agent-hub] v1.5.1 / 오너 / Windows Codex 러너 워크플로 설치"
+git push
+
 # 1) 러너 등록 (토큰은 GitHub → Settings → Actions → Runners → New self-hosted runner)
 cd C:\actions-runner
 .\config.cmd --url https://github.com/him55710-sudo/agent-hub --token <RUNNER_TOKEN> --labels windows,codex --name owner-pc
@@ -159,7 +167,7 @@ codex --version
 | 상단 "Notion 토큰이 없습니다" | `.env.local` 의 `NOTION_TOKEN`, 서버 재시작 |
 | 라운드테이블 404/권한 오류 | 노션 페이지 `⋯ → Connections` 에 통합 추가 |
 | `/login` 으로 계속 튕김 | `DASHBOARD_PASSCODE` 값과 입력값, 쿠키 차단 여부 |
-| Codex 목록 비어 있음 | `GITHUB_TOKEN` 권한(Actions), `codex-runner.yml` 이 main 에 있는지 |
+| Codex 목록 비어 있음 | `GITHUB_TOKEN` 권한(Actions), 워크플로가 설치돼 있는지(`scripts/codex-runner.workflow.yml` 복사) |
 | 실행이 `queued` | 오너 PC 러너 서비스 상태 |
 | `codex exec` 실패 | `codex --version`, `codex login`, 로그 아티팩트 |
 

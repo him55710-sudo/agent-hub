@@ -1,0 +1,172 @@
+# ────────────────────────────────────────────────────────────────────────
+# ⚠  설치 위치 — 이 파일은 저장소 루트의 `.github/workflows/codex-runner.yml` 에 있어야
+#    GitHub Actions 가 인식합니다. Pickle 의 GitHub 연결(App)에는 workflows 쓰기 권한이
+#    없어 자동 커밋이 차단되므로, 오너 PC 또는 GitHub 웹 UI 에서 아래 한 줄로 설치합니다.
+#
+#      PowerShell:  Copy-Item scripts\codex-runner.workflow.yml .github\workflows\codex-runner.yml
+#      bash:        mkdir -p .github/workflows && cp scripts/codex-runner.workflow.yml .github/workflows/codex-runner.yml
+#      웹 UI:       Add file → Create new file → 경로 .github/workflows/codex-runner.yml → 이 파일 내용 붙여넣기
+#
+#    설치 후 커밋 예: [agent-hub] v1.5.1 / 오너 / Windows Codex 러너 워크플로 설치
+# ────────────────────────────────────────────────────────────────────────
+#
+# codex-runner.yml — 오너 Windows PC 의 로컬 Codex CLI 를 GitHub Actions 로 호출
+#
+# 호출 경로
+#   관제 대시보드(dashboard) [대상 Codex / 유형 Codex 실행]
+#     → POST /repos/him55710-sudo/agent-hub/actions/workflows/codex-runner.yml/dispatches
+#     → 이 워크플로 → 오너 PC의 self-hosted 러너 → `codex exec`
+#
+# 반드시 지킬 전제  ─────────────────────────────────────────────────────
+#  1) 이 저장소는 Private. Public 이면 누구나 워크플로를 실행해 오너 PC에서
+#     임의 코드를 돌릴 수 있습니다. (아래 첫 단계가 공개 저장소면 즉시 실패합니다)
+#  2) 오너 PC(Windows)에 GitHub Actions self-hosted 러너가 등록돼 있고,
+#     라벨에 windows 가 있어야 합니다(Windows 러너는 Windows/X64 라벨이 자동 부여).
+#       cd C:\actions-runner
+#       .\config.cmd --url https://github.com/him55710-sudo/agent-hub ^
+#                    --token <RUNNER_TOKEN> --labels windows,codex --name owner-pc
+#       .\run.cmd                     # 수동 실행
+#       .\svc.cmd install; .\svc.cmd start   # 서비스로 상시 실행(권장)
+#     러너 토큰은 GitHub → Settings → Actions → Runners → New self-hosted runner 에서 1회 발급.
+#  3) 그 PC에 Codex CLI 가 설치·로그인돼 있어야 합니다 (`codex --version`, `codex login`).
+#     Codex 인증 정보는 그 PC에만 있고 이 저장소에는 두지 않습니다.
+#  4) 러너가 꺼져 있으면 실행은 queued 로 남고, 대시보드에 대기로 표시됩니다.
+# ────────────────────────────────────────────────────────────────────────
+name: codex-runner
+
+run-name: "codex · ${{ inputs.rt_id || 'manual' }} · run ${{ github.run_number }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_prompt:
+        description: "Codex 에게 줄 작업 지시 (필수)"
+        required: true
+        type: string
+      target_repo:
+        description: "참고용 대상 저장소 (owner/repo)"
+        required: false
+        default: "him55710-sudo/agent-hub"
+        type: string
+      rt_id:
+        description: "라운드테이블 RT 번호 (선택, 예: RT-0014)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+# 같은 PC에서 Codex 작업이 겹치지 않게 직렬화합니다.
+concurrency:
+  group: codex-runner-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  run-codex:
+    name: Windows 로컬 Codex 실행
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 45
+
+    steps:
+      - name: 저장소 공개 여부 확인 (Private 전용)
+        if: github.event.repository.private == false
+        shell: pwsh
+        run: |
+          Write-Error "이 워크플로는 Private 저장소에서만 실행해야 합니다. 저장소를 Private 으로 바꾸세요."
+          exit 1
+
+      - name: 체크아웃
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Codex CLI 설치 확인
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $codex = Get-Command codex -ErrorAction SilentlyContinue
+          if (-not $codex) {
+            Write-Error "이 PC 에 Codex CLI 가 없습니다. 'npm i -g @openai/codex' 후 'codex login' 을 실행하세요."
+            exit 1
+          }
+          Write-Host "codex: $($codex.Source)"
+          codex --version
+
+      - name: 작업 지시 기록
+        shell: pwsh
+        env:
+          TASK_PROMPT: ${{ inputs.task_prompt }}
+          RT_ID: ${{ inputs.rt_id }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+        run: |
+          $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss KST"
+          $lines = @(
+            "[codex-runner] $stamp",
+            "RT: $env:RT_ID",
+            "대상 저장소: $env:TARGET_REPO",
+            "실행 PC: $env:COMPUTERNAME",
+            "워크플로 실행: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID",
+            "--- 작업 지시 ---",
+            $env:TASK_PROMPT
+          )
+          $lines -join "`n" | Out-File -FilePath codex-task.txt -Encoding utf8
+          Get-Content codex-task.txt
+
+      - name: codex exec 실행 (비대화형)
+        shell: pwsh
+        env:
+          TASK_PROMPT: ${{ inputs.task_prompt }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          Write-Host "codex exec 시작 — 출력은 codex-output.log 에 남습니다."
+          codex exec --skip-git-repo-check "$env:TASK_PROMPT" 2>&1 |
+            Tee-Object -FilePath codex-output.log
+          $exit = $LASTEXITCODE
+          "exit_code=$exit" | Out-File -FilePath codex-output.log -Append -Encoding utf8
+          Write-Host "---- 마지막 40줄 ----"
+          Get-Content -Path codex-output.log -Tail 40
+          if ($exit -ne 0) {
+            Write-Error "codex exec 가 코드 $exit 로 끝났습니다."
+            exit $exit
+          }
+
+      - name: 실행 요약 (Step Summary)
+        if: always()
+        shell: pwsh
+        env:
+          TASK_PROMPT: ${{ inputs.task_prompt }}
+          RT_ID: ${{ inputs.rt_id }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+        run: |
+          $head = @(Get-Content -Path codex-output.log -TotalCount 30 -ErrorAction SilentlyContinue)
+          $summary = @(
+            "### codex-runner 결과",
+            "",
+            "- RT: ``$env:RT_ID``",
+            "- PC: ``$env:COMPUTERNAME``",
+            "- 대상 저장소: ``$env:TARGET_REPO``",
+            "- 작업 지시:",
+            "",
+            '```',
+            $env:TASK_PROMPT,
+            '```',
+            "",
+            "- 출력 앞부분:",
+            "",
+            '```',
+            ($head -join "`n"),
+            '```'
+          ) -join "`n"
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: 로그 아티팩트 업로드
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-output-${{ github.run_number }}
+          path: |
+            codex-task.txt
+            codex-output.log
+          if-no-files-found: warn
+          retention-days: 14

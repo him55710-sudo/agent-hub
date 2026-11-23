@@ -146,7 +146,8 @@ agent-hub/
 ├─ .github/workflows/
 │  └─ codex-runner.yml       # 오너 Windows PC 로컬 codex exec (self-hosted 러너)
 ├─ scripts/
-│  └─ rt-post.sh             # 대화방에 규약 형식으로 메시지 1건 기록 (dry-run 기본)
+│  ├─ rt-post.sh             # 대화방에 규약 형식으로 메시지 1건 기록 (dry-run 기본)
+│  └─ codex-runner.workflow.yml  # Windows Codex 러너 템플릿 → .github/workflows/ 에 설치
 ├─ bots/
 │  ├─ cue/     SOUL.md · MEMORY.md
 │  ├─ dot/     SOUL.md · MEMORY.md

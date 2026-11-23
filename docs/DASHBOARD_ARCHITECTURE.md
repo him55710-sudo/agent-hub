@@ -193,7 +193,21 @@ npm run dev                      # http://localhost:3000
 
 > Vercel에 올리면 토큰이 Vercel 서버에 보관됩니다. Codex 실행은 여전히 오너 PC 러너에서 돌기 때문에 PC가 켜져 있어야 합니다.
 
-### 8-3. 환경 변수
+### 8-3. 워크플로 설치 (최초 1회)
+
+Pickle의 GitHub 연결(App)에는 `workflows` 쓰기 권한이 없어 `.github/workflows/` 파일은 자동 커밋이 차단됩니다(푸시 거부: `refusing to allow a GitHub App to create or update workflow`). 그래서 워크플로 원본을 `scripts/codex-runner.workflow.yml` 에 두고, 최초 1회만 오너가 설치합니다.
+
+```powershell
+mkdir .github/workflows -Force
+Copy-Item scripts/codex-runner.workflow.yml .github/workflows/codex-runner.yml
+git add .github/workflows/codex-runner.yml
+git commit -m "[agent-hub] v1.5.1 / 오너 / Windows Codex 러너 워크플로 설치"
+git push
+```
+
+GitHub 웹 UI에서도 됩니다: `Add file → Create new file` → 경로 `.github/workflows/codex-runner.yml` → 템플릿 내용 붙여 넣기.
+
+### 8-4. 환경 변수
 
 | 키 | 필수 | 발급 위치 | 비고 |
 | --- | --- | --- | --- |
@@ -215,7 +229,7 @@ npm run dev                      # http://localhost:3000
 | 라운드테이블 "이 페이지를 찾을 수 없습니다"(404 계열) | 통합이 페이지에 연결되지 않음 | 노션 페이지 ⋯ → Connections → 통합 추가 |
 | `401 unauthorized` | 접속 코드 미인증 | `/login` 에서 코드 입력 |
 | Codex 목록이 비고 "GITHUB_TOKEN 이 없어…" | 토큰 미설정 | PAT 등록 후 재시작 |
-| `워크플로 codex-runner.yml 를 찾을 수 없습니다` | 파일이 main 에 없거나 토큰 권한 부족 | 이 커밋을 main 에 머지, PAT의 Actions 권한 확인 |
+| `워크플로 codex-runner.yml 를 찾을 수 없습니다` | 워크플로가 main 에 설치되지 않음 / 토큰 권한 부족 | `scripts/codex-runner.workflow.yml` 을 `.github/workflows/codex-runner.yml` 로 복사해 1회 커밋(§8-3), PAT의 Actions 권한 확인 |
 | 실행이 계속 `queued` | 오너 PC 러너가 꺼져 있음 | `run.cmd` 또는 `svc.cmd start` 로 러너 기동 |
 | run 이 `failure`, 로그에 "Codex CLI 가 없습니다" | PC에 codex 미설치 | `npm i -g @openai/codex` → `codex login` |
 | `Poke 401` | V1(`pk_`) 키 또는 오타 | Kitchen에서 V2 키 재발급 |
