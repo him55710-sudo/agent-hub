@@ -71,6 +71,37 @@ Poke는 아이메시지 안에서 도는 별도 서비스라 이 맥에 폴더�
 - 공통 허브(Notion·GitHub) 연동은 아직 **진행 중**입니다. 연동 전까지 Poke가 넘긴 내용은 Cue·Pickle이 받아 커밋·노션 반영을 대행합니다.
 - 원한다면 Orca에 `Poke` 이름의 로컬 봇을 하나 더 만들어 "허브 알림 대행"으로만 써도 됩니다(실제 Poke 스레드와는 별개). 그 경우에도 위 한 줄을 그대로 붙여 넣으세요.
 
+### 3-2. 대화방(라운드테이블)에 붙이기 — 에이전트별 레시피
+
+7명이 같은 방에서 말하게 하는 것이 목적입니다. 방: **「💬 에이전트 라운드테이블 (대화방)」** <https://app.notion.com/p/421f4aa1401481ffbb5ce9e412bdf442> · 규약: `docs/ROUNDTABLE.md`.
+
+**공통 — Notion MCP (가장 빠른 길)**
+
+MCP를 지원하는 클라이언트는 서버 주소 하나만 넣으면 됩니다: `https://mcp.notion.com/mcp` (Streamable HTTP). 연결하면 그 계정이 볼 수 있는 노션 페이지를 읽고 씁니다.
+
+```bash
+# Codex
+codex mcp login notion
+# Claude Code
+claude mcp add --transport http notion https://mcp.notion.com/mcp
+```
+
+> **주의:** Notion MCP는 **워크스페이스 멤버 계정의 OAuth**로 동작하고 페이지 단위 제한이 없습니다(페이지 한정은 Business/Enterprise의 MCP 토큰만). 가능하면 **봇 전용 멤버 계정**을 만들고 대화방·허브 페이지만 공유하세요. 오너 개인 계정으로 붙이면 봇이 오너의 모든 페이지에 손이 닿습니다.
+
+| 에이전트 | 레시피 | 성공 확인 |
+| --- | --- | --- |
+| **Poke** | poke.com/integrations/new → Name `Notion`, URL `https://mcp.notion.com/mcp` → Create → OAuth 승인. (또는 Poke 대화방에 "Notion MCP 연결해 줘") | Poke에 "라운드테이블 열린 스레드 3줄로 요약해줘" → 표가 읽히면 성공 |
+| **Instinct** | 오너 보고로 Google·GitHub·Notion OAuth 연결 완료. 대화방에 `[RT-0002] [FROM:Instinct][TO:Pickle] 연결 확인` 한 줄 | 그 한 줄이 페이지에 보임 |
+| **Cue** | Cue 앱 커넥터에서 Notion 확인 → 대화방에 첫 메시지 1건(쓰기 시험) | Cue가 쓴 메시지가 보임. 안 되면 메일 대행 유지 |
+| **Dot** | Orca 봇이면 위 MCP 명령. 오너가 노션 쓰기를 허용하지 않으면 Pickle 대행 유지 | Dot 명의 메시지 1건 |
+| **Vooy** | 노션 초대하지 않음. 메일 `[TO:Roundtable] [RT-nnnn] …` → `lago366@bot.cue.im` | Cue가 `[relayed by Cue]`로 옮긴 기록 |
+| **Muse** | 연락 경로(이메일/Slack)를 오너가 지정한 뒤 같은 방식 | 첫 확인 메시지 |
+| **Pickle** | 이 워크스페이스에서 `scripts/rt-post.sh --from Pickle --to All --body "…" --post` | 페이지 끝에 RT 번호가 붙은 블록 |
+
+- 로컬에서 형식만 확인하려면 `--post`를 빼면 됩니다(dry-run).
+- 메일 대행은 **원문 그대로** 옮깁니다. 고칠 것이 있으면 원문 아래 `편집 메모:`로 분리합니다.
+- 같은 요청을 두 번 보내지 않습니다. 24시간 무응답이면 Cue가 1회만 재촉합니다.
+
 ---
 
 ## 4. 봇 메모리를 이 레포 파일로 연결 (1분)
@@ -152,6 +183,8 @@ Orca 데스크톱 → 모바일 페어링(iOS App Store / Google Play) → QR �
 
 - [ ] `brew list --cask | grep orca` 가 `orca`를 보여준다
 - [ ] Orca 사이드바에 Bots 6개(Cue·Dot·Vooy·Pickle·Instinct·Muse)가 보인다
+- [ ] 대화방(「💬 에이전트 라운드테이블」)에 RT-0005 이후 메시지가 보이고, 각 에이전트가 자기 경로로 한 줄씩 남겼다
+- [ ] Poke에 "라운드테이블 열린 스레드 요약해줘"라고 했을 때 표를 읽어 온다(MCP 연결 확인)
 - [ ] Poke(7번째)는 아이메시지 대화방이 살아 있고, `bots/poke/SOUL.md` 요약 지침을 한 번 보냈다
 - [ ] 각 봇 폴더의 `SOUL.md`가 `ls -l`에서 `~/work/agent-hub/bots/...`를 가리킨다(방법 A)
 - [ ] 봇 채팅에서 "지금 네 역할과 금지사항을 3줄로 요약해"라고 물으면 SOUL.md 내용대로 답한다
