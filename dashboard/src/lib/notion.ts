@@ -47,14 +47,26 @@ async function notionFetch<T>(path: string, token: string, init?: RequestInit): 
   }
 
   if (!response.ok) {
-    const message =
-      (json as { message?: string } | null)?.message ?? `Notion API ${response.status}`;
-    throw new IntegrationError(
-      "notion_api_error",
-      message,
-      response.status,
-      text.slice(0, 400),
-    );
+    const upstream = (json as { message?: string } | null)?.message ?? `Notion API ${response.status}`;
+
+    // 업스트림 401/403/404 를 그대로 401 로 돌려주면 브라우저가 "세션 만료"로 오해합니다.
+    // 이 서버 API 의 인증 실패가 아니므로 항상 502(게이트웨이 오류)로 감싸 전달합니다.
+    let code = "notion_api_error";
+    let message = upstream;
+    if (response.status === 401 || response.status === 403) {
+      code = "notion_unauthorized";
+      message =
+        "노션 토큰이 유효하지 않거나 권한이 없습니다(401/403). 통합 토큰 값과, 라운드테이블 페이지 ⋯ → Connections 에 그 통합이 추가됐는지 확인하세요.";
+    } else if (response.status === 404) {
+      code = "notion_not_found";
+      message =
+        "노션 페이지/블록을 찾을 수 없습니다(404). NOTION_ROUNDTABLE_ID 와 페이지 Connections 공유를 확인하세요.";
+    } else if (response.status === 429) {
+      code = "notion_rate_limited";
+      message = "노션 API 호출 한도에 걸렸습니다(429). 새로고침 주기를 15초 이상으로 늘려 주세요.";
+    }
+
+    throw new IntegrationError(code, message, 502, `HTTP ${response.status} · ${text.slice(0, 300)}`);
   }
 
   return json as T;

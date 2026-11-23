@@ -232,7 +232,9 @@ GitHub 웹 UI에서도 됩니다: `Add file → Create new file` → 경로 `.gi
 | `워크플로 codex-runner.yml 를 찾을 수 없습니다` | 워크플로가 main 에 설치되지 않음 / 토큰 권한 부족 | `scripts/codex-runner.workflow.yml` 을 `.github/workflows/codex-runner.yml` 로 복사해 1회 커밋(§8-3), PAT의 Actions 권한 확인 |
 | 실행이 계속 `queued` | 오너 PC 러너가 꺼져 있음 | `run.cmd` 또는 `svc.cmd start` 로 러너 기동 |
 | run 이 `failure`, 로그에 "Codex CLI 가 없습니다" | PC에 codex 미설치 | `npm i -g @openai/codex` → `codex login` |
-| `Poke 401` | V1(`pk_`) 키 또는 오타 | Kitchen에서 V2 키 재발급 |
+| `notion_unauthorized` / `notion_not_found` (502) | 토큰 무효·폐기 또는 페이지 미공유 | 통합 토큰 재확인, 페이지 Connections 에 통합 추가 |
+| `notion_rate_limited` (502) | 노션 API 429 | 새로고침 15초 이상, 동시 창 줄이기 |
+| `Poke 401` | V1(`pk_`) 키 또는 오타 | Kitchen 에서 V2 키 재발급 |
 | `Notion API 400` (쓰기) | rich_text 길이·블록 형식 | 본문 2,000자 제한 확인(자동 분할됨), 90개 초과 링크는 평문 처리 |
 | 승인 버튼 후 큐가 안 줄어듦 | 라운드테이블 갱신 지연 | 새로고침 또는 폴링 주기 대기. 기록은 append 성공 시 즉시 반영 |
 

@@ -57,8 +57,9 @@ export async function POST(request: Request) {
     priority?: unknown;
   };
 
-  const target = normalizeText(input.target, 12).toUpperCase() as DispatchTarget;
-  if (!TARGETS.includes(target)) {
+  const targetRaw = normalizeText(input.target, 12);
+  const target = TARGETS.find((item) => item.toLowerCase() === targetRaw.toLowerCase());
+  if (!target) {
     return jsonError("invalid_target", `대상은 ${TARGETS.join(" / ")} 중 하나입니다.`, 400);
   }
 

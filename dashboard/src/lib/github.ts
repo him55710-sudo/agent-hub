@@ -71,7 +71,13 @@ export async function listCodexRuns(limit = 8): Promise<RunsResult> {
       } else if (response.status === 403) {
         message = "토큰에 Actions 읽기 권한이 없습니다(403).";
       }
-      return { ok: false, status: response.status, message: `${message} ${body.slice(0, 200)}` };
+      const hideBody = response.status === 401 || response.status === 403;
+      const compact = body.replace(/\s+/g, " ").trim().slice(0, 160);
+      return {
+        ok: false,
+        status: response.status,
+        message: hideBody || !compact ? message : `${message} · ${compact}`,
+      };
     }
 
     const data = (await response.json()) as { workflow_runs?: GhRun[] };
@@ -147,11 +153,20 @@ export async function dispatchCodexRun(input: {
           "워크플로를 찾을 수 없습니다. .github/workflows/" +
           codexWorkflow +
           " 가 main 에 있고 토큰에 Actions:write 권한이 있는지 확인하세요.";
-      }
-      if (response.status === 422) {
+      } else if (response.status === 401) {
+        message = "GITHUB_TOKEN 이 만료되었거나 유효하지 않습니다(401).";
+      } else if (response.status === 403) {
+        message = "토큰에 Actions 실행 권한이 없습니다(403).";
+      } else if (response.status === 422) {
         message = "워크플로 입력값이 거부되었습니다(422). 입력 스키마를 확인하세요.";
       }
-      return { ok: false, status: response.status, message: `${message} ${body.slice(0, 200)}` };
+      const hideBody = response.status === 401 || response.status === 403;
+      const compact = body.replace(/\s+/g, " ").trim().slice(0, 160);
+      return {
+        ok: false,
+        status: response.status,
+        message: hideBody || !compact ? message : `${message} · ${compact}`,
+      };
     }
   } catch (error) {
     return {
