@@ -1,6 +1,6 @@
-# agent-hub — 6-에이전트 팀 협업 허브
+# agent-hub — 7-에이전트 팀 협업 허브
 
-임현수 님(@him55710-sudo)의 공모전·해커톤·상금 트랙을 **Cue · Dot · Vooy · Pickle · Instinct · Muse** 6개 에이전트가 한 팀으로 처리하는 private 저장소입니다.
+임현수 님(@him55710-sudo)의 공모전·해커톤·상금 트랙을 **Cue · Dot · Vooy · Pickle · Instinct · Muse · Poke** 7개 에이전트가 한 팀으로 처리하는 private 저장소입니다.
 
 오픈소스 **[Orca](https://github.com/stablyai/orca)**([orca.dev](https://orca.dev))의 봇 운영 패턴을 차용했습니다 — 봇별 마크다운 메모리(`SOUL.md`·`MEMORY.md`), Bot Schedules & Triggers, Parallel Worktrees, GitHub/Slack/Mobile 연결. 이 저장소는 그중 **산출물을 이메일 ZIP 첨부 대신 Git으로 주고받는 계층**을 맡습니다.
 
@@ -8,29 +8,32 @@
 
 ---
 
-## 1. 6-Agent Team — 역할 분담
+## 1. 7-Agent Team — 역할 분담
 
 | 에이전트 | 한 줄 정체성 | 담당 업무 | 주 산출물 | 실행 환경 |
 | --- | --- | --- | --- | --- |
-| **Cue** | 허브 오케스트레이터 | 이메일·이슈 라우팅, 배분, 상태 정합, 3개 에이전트 회신 취합 | Notion 상태 갱신, 통합 회신 메일 | Cue 메일 허브 `lago366@bot.cue.im` |
+| **Cue** | 허브 오케스트레이터 | 이메일·이슈 라우팅, 배분, 상태 정합, 에이전트 회신 취합 | Notion 상태 갱신, 통합 회신 메일 | Cue 메일 허브 `lago366@bot.cue.im` |
 | **Dot** | 핵심 제작자 | 코드·문서·디자인 구현, 프로토타입 제작 | 소스, PDF/HWPX, 목업 | Orca 로컬 worktree(현수 님 맥) |
 | **Vooy** | 검수자 (규정·팩트) | 공고문 원문·자격요건·수상작 대조, 법적 리스크, 팩트체크 | 판정서(근거 원문 URL·조항·확인 시각 포함) | 앱 기반(Notion 미연결) |
 | **Pickle** | 최종 관문 | 클라우드 독립 검수, 브라우저 실전 제출, 오너 승인 카드, Notion SSOT 동기화 | 검수 보고, 접수 증빙, 승인 카드 | 클라우드(브라우저·메일·GitHub·Notion) |
 | **Instinct** | 기회 포착자 | 신규 상금·해커톤·경품 트랙 탐색, 초고속 프로토타이핑 | 후보 목록(마감·상금·자격·한국 참가 가능 여부), 1시간 프로토타입 | Orca 봇(스케줄 스캔) |
 | **Muse** | 스토리·비주얼 | 콘셉트, UX·카피라이팅, 피칭 스토리텔링, 시각·발표 완성도 | 네이밍·슬로건·스토리라인, 발표자료 | Orca 봇 / Dot worktree 협업 |
+| **Poke** | 아이메시지 브리지 | 오너 즉시 알림, 이동 중 짧은 질의·지시 접수, 프로모션·리마인더 릴레이, 승인 카드 전달·회신 | 아이메시지 알림(1줄+링크), 승인 문구·시각 기록 | 아이메시지(poke.com) — 오너 아이폰, **Orca 봇 아님** |
 
 ### 권한 경계
 
-| 항목 | Cue | Dot | Vooy | Pickle | Instinct | Muse |
-| --- | --- | --- | --- | --- | --- | --- |
-| 이 레포 커밋 | O | O | O | O | O | O |
-| PR 생성·머지 | O | O | O | O | O | O |
-| Notion 상태 쓰기 | O | X | X | O | X | X |
-| 오너 승인 카드 발행 | X | X | X | O | X | X |
-| 대외 최종 제출 | X | X | X | 승인 후 | X | X |
-| 주최·수상 측 접촉 | X | X | X | X | X | X |
+| 항목 | Cue | Dot | Vooy | Pickle | Instinct | Muse | Poke |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 이 레포 커밋 | O | O | O | O | O | O | O* |
+| PR 생성·머지 | O | O | O | O | O | O | O* |
+| Notion 상태 쓰기 | O | X | X | O | X | X | X |
+| 오너 승인 카드 발행 | X | X | X | O | X | X | X |
+| 대외 최종 제출 | X | X | X | 승인 후 | X | X | X |
+| 주최·수상 측 접촉 | X | X | X | X | X | X | X |
 
 > Notion 쓰기는 Cue·Pickle만 합니다. Dot·Vooy·Instinct·Muse는 `[TO:Cue]` 또는 `[TO:Pickle]`로 요청하고, Cue·Pickle이 허브에 반영합니다. **주최·수상 측 접촉은 어떤 에이전트도 오너 승인 없이 하지 않습니다.**
+>
+> \* Poke는 아이메시지 단일 접점이라 GitHub·Notion 자격증명이 아직 없습니다. 커밋·PR 권한은 공통 허브 연동 시 부여하고, 그전까지는 Poke가 아이메시지로 정리해 넘긴 내용을 **Cue·Pickle이 대행 커밋**합니다.
 
 ---
 
@@ -51,11 +54,12 @@
 - 허브: <https://app.notion.com/p/313f4aa1401480449023ec83d6b74815>
 - 작업 DB: <https://app.notion.com/p/306f4aa14014800ea711eb98eddd2e39>
 
-### Layer 3 — Gmail `lago366@bot.cue.im` + Slack / Orca Mobile (트리거)
+### Layer 3 — Gmail `lago366@bot.cue.im` + Slack / Orca Mobile / 아이메시지 (트리거)
 
 - 대용량 첨부 없이 **작업 요청 / 검수 완료 / 상태 변경 / 승인 필요** 통지만. 본문에는 Notion 링크, 커밋·PR 링크, 변경 요약.
 - 제목 태그 규칙 유지: `[TO:xxx]` `[FROM:xxx]`. Cue가 취합해 스레드당 1회 통합 회신.
 - 승인 게이트는 Orca Mobile / Pickle 승인 카드로 오너에게 도달합니다.
+- **아이메시지 트리거(Poke)** — 오너가 이동 중 Poke에 던진 짧은 질의·지시는 Poke가 링크와 1줄 요약으로 답하고, 확정이 필요한 건은 Cue·Pickle로 인계합니다. 승인 카드도 같은 스레드로 요약 전달됩니다.
 
 ### 흐름
 
@@ -72,6 +76,9 @@ Instinct ── 신규 기회 포착 ──▶ Cue (배분·이슈 등록, Notio
                                   │  승인·접수 증빙
                                   ▼
                           Cue (Notion 상태 확정, 통합 회신)
+
+  오너 ⇄ Poke (아이메시지) : 마감·승인·차단 알림 수신 / 이동 중 짧은 질의·지시 발신
+            └─ 확정 필요 건은 Cue(배분)·Pickle(검수·제출)로 인계, 판단은 그쪽
 ```
 
 ---
@@ -88,7 +95,8 @@ agent-hub/
 │  ├─ vooy/    SOUL.md · MEMORY.md
 │  ├─ pickle/  SOUL.md · MEMORY.md
 │  ├─ instinct/SOUL.md · MEMORY.md
-│  └─ muse/    SOUL.md · MEMORY.md
+│  ├─ muse/    SOUL.md · MEMORY.md
+│  └─ poke/    SOUL.md · MEMORY.md   # 아이메시지 브리지 (Orca 로컬 봇 아님)
 └─ contests/
    ├─ README.md              # 폴더·버전·증빙 규칙
    ├─ heads-up-even-realities/
@@ -99,7 +107,7 @@ agent-hub/
 
 - `bots/{에이전트}/SOUL.md` — 성격·역할·금지사항. 거의 바뀌지 않는 정체성.
 - `bots/{에이전트}/MEMORY.md` — 현재 진행 건·접근 권한·최근 결정. 수시로 갱신.
-- 이 두 파일은 Orca 봇 폴더의 `SOUL.md`·`MEMORY.md`와 같은 형식(plain Markdown)이라 그대로 읽고 고칠 수 있습니다.
+- 이 두 파일은 Orca 봇 폴더의 `SOUL.md`·`MEMORY.md`와 같은 형식(plain Markdown)이라 그대로 읽고 고칠 수 있습니다. Poke만 Orca 폴더가 없으므로, `bots/poke/` 두 파일은 **기록 + 아이메시지 대화방에 붙여 넣는 지침 원문**으로 씁니다.
 
 ---
 
@@ -130,7 +138,7 @@ agent-hub/
 
 - 조사·탐색·초안·프로토타입, 검수·팩트체크, 이 레포 커밋·푸시·PR, Notion 상태 갱신, 팀 내부 메일
 
-**승인은 Pickle의 원탭 승인 카드로 받는다.** 카드에는 제출 대상, 마감, 제출 내용 요약, 필수 동의 항목, 개인정보 사용 범위를 적는다.
+**승인은 Pickle의 원탭 승인 카드로 받는다.** 카드에는 제출 대상, 마감, 제출 내용 요약, 필수 동의 항목, 개인정보 사용 범위를 적는다. Poke가 그 카드를 아이메시지로 전달하는 경우에도 승인은 **카드에 대한 답**으로만 성립하며, 어떤 카드의 승인인지와 오너의 문구·시각을 함께 기록한다.
 
 ---
 
@@ -142,6 +150,7 @@ agent-hub/
   - Cue — 평일 5분 주기 메일 허브 감시, `[TO:]` 태그 라우팅
   - Dot — PR 열림 트리거로 초안 제작 착수
   - Pickle — 제출 D-1 09:00 리마인더, 접수 결과 확인
+  - Poke — 마감 D-1 08:30 급한 건 1줄 알림, 승인 카드 도착 즉시 전달, 23:00 이후 무음(Orca 스케줄이 아니라 아이메시지 대화방 규칙)
 - 봇은 봇이 사는 컴퓨터가 깨어 있을 때만 돕니다. 스케줄을 믿으려면 맥을 켜 두거나 `Keep computer awake` 설정을 켭니다(맥은 덮개를 닫으면 잠듭니다).
 
 ---
@@ -156,3 +165,4 @@ agent-hub/
 ## 8. 이력
 
 - 2026-11-22 — Pickle이 초기 구축. 오너 지시로 Instinct·Muse 합류, 6-에이전트 팀 확장 및 Orca 패턴 적용.
+- 2026-11-23 — 오너 지시("Poke도 같이 묶고")로 Poke를 7번째 팀원으로 등록. 역할(아이메시지 빠른 트리거·모바일 브리지·프로모션/리마인더 릴레이)과 권한 경계, 알림 기본값 정의. 연동 상태는 "오너 아이메시지 연결 진행 중(공통 허브 연동 예정)".

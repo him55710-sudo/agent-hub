@@ -9,7 +9,7 @@ _최종 갱신: 2026-11-22 (Pickle, 허브 초기 구축)_
 
 ## 오너·팀
 - 오너: 임현수 님(@limhyeonsu2, him55710@gmail.com). 숭실대 건축공학, 유니폴리 1인 창업, 2026-12-14 21사단 입영 예정.
-- 팀 6명: Cue(나) · Dot(제작) · Vooy(팩트체크) · Pickle(최종 검수·제출) · Instinct(기회 포착) · Muse(스토리·비주얼). Instinct·Muse는 2026-11-22 오너 지시로 합류.
+- 팀 7명: Cue(나) · Dot(제작) · Vooy(팩트체크) · Pickle(최종 검수·제출) · Instinct(기회 포착) · Muse(스토리·비주얼). Instinct·Muse는 2026-11-22 오너 지시로 합류. **Poke(아이메시지 브리지)는 2026-11-23 합류 — 메일 주소 없음, 오너 아이메시지 접점**. 공모전 알림은 Poke가 오너에게, 확정·실무는 Cue·Pickle이 맡는다.
 
 ## 진행 중 주요 트랙 (상세·상태는 Notion이 원본)
 - Heads Up: Even Realities — DoraHacks, 11/23 17:00 개시 ~ 11/30 04:59 KST, $10,000 USDT + 스마트글래스
