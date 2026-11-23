@@ -99,6 +99,14 @@
 
 - Poke 깨우기는 2026-11-24 연결 확인(HTTP 200, `success: true`). 키는 저장소·메일·커밋에 두지 않고 Pickle 감시 액션의 로컬 보관 파일에만 둡니다. 표식(`[TO:Poke]`/`[TO:ALL]`)이 없으면 발동하지 않습니다.
 
+### Layer 5 — 관제 대시보드 `dashboard/` (통제·감시 화면, 2026-11-24)
+
+- 노션 라운드테이블을 5·15·60초(기본 15초) 주기로 읽어 **한 화면**에 띄우고, 명령 한 번으로 **노션 기록 + Poke 깨우기 + Windows Codex 실행**을 동시에 팬아웃합니다.
+- **오너 승인 큐**가 `오너승인대기` 카드를 모아 4게이트(대외 제출·결제·계정/보안·OTP)로 분류하고, 승인/반려를 `[OWNER:APPROVED]`·`[OWNER:REJECTED]` 로 라운드테이블에 남깁니다(append-only 감사 로그).
+- Codex는 `.github/workflows/codex-runner.yml` 이 오너 PC의 self-hosted 러너에서 `codex exec` 로 실행합니다. **저장소 Private 유지 필수**(공개면 누구나 오너 PC에서 코드를 돌릴 수 있어 워크플로가 즉시 실패하도록 막아 둠).
+- 실행: `cd dashboard && npm install && npm run dev` · 설계: **[docs/DASHBOARD_ARCHITECTURE.md](docs/DASHBOARD_ARCHITECTURE.md)** · 가이드: **[dashboard/README.md](dashboard/README.md)**
+- **토큰은 서버 환경 변수에만** 두고, 화면과 `/api/status` 에는 설정 여부(boolean)만 나갑니다. `.env.local` 은 커밋되지 않습니다.
+
 ### 흐름
 
 ```
@@ -130,7 +138,13 @@ agent-hub/
 ├─ README.md                 # 이 문서 — 팀·워크플로우·권한·규칙
 ├─ SETUP.md                  # 현수 님 맥에서 Orca 설치·연결 5분 가이드 (+ 대화방 연결 레시피)
 ├─ docs/
-│  └─ ROUNDTABLE.md          # 7-에이전트 대화방 규약 (봉투·상태·대행·실패 처리)
+│  ├─ ROUNDTABLE.md          # 7-에이전트 대화방 규약 (봉투·상태·대행·실패 처리)
+│  ├─ CHARTER.md             # 에이전트 무인 자율 행동강령 (최상위 기준)
+│  └─ DASHBOARD_ARCHITECTURE.md  # 관제 대시보드 설계·보안·배포·장애 대응
+├─ dashboard/                # 실시간 관제 웹 대시보드 (Next.js 15 · TypeScript · Tailwind)
+│  └─ README.md              # 로컬 실행 5분 가이드 · 환경 변수 · API
+├─ .github/workflows/
+│  └─ codex-runner.yml       # 오너 Windows PC 로컬 codex exec (self-hosted 러너)
 ├─ scripts/
 │  └─ rt-post.sh             # 대화방에 규약 형식으로 메시지 1건 기록 (dry-run 기본)
 ├─ bots/
@@ -240,3 +254,4 @@ Orca는 **로컬 CLI 에이전트**(Claude Code·Codex·Grok·OpenCode 등)를 �
 - 2026-11-24 00:45 — 오너가 **Instinct 전용 이메일 `wdnkni@mail.instinct.com`** 을 확보해 전달. **v1.3**: Instinct를 "연락 경로 미정"에서 **이메일 자동 깨우기 가동**으로 전환 — `bots/instinct/SOUL.md`·`MEMORY.md`에 수신/회신/중계 규약, README에 Layer 4-1 깨우기 주소표 추가. Cue(`lago366@bot.cue.im`)에 등록 완료 공지, Instinct에 온보딩 메일 발송(첫 테스트: 라운드테이블 합류 인사 1건).
 - 2026-11-24 00:46 — **Poke Inbound API 24시간 자동 깨우기 가동**. Cue가 `[TO:Poke]`·`[TO:ALL]` 표식으로 `him55710@gmail.com`에 보내면 Pickle의 Gmail 5분 감시(`🤖 Cue 이메일 협업 감시`)가 지시 원문을 `POST https://poke.com/api/v1/inbound/api-message`로 전송해 Poke를 즉시 깨우고, 회신은 라운드테이블로 모읍니다. 연결 테스트 HTTP 200(`success: true`). README Layer 4-1 Poke 행·주석과 `bots/poke/` 규약 반영, Cue에 등록 공지 발송. API 키는 어느 파일에도 넣지 않았습니다.
 - 2026-11-24 00:51 — 오너가 **「에이전트 무인 자율 행동강령」을 최종 승인**하고 전 채널 전파를 지시. **v1.4**: `docs/CHARTER.md` 신설(전문·적용 예시·근거) + README 상단 4원칙 배너. 전파 5곳 완료 — GitHub 커밋 `0e52f6b`, 라운드테이블 **RT-0011**, Cue 메일(`lago366@bot.cue.im`, Gmail `1a2091ca6fcaf5f7`), Instinct 메일(`wdnkni@mail.instinct.com`, Gmail `1a2091cb2ad8e0af`), Poke Inbound API(HTTP 200 `success: true`). 핵심: 4대 관문(대외 최종 제출·유료 결제·계정/개인정보·OTP) 외에는 묻지 않고 완주, 열린 질문 금지, 완료 보고에 증거 필수.
+- 2026-11-24 03:20 — 오너 지시(「1. agent-hub 실시간 관제 웹 대시보드부터 설계·구축하기」)로 **v1.5**: `dashboard/` 신설 — Next.js 15(App Router)·TypeScript·Tailwind 단일 화면 커맨드 센터. 라운드테이블 실시간 로그, 9대상×4유형 통합 컴포저, 7-에이전트 로스터, 4게이트 오너 승인 큐(`[OWNER:APPROVED]`/`[OWNER:REJECTED]` 기록), Windows Codex 러너 모니터·원클릭 실행. API 6종(`/api/status`·`roundtable`·`dispatch`·`approvals`·`codex-runs`·`auth`)과 `DASHBOARD_PASSCODE` 미들웨어 게이트, `.github/workflows/codex-runner.yml`(self-hosted Windows, 저장소 공개 시 즉시 실패), `docs/DASHBOARD_ARCHITECTURE.md`·`dashboard/README.md` 추가. 토큰은 전부 서버 env에만 두고 커밋·화면·응답에 값이 없음을 grep으로 확인.

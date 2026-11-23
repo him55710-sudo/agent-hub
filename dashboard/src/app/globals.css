@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-950 text-slate-200 antialiased;
+  background-image:
+    radial-gradient(1100px 520px at 12% -10%, rgba(56, 189, 248, 0.09), transparent 62%),
+    radial-gradient(900px 480px at 100% 0%, rgba(139, 92, 246, 0.09), transparent 58%),
+    radial-gradient(700px 380px at 50% 110%, rgba(16, 185, 129, 0.05), transparent 60%);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgba(56, 189, 248, 0.3);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-slate-700/70;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-600;
+}
+
+@layer utilities {
+  .panel {
+    @apply flex min-h-0 flex-col rounded-2xl border border-slate-800/80 bg-slate-900/50 shadow-[0_1px_0_0_rgba(255,255,255,0.03)_inset] backdrop-blur;
+  }
+
+  .panel-head {
+    @apply flex shrink-0 items-center justify-between gap-3 border-b border-slate-800/80 px-4 py-3;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-5;
+  }
+
+  .focus-ring {
+    @apply outline-none ring-offset-2 ring-offset-slate-950 focus-visible:ring-2 focus-visible:ring-sky-500/70;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}

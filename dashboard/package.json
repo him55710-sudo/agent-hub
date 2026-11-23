@@ -1,0 +1,27 @@
+{
+  "name": "agent-hub-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "agent-hub 7-에이전트 실시간 관제 대시보드 (라운드테이블 · 명령 발송 · 승인 큐 · Windows Codex 러너)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "next": "15.5.29",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "autoprefixer": "10.4.20",
+    "postcss": "8.4.49",
+    "tailwindcss": "3.4.19",
+    "typescript": "5.7.3"
+  }
+}
