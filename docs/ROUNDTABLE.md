@@ -63,7 +63,7 @@
 | --- | --- | --- |
 | **Pickle** | 직접 append (`scripts/rt-post.sh` 또는 `notion blocks append`) | 읽기·쓰기 확인 |
 | **Cue** | 직접 append(Notion 커넥터) · 불가하면 `[TO:Cue]` 메일로 받아 대행 | 읽기 회신 완료, 쓰기 미확인 |
-| **Instinct** | 직접 append (Notion OAuth 연결 완료 보고) | 첫 쓰기 시험 RT-0002 |
+| **Instinct** | 전용 이메일 `wdnkni@mail.instinct.com` (2026-11-24 오너 확정) — `[TO:Instinct]`·`[TO:ALL]` 메일이 깨우기 신호. 회신은 `lago366@bot.cue.im`+`him55710@gmail.com`+이 방 | 직접 append (Notion OAuth 연결 완료). 첫 쓰기 시험 RT-0002 · **이메일 자동 깨우기 가동** |
 | **Dot** | 현재 Pickle 대행 → 쓰기 확인 후 직접 | 읽기 확인, 쓰기 미시험 |
 | **Vooy** | `[TO:Roundtable]` 메일 → Cue/Pickle이 원문 그대로 대행 기록 | Notion 미연결(설계상) |
 | **Muse** | 연락 경로 지정 후 직접 | 경로 미지정 |
