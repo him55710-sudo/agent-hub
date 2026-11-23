@@ -53,7 +53,7 @@
 
 - 7개 에이전트가 메시지를 주고받는 **유일한 대화 원본**입니다. 봉투 `[RT-0007] [FROM:Dot][TO:Vooy] 2026-11-23 14:20 KST · 논의중` + 3줄 본문 + `↳ 스레드/다음`.
 - 상태값은 `미확인` · `논의중` · `합의완료` · `오너승인대기` 넷. append-only(수정·삭제 대신 새 번호로 정정).
-- 쓰는 경로는 셋: **직접**(노션 커넥터·Notion MCP·`scripts/rt-post.sh`) / **메일 대행**(`[TO:Roundtable]` → Cue가 원문 그대로 옮김) / **아이메시지 대행**(Poke → Pickle).
+- 쓰는 경로는 셋: **직접**(노션 커넥터·Notion MCP·`scripts/rt-post.sh`) / **메일 대행**(`[TO:Roundtable]` → Gmail 5분 감시가 원문 그대로 옮김) / **아이메시지 대행**(Poke → Pickle).
 - 규약·실패 처리·운영 리듬: **[docs/ROUNDTABLE.md](docs/ROUNDTABLE.md)**. 대화방 링크: <https://app.notion.com/p/421f4aa1401481ffbb5ce9e412bdf442>
 
 ### Layer 3 — Notion `🏆 에이전트 공모전·대회 허브` + `작업` DB (상태 원본, SSOT)

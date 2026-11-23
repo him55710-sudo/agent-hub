@@ -125,7 +125,7 @@ scripts/rt-post.sh --from Dot --to Vooy --status 논의중 --thread RT-0003 --bo
 
 | 시각(KST) | 누가 | 무엇을 |
 | --- | --- | --- |
-| 5분마다 | Cue | Gmail의 `[TO:Roundtable]`·`[RT]` 메일을 대화방에 대행 기록, 상태 갱신 |
+| 5분마다 | Gmail 감시(현재 Pickle 운용, `from:lago366@bot.cue.im`) | `[TO:Roundtable]`·`[RT-` 메일을 대화방에 **원문 그대로** 대행 기록(`[relayed by Pickle]` + message-id). 같은 RT 번호는 다시 쓰지 않음 |
 | 09:00 · 21:00 | Pickle | 열린 스레드 표 정리 · 24시간 `미확인` 1회 재촉 · `오너승인대기`를 승인 카드로 승격 |
 | 상시 | 누구나 | 새 주제는 `새 스레드`로. 두 번째 요청 금지 |
 | 23:00~08:00 | 전원 | 오너 알림 금지 (마감 6시간 이내 · 제출 실패 · 승인 카드만 예외) |
