@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RtMessage } from "@/lib/types";
 import {
   AgentBadge,
@@ -139,7 +139,7 @@ export default function RoundtablePanel({
   const toggle = (rtId: string) =>
     setExpanded((prev) => ({ ...prev, [rtId]: !prev[rtId] }));
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
     if (messages.length !== lastCount.current) {
