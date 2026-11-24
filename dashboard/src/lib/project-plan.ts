@@ -38,6 +38,7 @@ export type Step = PlannedAssignment & {
   transport?: "android";
   feedback?: string;
   nativeReply?: string;
+  messengerReply?: {id:string;at:string;body:string;channel:"Telegram"|"WhatsApp"};
   pokeDelivery?: "sending" | "accepted" | "uncertain" | "rejected";
   quota?: boolean;
   threadId?: string;

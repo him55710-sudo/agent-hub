@@ -709,6 +709,7 @@ export function RunConversation({
                           <a href={"#mail/" + s.threadId}>원본 대화 ↗</a>
                         )}
                         {s.androidJobId && <a href={`#agent/${s.role}/channels`}>실제 앱 요청·답변 원문 ↗</a>}
+                        {s.messengerReply && <a href={`#agent/${s.role}/records`}>실제 {s.messengerReply.channel} 회신 원문 ↗</a>}
                         {run.mode === "codex" && s.started && (
                           <a href={"#chat/" + s.id}>Codex 대화 ↗</a>
                         )}

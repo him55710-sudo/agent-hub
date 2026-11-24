@@ -27,6 +27,9 @@ import {
 import { readRuns, runsFile as file } from "./project-store";
 import { androidProjectStep, usesNativeProjectStep, nativeAwaitingReply } from "./project-android";
 import { androidJobs } from "./android-bridge";
+import { syncProjectServiceNotes } from "./project-notion";
+import { messengerEntries,startMessengerSync } from "./messenger-replies";
+import { projectMessengerReply } from "./project-messenger";
 export { readRuns } from "./project-store";
 function change(dir: string, id: string, edit: (run: ProjectRun) => void) {
   const all = readRuns(dir),
@@ -65,6 +68,7 @@ function updateStep(
     }
     Object.assign(s, patch);
   });
+  if(patch.status==="done")void syncProjectServiceNotes(dir).catch(()=>{});
 }
 export function createRun(
   dir: string,
@@ -383,6 +387,8 @@ async function pokeStep(dir: string, run: ProjectRun, index: number) {
     }
     return;
   }
+  const native=projectMessengerReply(step,messengerEntries(dir,"Poke"));
+  if(native){updateStep(dir,run.id,step.id,{...native,status:"done",quota:false,detail:"실제 Telegram의 같은 요청 ID 완료 회신 확인"});return;}
   syncMailbox(dir);
   const candidate =
     readTeamFeed(dir).mail.find(
@@ -424,6 +430,10 @@ async function pokeStep(dir: string, run: ProjectRun, index: number) {
 async function mailStep(dir: string, run: ProjectRun, i: number) {
   const s = run.stages[i];
   const delivery = deliveries(dir).find((d) => d.id === s.id);
+  if(s.role==="Instinct" && delivery?.state==="sent") {
+    const native=projectMessengerReply(s,messengerEntries(dir,"Instinct"));
+    if(native){updateStep(dir,run.id,s.id,{...native,status:"done",quota:false,detail:"실제 WhatsApp의 같은 요청 ID 완료 회신 확인"});return;}
+  }
   if (!s.threadId) {
     const instruction = [
       "다음 담당자와 공유할 결과만 아래 형식으로 이 메일에 회신해 주세요.",
@@ -535,8 +545,11 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
 }
 export function startProjectEngine(dir: string) {
   if (runtime.hubProjectEngine) return;
+  startMessengerSync(dir);
   const busy = new Set<string>();
+  let nextNotes=0;
   function tick() {
+    if(Date.now()>=nextNotes){nextNotes=Date.now()+60000;void syncProjectServiceNotes(dir).catch(()=>{});}
     let runs: ProjectRun[];
     try {
       runs = readRuns(dir);

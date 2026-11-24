@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 import { selectParticipants } from "@/lib/discussion";
 import { getConfig } from "@/lib/env";
 import { jsonError, normalizeText } from "@/lib/http";
+import { projectServiceNotes } from "@/lib/project-notion";
 import {
   createRun,
   addTurn,
@@ -28,6 +29,7 @@ export function GET() {
     folders: readFolders(dir),
     preferences: readPreferences(dir),
     sources: readSourceRooms(dir),
+    notes: projectServiceNotes(dir),
   });
 }
 export async function POST(req: Request) {
