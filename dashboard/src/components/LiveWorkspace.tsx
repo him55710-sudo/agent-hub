@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useRef, useState, type FormEvent } from "react";
 import type { ActiveRole } from "@/lib/operating-guide";
-import type { LiveSnapshot } from "@/lib/live-types";
+import type { LiveMessage, LiveSnapshot } from "@/lib/live-types";
+import { applyLivePatch, type LivePatch } from "@/lib/live-patch";
 import { MarkdownBody } from "./HubDocument";
 import "./live.css";
 
@@ -21,6 +22,26 @@ const labels = {
   waiting: "확인 요청",
   offline: "연결 확인",
 };
+const LiveEntry = memo(function LiveEntry({ message: m }: { message: LiveMessage }) {
+  if (m.kind === "activity") return (
+    <details className="live-activity">
+      <summary>{displayRole(m.from)} · 작업 기록{m.streaming ? " · 실행 중" : ""}</summary>
+      <pre>{m.body}</pre>
+    </details>
+  );
+  return (
+    <article className={"live-message " + (m.from === "오너" ? "mine" : "")}>
+      <header>
+        {m.from !== "오너" && <span>✳</span>}
+        <b>{displayRole(m.from)}</b>
+        <span>→ {m.to === "ALL" ? "Codex 팀" : displayRole(m.to)}</span>
+        <time>{new Date(m.at).toLocaleTimeString("ko-KR", {hour:"2-digit",minute:"2-digit"})}</time>
+      </header>
+      <MarkdownBody text={m.body || "답변 작성 중…"} />
+      <small>{m.streaming ? "● 작성 중" : m.state === "queued" ? "전달 대기" : m.state === "delivered" ? "세션에 전달됨" : m.state === "failed" ? "전달 확인 필요 · 작업 기록 확인 후 다시 요청하세요" : ""}</small>
+    </article>
+  );
+});
 async function post(value: object) {
   const r = await fetch("/api/live", {
     method: "POST",
@@ -55,6 +76,11 @@ export default function LiveWorkspace() {
     events.addEventListener("snapshot", (e) => {
       const value = JSON.parse((e as MessageEvent).data);
       setState(value);
+      setOnline(true);
+    });
+    events.addEventListener("patch", (e) => {
+      const patch: LivePatch = JSON.parse((e as MessageEvent).data);
+      setState(previous => applyLivePatch(previous, patch));
       setOnline(true);
     });
     events.onerror = () => setOnline(false);
@@ -132,8 +158,8 @@ export default function LiveWorkspace() {
       <header className="live-toolbar">
         <div>
           <span className={"live-dot " + (online ? "online" : "")} />
-          <b>{online ? "실시간 연결" : "재연결 중"}</b>
-          <small>현재 Codex 로그인 · 개발용 역할 세션</small>
+          <b>{!online ? "화면 재연결 중" : state.connection.ready ? "Codex 실행 연결됨" : "화면 연결됨"}</b>
+          <small>현재 Codex 로그인 · 개발용 역할 세션 · {state.connection.detail}</small>
         </div>
         <button onClick={() => setNewRoom(!newRoom)}>＋ 프로젝트 대화</button>
       </header>
@@ -260,49 +286,7 @@ export default function LiveWorkspace() {
                 el.scrollHeight - el.scrollTop - el.clientHeight < 110;
             }}
           >
-            {messages.map((m) =>
-              m.kind === "activity" ? (
-                <details className="live-activity" key={m.id}>
-                  <summary>
-                    {m.from} · 작업 기록{m.streaming ? " · 실행 중" : ""}
-                  </summary>
-                  <pre>{m.body}</pre>
-                </details>
-              ) : (
-                <article
-                  className={
-                    "live-message " + (m.from === "오너" ? "mine" : "")
-                  }
-                  key={m.id}
-                >
-                  <header>
-                    {m.from !== "오너" && <span>✳</span>}
-                    <b>{displayRole(m.from)}</b>
-                    <span>
-                      → {m.to === "ALL" ? "Codex 팀" : displayRole(m.to)}
-                    </span>
-                    <time>
-                      {new Date(m.at).toLocaleTimeString("ko-KR", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </time>
-                  </header>
-                  <MarkdownBody text={m.body || "답변 작성 중…"} />
-                  <small>
-                    {m.streaming
-                      ? "● 작성 중"
-                      : m.state === "queued"
-                        ? "전달 대기"
-                        : m.state === "delivered"
-                          ? "세션에 전달됨"
-                          : m.state === "failed"
-                            ? "전달 확인 필요 · 작업 기록 확인 후 다시 요청하세요"
-                            : ""}
-                  </small>
-                </article>
-              ),
-            )}
+            {messages.map(m => <LiveEntry key={m.id} message={m} />)}
             {!messages.length && (
               <div className="live-welcome">
                 <h3>
@@ -322,7 +306,7 @@ export default function LiveWorkspace() {
             .filter((a) => a.roomId === room.id)
             .map((a) => (
               <section className="live-approval" key={a.id}>
-                <b>{a.role}의 확인 요청</b>
+                <b>{displayRole(a.role)}의 확인 요청</b>
                 <pre>{a.body}</pre>
                 {a.method === "item/tool/requestUserInput" ? (
                   <>
@@ -399,11 +383,16 @@ export default function LiveWorkspace() {
               </button>
             </footer>
           </form>
+          {room.notion && <p className="live-connection">
+            {room.notion.detail}{" "}
+            {room.notion.pageId && <a href={"https://app.notion.com/p/"+room.notion.pageId.replaceAll("-","")} target="_blank" rel="noreferrer">Notion 원문 ↗</a>}
+            {room.notion.state === "error" && <button onClick={()=>void action({action:"notes",id:room.id})}>기록 다시 시도</button>}
+          </p>}
           {room.sessions.some((s) => s.detail && s.status === "offline") && (
             <p className="hub-alert">
               {room.sessions
                 .filter((s) => s.status === "offline")
-                .map((s) => s.role + " · " + s.detail)
+                .map((s) => displayRole(s.role) + " · " + s.detail)
                 .join("\n")}
             </p>
           )}

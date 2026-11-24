@@ -50,6 +50,8 @@ export async function POST(request: Request) {
       )
         return jsonError("body", "메시지는 2만 자 이내로 입력하세요.", 400);
       hub.message(v.room, v.id, v.to, v.body.trim());
+    } else if (v.action === "notes") {
+      void hub.syncNotes(v.id);
     } else if (v.action === "approve")
       hub.approve(
         v.id,

@@ -7,6 +7,7 @@ import { checkCodex, codexEnvironment } from "./local-codex";
 import { codingTools, executeCodingTool } from "./live-tools";
 import { AGENTS } from "./agents";
 import { writeTeamJson } from "./team-feed";
+import { liveNoteBatch, writeLiveNote } from "./live-notion";
 import type { ActiveRole } from "./operating-guide";
 import type {
   LiveApproval,
@@ -20,7 +21,7 @@ const roles = AGENTS.map((a) => a.key as ActiveRole);
 const bridgeVersion = 2;
 const instructions = (role: ActiveRole) =>
   [
-    `당신은 Agent Hub의 ${role}. 담당은 ${AGENTS.find((a) => a.key === role)?.role}.`,
+    `당신은 Agent Hub의 Codex 기반 코딩 팀 역할입니다. 내부 역할 식별자는 ${role}, 담당은 ${AGENTS.find((a) => a.key === role)?.role}입니다. 외부 Cue·Pickle·Dot·Vooy·Instinct·Poke 서비스의 실제 에이전트와는 별개이며 이 세션의 실행 주체는 Codex라고 설명하세요.`,
     "파일 조회·작성·명령 실행은 hub_read, hub_write, hub_command 도구를 사용하세요. PowerShell, Node, Python으로 실제 작업을 수행하고 종료코드를 확인하세요. 다른 에이전트의 질문에 답할 때는 hub_message로 해당 담당자에게 회신하세요.",
     "한국어로 사용자 요청을 실제 완료하세요. 이 대화는 이메일이 아닌 상시 Codex 세션입니다.",
     "팀원은 Cue(배정), Instinct(탐색), Vooy(근거), Dot(제작), Pickle(검수), Poke(요약)입니다.",
@@ -56,6 +57,7 @@ class LiveHub {
   private dirty = false;
   private checked = 0;
   private pumping = false;
+  private noting = new Set<string>();
 
   constructor(private directory: string) {
     try {
@@ -130,6 +132,27 @@ class LiveHub {
     const r = this.rooms.find((r) => r.id === id);
     if (!r) throw Error("대화방을 찾지 못했습니다.");
     return r;
+  }
+  async syncNotes(roomId: string) {
+    const room = this.room(roomId);
+    if (this.noting.has(roomId) || room.sessions.some(s => s.status === "working" || s.status === "waiting") || room.messages.some(m=>m.state === "queued")) return;
+    if (!liveNoteBatch(room)) return;
+    this.noting.add(roomId);
+    room.notion = { ...room.notion, state: "pending", detail: "완료된 작업을 Notion에 기록 중" };
+    this.changed(); this.flush();
+    let saved = false;
+    try {
+      const result = await writeLiveNote(this.directory,room);
+      if (result) {
+        room.notion = { ...result, state:"synced",detail:"완료된 대화를 Notion에 기록했습니다." };
+        saved = true;
+      }
+    } catch (error) {
+      room.notion = { ...room.notion,state:"error",detail:(error as Error).message };
+    } finally {
+      this.noting.delete(roomId); this.changed(); this.flush();
+      if (saved && liveNoteBatch(room)) setTimeout(()=>void this.syncNotes(roomId),500).unref();
+    }
   }
   create(id: string, title: string, workspace?: string) {
     const previous = this.rooms.find((r) => r.id === id);
@@ -672,6 +695,7 @@ class LiveHub {
         });
       this.flush();
       void this.pump();
+      setTimeout(() => void this.syncNotes(room.id), 500).unref();
     }
     this.changed();
   }

@@ -1,5 +1,6 @@
 import { getConfig } from "@/lib/env";
 import { liveHub } from "@/lib/live-hub";
+import { livePatchPublisher } from "@/lib/live-patch";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export function GET(request: Request) {
@@ -12,14 +13,22 @@ export function GET(request: Request) {
     start(controller) {
       let timer: NodeJS.Timeout | undefined;
       let closed = false;
+      let initial = true;
+      const publish = livePatchPublisher();
       const emit = () => {
         timer = undefined;
-        if (!closed)
+        if (!closed) {
+          const state = hub.snapshot(), patch = publish(state);
+          const event = initial ? "snapshot" : "patch";
+          const value = initial ? state : patch;
+          initial = false;
+          if (!value) return;
           controller.enqueue(
             encoder.encode(
-              `event: snapshot\ndata: ${JSON.stringify(hub.snapshot())}\n\n`,
+              `event: ${event}\ndata: ${JSON.stringify(value)}\n\n`,
             ),
           );
+        }
       };
       const unsubscribe = hub.subscribe(() => {
         timer ??= setTimeout(emit, 100);

@@ -40,6 +40,7 @@ export type LiveRoom = {
   paused: boolean;
   sessions: LiveSession[];
   messages: LiveMessage[];
+  notion?: { state: "pending" | "synced" | "error"; detail: string; lastMessageId?: string; pageId?: string };
 };
 export type LiveSnapshot = {
   rooms: LiveRoom[];
