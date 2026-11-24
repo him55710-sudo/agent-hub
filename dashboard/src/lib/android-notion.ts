@@ -1,0 +1,56 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { androidJobs, type AndroidJob } from "./android-bridge";
+import { callConnectedApp } from "./codex-apps";
+import { writeTeamJson } from "./team-feed";
+
+export type AndroidNote = { marker: string; pageId: string; state: "saved" | "retry"; at: string; detail?: string };
+function read<T>(dir: string, name: string, fallback: T): T {
+  try { return JSON.parse(readFileSync(join(dir, name), "utf8")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback; throw error; }
+}
+export const androidNotes = (dir: string) => read<Record<string, AndroidNote>>(dir, "android-notion.json", {});
+export function androidNote(job: AndroidJob) {
+  if (job.state !== "reply" || !job.reply || !job.device) return;
+  const hash = createHash("sha256").update(job.reply).digest("hex").slice(0, 20);
+  const marker = `ANDROID-REPLY ${job.id}:${hash}`;
+  const excerpt = job.reply.slice(0, 12000);
+  return { marker, content: `\n\n## 실제 ${job.role} 앱 · 요청과 응답\n\n실행 주체: ${job.device.package} · ${job.device.runtime} · 로컬 ADB\n\n요청 ID: ${job.id}\n\n요청 시각: ${job.at} · 답변 확인: ${job.replyAt}\n\n### 오너 요청\n\n${job.body}\n\n### 실제 앱 답변\n\n${excerpt}${excerpt.length < job.reply.length ? "\n\n(긴 답변의 앞부분입니다. 전체 원문은 이 PC의 Agent Hub에 보관합니다.)" : ""}\n\n${marker}` };
+}
+const host = globalThis as typeof globalThis & { androidNoteWriters?: Set<string> };
+export async function syncAndroidNotes(dir: string) {
+  const writers = host.androidNoteWriters ??= new Set();
+  if (writers.has(dir)) return;
+  writers.add(dir);
+  try {
+    const { pageId } = read<{ pageId?: string }>(dir, "service-control.json", {});
+    if (!pageId) return;
+    const notes = androidNotes(dir);
+    const pending = androidJobs(dir).map(job => ({ job, note: androidNote(job) })).filter(({ job, note }) => {
+      const prior = notes[job.id];
+      if (!note || (prior?.state === "saved" && prior.marker === note.marker && prior.pageId === pageId)) return false;
+      return prior?.state !== "retry" || Date.now() - Date.parse(prior.at) >= 60000;
+    }).slice(0, 6);
+    if (!pending.length) return;
+    let text: string;
+    try { text = (await callConnectedApp<{ text: string }>("notion.fetch", { id: pageId })).text; }
+    catch (error) {
+      for (const { job, note } of pending) notes[job.id] = { marker: note!.marker, pageId, state: "retry", at: new Date().toISOString(), detail: (error as Error).message.slice(0, 300) };
+      writeTeamJson(dir, "android-notion.json", notes);
+      return;
+    }
+    for (const { job, note } of pending) {
+      try {
+        if (!text.includes(note!.marker)) {
+          await callConnectedApp("notion.notion-update-page", { page_id: pageId, command: "insert_content", position: { type: "end" }, content: note!.content });
+          text += "\n" + note!.marker;
+        }
+        notes[job.id] = { marker: note!.marker, pageId, state: "saved", at: new Date().toISOString() };
+      } catch (error) {
+        notes[job.id] = { marker: note!.marker, pageId, state: "retry", at: new Date().toISOString(), detail: (error as Error).message.slice(0, 300) };
+      }
+      writeTeamJson(dir, "android-notion.json", notes);
+    }
+  } finally { writers.delete(dir); }
+}

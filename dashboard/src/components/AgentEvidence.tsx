@@ -125,7 +125,7 @@ export default function AgentEvidence({
       <details className="ops-card" open={focused || undefined}>
         <summary>개인 앱에서 가져온 대화 · {entries.length}건</summary>
         <p>
-          {role === "Cue" || role === "Vooy" ? "BlueStacks에서 수신한 대화 화면이 여기에 보관됩니다. " : ""}
+          {role === "Cue" || role === "Vooy" || role === "Pickle" ? "BlueStacks에서 수신한 대화 화면이 여기에 보관됩니다. " : ""}
           대화를 직접 붙여 넣거나 TXT 파일을 선택할 수도 있습니다.
         </p>
         {entries.map((e) => (

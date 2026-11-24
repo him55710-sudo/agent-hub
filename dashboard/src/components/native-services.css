@@ -21,6 +21,21 @@
 .native-services .ops-card dd p { color: var(--muted); font-size: 13px; }
 .native-services button:disabled { opacity: .5; cursor: not-allowed; }
 .native-services pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.native-chat > header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.native-chat h2 { margin:4px 0; }
+.native-chat-status { font-size:12px; color:#45675a; padding:7px 10px; background:#edf5ee; border-radius:20px; }
+.native-chat-log { max-height:580px; overflow:auto; display:grid; gap:22px; margin:22px 0; }
+.native-chat-exchange { display:grid; gap:10px; }
+.native-chat-owner,.native-chat-reply { padding:14px 18px; border-radius:14px; max-width:90%; overflow-wrap:anywhere; }
+.native-chat-owner { justify-self:end; background:#eef0f8; }
+.native-chat-reply { background:#f5f5f1; }
+.native-chat p { white-space:pre-wrap; }
+.native-chat small { color:var(--muted); font-size:12px; }
+.native-chat-exchange > details { padding:0 8px; font-size:12px; color:var(--muted); }
+.native-chat form { display:grid; gap:10px; }
+.native-chat textarea { width:100%; min-height:95px; resize:vertical; border:1px solid var(--line); border-radius:12px; padding:14px; background:var(--paper,#fff); color:inherit; font:inherit; }
+.native-chat form > button { justify-self:end; }
+.native-chat button:disabled { opacity:.5; cursor:not-allowed; }
 @media (max-width: 1000px) {
   .native-services .ops-card dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

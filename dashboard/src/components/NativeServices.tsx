@@ -1,5 +1,7 @@
 "use client";
 import "./native-services.css";
+import NativeChat from "./NativeChat";
+import type { AndroidNote } from "@/lib/android-notion";
 import { useEffect, useRef, useState } from "react";
 import { AGENTS } from "@/lib/agents";
 import type { ActiveRole } from "@/lib/operating-guide";
@@ -20,6 +22,7 @@ type Mobile = {
   runtimes?: { id: AndroidRuntime; label: string; installed: boolean }[];
   sdk?: number;
   androidVersion?: string;
+  notes?: Record<string, AndroidNote>;
 };
 type Services = {
   pageId?: string;
@@ -105,21 +108,29 @@ export default function NativeServices() {
   }
   async function map() {
     const app: AndroidApp = { package: pkg };
+    if (pkg === "com.pickle.client" && ["첨부 추가","채팅"].every(marker=>nodes.some(n=>n.packageName===pkg && (n.text===marker || n.description===marker))))
+      app.requiredMarkers=["첨부 추가","채팅"];
+    if (pkg === "ai.manus.agents" && ["채팅","음성 통화"].every(marker=>nodes.some(n=>n.packageName===pkg && n.description===marker)))
+      app.requiredMarkers=["채팅","음성 통화"];
+    if (pkg === "com.vooy.mobile" && ["추가 메뉴","대화방 메뉴 열기"].every(marker=>nodes.some(n=>n.packageName===pkg && n.description===marker)))
+      app.requiredMarkers=["추가 메뉴","대화방 메뉴 열기"];
     for (const key of ["input", "send", "response"] as const) {
       const n = nodes.find((n) => String(n.index) === selectors[key]);
       if (n)
         app[key] = {
           resource: n.resource,
-          description: n.description,
+          description: key === "response" ? "" : n.description,
           className: n.className,
+          ...(key === "send" && pkg === "ai.manus.agents" && n.className === "android.widget.ImageView" && !n.resource && !n.description ? {anchor:"input-bottom-right" as const}:{}),
         };
     }
     await act("/api/android-bridge", { action: "map", role, app });
   }
   return (
     <div className="ops-desk native-services">
-      <section className="ops-card">
-        <h2>Cue에게 업무 맡기기</h2>
+      <NativeChat role="Cue"/>
+      <details className="ops-card">
+        <summary>Cue에게 메일로 자료 전달</summary>
         <p>
           요청은 실제 Cue 전용 메일로 전달합니다. Cue의 배정과 각 서비스의
           회신을 원문으로 확인할 수 있습니다.
@@ -177,7 +188,7 @@ export default function NativeServices() {
           </a>
           <a href="#live">Codex 개발 작업실 →</a>
         </div>
-      </section>
+      </details>
       <section className="ops-card">
         <h2>실제 서비스 연결 증거</h2>
         <dl>
@@ -210,6 +221,7 @@ export default function NativeServices() {
                       피클 Google Play 열기 ↗
                     </a>
                   )}
+                  {(a.key === "Cue" || a.key === "Pickle" || a.key === "Vooy") && <div className="ops-links"><a href={`#agent/${a.key}/channels`}>실제 앱과 대화 →</a><a href={`#agent/${a.key}/records`}>수신한 대화 원문 →</a></div>}
                 </dd>
               </div>
             );
@@ -387,11 +399,10 @@ export default function NativeServices() {
                 disabled={
                   busy ||
                   !message.trim() ||
-                  !mobile.config.apps[role]?.input ||
-                  !mobile.config.apps[role]?.send
+                  !mobile.config.apps[role]?.input
                 }
               >
-                {role} 실제 앱에서 전송
+                {role} {mobile.config.apps[role]?.send ? "실제 앱에서 전송" : "앱 초안 준비"}
               </button>
             </form>
           </>
@@ -408,11 +419,14 @@ export default function NativeServices() {
                 ? "실제 답변 확인"
                 : j.state === "submitted"
                   ? "앱 전송 · 답변 대기"
+                  : j.state === "prepared" ? "앱 초안 준비 · 전송 대기"
                   : "전송 확인 필요"}
             </summary>
             <p>{j.body}</p>
             <p>{j.detail}</p>
             {j.reply && <pre>{j.reply}</pre>}
+            {j.reply && <p>Notion {mobile.notes?.[j.id]?.state === "saved" ? "자동 기록 완료" : mobile.notes?.[j.id]?.state === "retry" ? "연결 복구 후 자동 재시도" : "기록 대기"}</p>}
+            {j.state === "prepared" && <button disabled={busy || !mobile.connected || !mobile.config.apps[j.role]?.send} onClick={()=>void act("/api/android-bridge",{action:"submit",id:j.id})}>준비된 요청 보내기</button>}
             <button
               disabled={busy || !mobile.connected}
               onClick={() =>

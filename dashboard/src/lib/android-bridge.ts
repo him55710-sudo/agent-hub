@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { writeTeamJson } from "./team-feed";
 import type { ActiveRole } from "./operating-guide";
 import { AGENTS } from "./agents";
+import { Parser } from "htmlparser2";
+import { randomUUID } from "node:crypto";
 import { androidEnvironment, androidExecutable, androidRuntimeList, type AndroidRuntime } from "./android-runtime";
 
 const execute = promisify(execFile);
@@ -20,9 +22,10 @@ export type AndroidNode = {
   password: boolean;
   clickable: boolean;
 };
-type Selector = Pick<AndroidNode, "resource" | "className" | "description">;
+type Selector = Pick<AndroidNode, "resource" | "className" | "description"> & { anchor?: "input-bottom-right" };
 export type AndroidApp = {
   package: string;
+  requiredMarkers?: string[];
   input?: Selector;
   send?: Selector;
   response?: Selector;
@@ -37,7 +40,7 @@ export type AndroidJob = {
   role: ActiveRole;
   body: string;
   at: string;
-  state: "sending" | "submitted" | "uncertain" | "reply";
+  state: "sending" | "prepared" | "submitted" | "uncertain" | "reply";
   wireText: string;
   device?: { runtime: AndroidRuntime; serial: string; package: string };
   reply?: string;
@@ -82,25 +85,13 @@ async function adb(dir: string, args: string[], binary = false) {
     encoding: binary ? "buffer" : "utf8",
   });
 }
-const decode = (v: string) =>
-  v.replace(
-    /&(quot|apos|amp|lt|gt);|&#(\d+);/g,
-    (_, name: string, n: string) =>
-      n
-        ? String.fromCodePoint(Number(n))
-        : { quot: '"', apos: "'", amp: "&", lt: "<", gt: ">" }[name] || "",
-  );
 export function androidNodes(xml: string): AndroidNode[] {
-  return Array.from(xml.matchAll(/<node\b([^>]*)>/g), (m, index) => {
-    const a = Object.fromEntries(
-      Array.from(m[1].matchAll(/([\w-]+)="([^"]*)"/g), (x) => [
-        x[1],
-        decode(x[2]),
-      ]),
-    );
+  const nodes: AndroidNode[]=[];
+  const parser=new Parser({onopentag(name,a){
+    if(name!=="node") return;
     const password = a.password === "true";
-    return {
-      index,
+    nodes.push({
+      index:nodes.length,
       text: password ? "" : a.text || "",
       description: password ? "" : a["content-desc"] || "",
       resource: a["resource-id"] || "",
@@ -110,22 +101,36 @@ export function androidNodes(xml: string): AndroidNode[] {
       editable: a.class === "android.widget.EditText",
       password,
       clickable: a.clickable === "true",
-    };
-  });
+    });
+  }},{xmlMode:true,decodeEntities:true});
+  parser.end(xml);
+  return nodes;
+}
+async function hierarchyXml(dir: string) {
+  const path = "/data/local/tmp/agenthub-" + randomUUID() + ".xml";
+  try {
+    await adb(dir, ["shell", "uiautomator", "dump", path]);
+    return String((await adb(dir, ["exec-out", "cat", path])).stdout);
+  } finally {
+    await adb(dir, ["shell", "rm", "-f", path]).catch(() => {});
+  }
 }
 async function hierarchy(dir: string) {
-  await adb(dir, [
-    "shell",
-    "uiautomator",
-    "dump",
-    "/sdcard/agenthub-window.xml",
-  ]);
-  const result = await adb(dir, [
-    "shell",
-    "cat",
-    "/sdcard/agenthub-window.xml",
-  ]);
-  return androidNodes(String(result.stdout));
+  return androidNodes(await hierarchyXml(dir));
+}
+export function focusedAndroidPackage(dump: string) {
+  return dump.match(/mCurrentFocus=Window\{[^}\r\n]*?\s([\w.]+)\//)?.[1];
+}
+// Passive observation never launches an app or changes the user's current screen.
+export async function readCurrentAndroidScreen(dir: string, packages: readonly string[]) {
+  return androidLock(async () => {
+    const focus = async () => focusedAndroidPackage(String((await adb(dir, ["shell", "dumpsys", "window"])).stdout));
+    const packageName = await focus();
+    if (!packageName || !packages.includes(packageName)) return;
+    const xml = await hierarchyXml(dir);
+    if (await focus() !== packageName) return;
+    return { packageName, xml, nodes: androidNodes(xml) };
+  });
 }
 export async function androidStatus(dir: string) {
   const config = androidConfig(dir),
@@ -196,15 +201,16 @@ export async function connectAndroid(dir: string, address: string, runtime: Andr
   writeTeamJson(dir, "android-bridge.json", { runtime, serial: target, apps: changedDevice ? {} : prior.apps });
   return androidStatus(dir);
 }
-const host = globalThis as typeof globalThis & { androidBridgeBusy?: boolean };
+const host = globalThis as typeof globalThis & { androidBridgeTail?: Promise<void> };
 export async function androidLock<T>(action: () => Promise<T>): Promise<T> {
-  if (host.androidBridgeBusy)
-    throw Error("다른 앱 작업을 진행 중입니다. 잠시 후 다시 확인하세요.");
-  host.androidBridgeBusy = true;
+  const prior = host.androidBridgeTail ?? Promise.resolve();
+  let release!: () => void;
+  host.androidBridgeTail = new Promise<void>(resolve => { release = resolve; });
+  await prior;
   try {
     return await action();
   } finally {
-    host.androidBridgeBusy = false;
+    release();
   }
 }
 export async function mapAndroidApp(
@@ -221,13 +227,17 @@ export async function mapAndroidApp(
   if (!state.packages.includes(app.package))
     throw Error("선택한 패키지가 Android에 설치되지 않았습니다.");
   for (const field of ["input", "send", "response"] as const) {
+    if (app[field]?.anchor && (field!=="send" || app[field]!.anchor!=="input-bottom-right")) throw Error("지원하는 전송 버튼 위치를 선택하세요.");
     if (
       app[field] &&
       (!app[field]!.className ||
-        (!app[field]!.resource && !app[field]!.description))
+        (!app[field]!.resource && !app[field]!.description && (app.requiredMarkers?.length ?? 0) < 2))
     )
       throw Error("현재 화면에서 식별 가능한 요소를 선택하세요.");
   }
+  if (app.requiredMarkers && (app.requiredMarkers.length > 8 || app.requiredMarkers.some(m=>typeof m!=="string" || !m.trim() || m.length>100)))
+    throw Error("현재 채팅 화면의 확인 항목을 선택하세요.");
+  if (app.requiredMarkers?.length) verifyAndroidChat(await hierarchy(dir), app);
   const config = androidConfig(dir);
   config.apps[role] = app;
   writeTeamJson(dir, "android-bridge.json", config);
@@ -255,20 +265,43 @@ export async function screenshotAndroid(dir: string) {
   return (await adb(dir, ["exec-out", "screencap", "-p"], true))
     .stdout as Buffer;
 }
-function element(nodes: AndroidNode[], selector?: Selector) {
+export function verifyAndroidChat(nodes: AndroidNode[], app: AndroidApp) {
+  const own = nodes.filter(n=>n.packageName===app.package);
+  if (!own.length) throw Error("실제 앱 화면이 다른 창에 가려졌거나 전환 중입니다. 앱 화면을 확인하세요.");
+  if (own.some(n=>n.password)) throw Error("로그인·인증 화면에서는 입력하지 않습니다. 앱의 채팅 화면을 여세요.");
+  if (app.requiredMarkers?.some(marker=>!own.some(n=>n.text===marker || n.description===marker)))
+    throw Error("연결할 때 확인한 채팅 화면이 아닙니다. 앱의 대화창을 다시 여세요.");
+  return own;
+}
+export function selectAndroidElement(nodes: AndroidNode[], selector?: Selector) {
   if (!selector)
     throw Error("실제 채팅 화면에서 입력칸과 전송 버튼을 지정하세요.");
-  const matches = nodes.filter(
+  let matches = nodes.filter(
     (n) =>
       n.className === selector.className &&
       (selector.resource
         ? n.resource === selector.resource
         : n.description === selector.description),
   );
+  if (selector.anchor === "input-bottom-right") {
+    const inputs=nodes.filter(n=>n.editable&&!n.password);
+    if (inputs.length!==1) throw Error("전송 버튼의 기준 입력칸을 확인하지 못했습니다.");
+    const rect=(n:AndroidNode)=>n.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+    const box=rect(inputs[0]);
+    if (!box) throw Error("입력칸의 실제 위치를 확인하세요.");
+    const candidates=matches.filter(n=>{
+      const b=rect(n); if(!b||!n.clickable)return false;
+      const x=(b[0]+b[2])/2,y=(b[1]+b[3])/2;
+      return y>=box[3] && y<=box[3]+160 && Math.abs(x-box[2])<=Math.max(160,(box[2]-box[0])*.15);
+    }).sort((a,b)=>rect(b)![2]-rect(a)![2]);
+    if(candidates.length>1 && rect(candidates[0])![2]===rect(candidates[1])![2]) throw Error("전송 버튼 위치가 겹칩니다. 실제 화면을 다시 확인하세요.");
+    matches=candidates.slice(0,1);
+  }
   if (matches.length !== 1 || matches[0].password)
     throw Error("채팅 요소를 현재 화면에서 하나로 확인하지 못했습니다.");
   return matches[0];
 }
+const element=selectAndroidElement;
 async function tap(dir: string, node: AndroidNode) {
   const b = node.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/);
   if (!b) throw Error("실제 화면 좌표를 확인하지 못했습니다.");
@@ -305,7 +338,7 @@ export async function sendAndroidMessage(
   }
   const app = await openApp(dir, role),
     before = await hierarchy(dir),
-    input = element(before, app.input);
+    input = element(verifyAndroidChat(before,app), app.input);
   if (input.packageName !== app.package || before.some((n) => n.password))
     throw Error(
       "앱의 로그인·인증 화면은 BlueStacks에서 직접 완료한 뒤 채팅 화면을 여세요.",
@@ -314,7 +347,6 @@ export async function sendAndroidMessage(
     throw Error(
       "비어 있는 실제 채팅 입력칸을 확인하세요. 기존 초안은 화면에서 확인할 수 있습니다.",
     );
-  element(before, app.send);
   const job: AndroidJob = {
     id,
     role,
@@ -334,17 +366,18 @@ export async function sendAndroidMessage(
   save();
   try {
     await tap(dir, input);
-    const text = job.wireText.replace(/ /g, "%s").replace(/'/g, "'\\''");
-    await adb(dir, ["shell", "input", "text", "'" + text + "'"]);
+    // Large injected strings can be truncated by a busy native composer (observed in Vooy).
+    for (let offset = 0; offset < job.wireText.length; offset += 120) {
+      const text = job.wireText.slice(offset, offset + 120).replace(/ /g, "%s").replace(/'/g, "'\\''");
+      await adb(dir, ["shell", "input", "text", "'" + text + "'"]);
+    }
     const typed = await hierarchy(dir);
-    if (element(typed, app.input).text !== job.wireText)
+    if (element(verifyAndroidChat(typed,app), app.input).text !== job.wireText)
       throw Error("입력된 원문을 대조하지 못했습니다. 앱의 초안을 확인하세요.");
-    await tap(dir, element(typed, app.send));
-    const after = await hierarchy(dir);
-    if (element(after, app.input).text.trim())
-      throw Error("전송 버튼을 눌렀지만 입력칸이 비워지지 않았습니다.");
-    job.state = "submitted";
-    job.detail = "실제 앱의 입력·전송 확인 · 서비스 답변 대기";
+    job.state = "prepared";
+    job.detail = "실제 앱에 원문 입력 확인 · 전송 버튼 연결 대기";
+    save();
+    if (app.send) return submitAndroidMessage(dir,id);
   } catch (e) {
     job.state = "uncertain";
     job.detail = (e as Error).message;
@@ -352,33 +385,76 @@ export async function sendAndroidMessage(
   save();
   return job;
 }
+function verifyJobDevice(job: AndroidJob, config: AndroidConfig) {
+  if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== config.apps[job.role]?.package))
+    throw Error("이 요청을 전송했던 Android 기기와 앱을 먼저 다시 연결하세요.");
+}
+export async function submitAndroidMessage(dir: string, id: string) {
+  const jobs=androidJobs(dir), job=jobs.find(j=>j.id===id);
+  if (!job) throw Error("앱에 준비한 요청을 선택하세요.");
+  if (job.state!=="prepared") return job;
+  verifyJobDevice(job,androidConfig(dir));
+  const app=await openApp(dir,job.role);
+  try {
+    const nodes=verifyAndroidChat(await hierarchy(dir),app);
+    if (element(nodes,app.input).text!==job.wireText) throw Error("앱 초안이 변경됐습니다. 원문을 확인하세요.");
+    const send=element(nodes,app.send);
+    // Persist the ambiguous boundary before the irreversible send click.
+    job.state="sending"; job.detail="실제 앱에서 전송 확인 중";
+    writeTeamJson(dir,"android-jobs.json",jobs);
+    await tap(dir,send);
+    const after=verifyAndroidChat(await hierarchy(dir),app);
+    if (element(after,app.input).text.trim()) throw Error("전송 버튼을 눌렀지만 입력칸이 비워지지 않았습니다.");
+    job.state="submitted"; job.detail="실제 앱의 입력·전송 확인 · 서비스 답변 대기";
+  } catch(error) {job.state="uncertain";job.detail=(error as Error).message;}
+  writeTeamJson(dir,"android-jobs.json",jobs);
+  return job;
+}
 export async function readAndroidReply(dir: string, id: string) {
   const jobs = androidJobs(dir),
     job = jobs.find((j) => j.id === id);
   if (!job) throw Error("요청을 선택하세요.");
   const config = androidConfig(dir);
-  if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== config.apps[job.role]?.package))
-    throw Error("이 요청을 전송했던 Android 기기와 앱을 먼저 다시 연결하세요.");
+  verifyJobDevice(job,config);
   const app = await openApp(dir, job.role);
   if (!app.response) throw Error("실제 답변 요소를 먼저 지정하세요.");
-  const nodes = await hierarchy(dir);
-  const matches = nodes.filter(
-    (n) =>
-      n.packageName === app.package &&
-      (app.response!.resource
-        ? n.resource === app.response!.resource
-        : n.description === app.response!.description) &&
-      n.className === app.response!.className &&
-      n.text.includes(id) &&
-      !n.text.includes("Owner request from Cue team") &&
-      !n.text.includes("Agent Hub owner request") &&
-      !n.editable,
-  );
-  if (matches.length) {
-    job.reply = matches.map((n) => n.text).join("\n");
+  const nodes = verifyAndroidChat(await hierarchy(dir),app);
+  const reply = extractAndroidReply(nodes,app,job);
+  if (reply) {
+    job.reply = reply;
     job.replyAt = new Date().toISOString();
     job.state = "reply";
+    job.detail = "실제 앱에서 같은 요청 ID의 답변 확인";
     writeTeamJson(dir, "android-jobs.json", jobs);
   }
   return job;
+}
+export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: AndroidNode[]) {
+  const config = androidConfig(dir), app = config.apps[role];
+  if (!app?.response) return;
+  verifyAndroidChat(nodes, app);
+  const jobs = androidJobs(dir);
+  let changed = false;
+  for (const job of jobs.filter(j => j.role === role && j.state !== "prepared" && j.state !== "sending")) {
+    if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== app.package)) continue;
+    const reply = extractAndroidReply(nodes, app, job);
+    if (!reply || reply === job.reply) continue;
+    job.reply = reply; job.replyAt = new Date().toISOString(); job.state = "reply";
+    job.detail = "실제 앱에서 같은 요청 ID의 답변 자동 수신";
+    changed = true;
+  }
+  if (changed) writeTeamJson(dir, "android-jobs.json", jobs);
+}
+export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: AndroidJob) {
+  if (!app.response) return;
+  const matches = nodes.filter(
+    (n) =>
+      n.packageName === app.package &&
+      (!app.response!.resource || n.resource === app.response!.resource) &&
+      n.className === app.response!.className &&
+      !n.editable,
+  ).map(n=>(n.text || n.description).trim()).filter(text=>text.includes(job.id)
+    && !text.includes("Owner request from Cue team") && !text.includes("Agent Hub owner request")
+    && !job.wireText.includes(text) && !job.body.includes(text));
+  return matches.length ? [...new Set(matches)].join("\n") : undefined;
 }

@@ -10,9 +10,12 @@ import {
   readAndroidReply,
   screenshotAndroid,
   sendAndroidMessage,
+  submitAndroidMessage,
 } from "@/lib/android-bridge";
 import { AGENTS } from "@/lib/agents";
 import type { ActiveRole } from "@/lib/operating-guide";
+import { androidNotes, syncAndroidNotes } from "@/lib/android-notion";
+import { startAndroidSync } from "@/lib/bluestacks";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export async function GET(req: Request) {
@@ -26,7 +29,8 @@ export async function GET(req: Request) {
           headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
         },
       );
-    return NextResponse.json(await androidStatus(dir));
+    startAndroidSync(dir);
+    return NextResponse.json({ ...await androidStatus(dir), notes: androidNotes(dir) });
   } catch (e) {
     return jsonError("android", (e as Error).message, 409);
   }
@@ -68,8 +72,13 @@ export async function POST(req: Request) {
         return NextResponse.json({
           job: await sendAndroidMessage(dir, v.id, role, v.body.trim()),
         });
-      if (v.action === "reply" && typeof v.id === "string")
-        return NextResponse.json({ job: await readAndroidReply(dir, v.id) });
+      if (v.action === "reply" && typeof v.id === "string") {
+        const job = await readAndroidReply(dir, v.id);
+        void syncAndroidNotes(dir).catch(() => {});
+        return NextResponse.json({ job });
+      }
+      if (v.action === "submit" && typeof v.id === "string")
+        return NextResponse.json({ job: await submitAndroidMessage(dir, v.id) });
       return jsonError("action", "앱과 수행할 작업을 선택하세요.", 400);
     });
   } catch (e) {

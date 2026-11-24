@@ -13,12 +13,13 @@ import UsageSignals from "./UsageSignals";
 import { participants, portrait } from "@/lib/discussion";
 import { AGENTS } from "@/lib/agents";
 import { MAX_ITEMS, TEAM_DRAFT_KEY, TEAM_NOTION_HUB } from "@/lib/constants";
-import { teamMailRoute, TEAM_CHANNELS, usesTeamInbox } from "@/lib/team-channels";
+import { instinctDraftUrl, teamMailRoute, TEAM_CHANNELS, usesTeamInbox } from "@/lib/team-channels";
 import { deliveryStatus, latestTeamMail } from "@/lib/team-mail-status";
 import type { AgentKey, LocalJob, TeamFeed, TeamMail, TeamTask } from "@/lib/types";
 import type { Delivery } from "@/lib/team-inbox";
 import HubDocument, { MarkdownBody, notionId, type HubDoc } from "./HubDocument";
 import AgentEvidence from "./AgentEvidence";
+import MessengerReplies from "./MessengerReplies";
 import OperationsDesk from "./OperationsDesk";
 import { RoomComposer, ProjectActivity, RunConversation } from "./DiscussionRoom";
 import { isWorkspaceTask, type ProjectRun } from "@/lib/project-plan";
@@ -30,6 +31,7 @@ import AgentNotes from "./AgentNotes";
 import PickleHandoff from "./PickleHandoff";
 import LiveWorkspace from "./LiveWorkspace";
 import NativeServices from "./NativeServices";
+import NativeChat from "./NativeChat";
 import "./hub.css";
 import "./studio.css";
 import "./discussion.css";
@@ -40,7 +42,7 @@ import type { Preferences } from "@/lib/project-lifecycle";
 type Job = LocalJob & { prompt:string; answer?:string };
 type Notion = { connected:boolean; syncing:boolean; detail?:string; source?:string };
 type MailTurn = { id:string; sent:boolean; from:string; at:string; body:string };
-type Channel = "mail" | "codex" | "poke" | "telegram";
+type Channel = "mail" | "codex" | "poke" | "telegram" | "whatsapp";
 type Item = { id:string; role:AgentKey|"미배정"; participants?:AgentKey[]; title:string; status:string; time:string; kind:"mail"|"codex"|"notion"|"delivery"; link:string };
 const labels: Record<LocalJob["status"],string> = { queued:"대기",running:"작업 중",completed:"완료",failed:"실패",blocked:"보류",interrupted:"중단" };
 const profiles:Record<string,{label:string;color:string;pos:[number,number]}> = {
@@ -141,7 +143,7 @@ export default function HubWorkspace() {
   const [dotChatUrl, setDotChatUrl] = useState<string>();
   const [pokeConfigured, setPokeConfigured] = useState(false);
   const [photos,setPhotos]=useState<Record<string,string>>({}),[mailIssue,setMailIssue]=useState(""),[loadError,setLoadError]=useState("");
-  const [channel,setChannel]=useState<Channel>("mail"),[text,setText]=useState(""),[target,setTarget]=useState("AUTO");
+  const [channel,setChannel]=useState<Channel>(),[text,setText]=useState(""),[target,setTarget]=useState("AUTO");
   const [preferences,setPreferences]=useState<Preferences>({});
   const [runs,setRuns]=useState<ProjectRun[]>([]);
   const [runsIssue,setRunsIssue]=useState("");
@@ -180,11 +182,11 @@ export default function HubWorkspace() {
     setLoadError([local,team,box].some(x=>x.status==="rejected")?"서버의 일부 기록을 갱신하지 못했습니다. 연결을 다시 확인하고 있습니다.":"");
   },[]);
   useEffect(()=>{
-    const go=()=>{setAgentTab(["questions","records","channels"].includes(location.hash.split("/")[2]) ? location.hash.split("/")[2] : "rooms");setPath(location.hash.slice(1)||"home");setError("");setNotice("");setChannel(value=>value==="poke"||value==="telegram"?"mail":value);setSearch("");setFilter("전체");setText("");setTarget("AUTO");setTurns([]);setDoc(undefined);setDetailError("");};
+    const go=()=>{setAgentTab(["questions","records","channels"].includes(location.hash.split("/")[2]) ? location.hash.split("/")[2] : "rooms");setPath(location.hash.slice(1)||"home");setError("");setNotice("");setChannel(value=>value==="codex"?value:undefined);setSearch("");setFilter("전체");setText("");setTarget("AUTO");setTurns([]);setDoc(undefined);setDetailError("");};
     go();window.addEventListener("hashchange",go);
     try {setPhotos(JSON.parse(localStorage.getItem("autoss:portraits:user-v1")||"{}"));
       const draft=sessionStorage.getItem(TEAM_DRAFT_KEY);
-      if(draft){setDirect(true);const d=JSON.parse(draft);setText(d.message||"");if(d.channel==="codex")setChannel("codex");if(names.includes(d.target))setTarget(d.target);sessionStorage.removeItem(TEAM_DRAFT_KEY);}
+      if(draft){setDirect(true);const d=JSON.parse(draft);setText(d.message||"");setChannel(d.channel==="codex"?"codex":"mail");if(names.includes(d.target))setTarget(d.target);sessionStorage.removeItem(TEAM_DRAFT_KEY);}
     }catch{}
     let ticks=0,active=true,busy=false;
     const poll=async()=>{if(!active||busy||document.hidden)return;busy=true;try{await refresh(ticks++%3===0);}finally{busy=false;}};
@@ -246,8 +248,11 @@ export default function HubWorkspace() {
   const role=activeAgent||localChat[0]?.role||thread?.role||delivery?.role;
   const isChat=section==="chat"||section==="mail";
   const agent=AGENTS.find(a=>a.key===role);
-  const actualChannel=section==="chat"?"codex":section==="mail"?"mail":channel;
+  const nativeAgent=activeAgent==="Cue"||activeAgent==="Pickle"||activeAgent==="Vooy"?activeAgent:undefined;
   const selected=(role||target) as AgentKey|"AUTO";
+  const defaultChannel = selected === "Instinct" ? "whatsapp" : selected === "Poke" ? "telegram" : "mail";
+  const actualChannel = section === "chat" ? "codex" : section === "mail" ? "mail" : channel ?? defaultChannel;
+  const whatsAppDraft = actualChannel === "whatsapp" && selected === "Instinct" ? instinctDraftUrl(instinctChatUrl, text) : undefined;
   const canUsePoke = selected === "Poke" && pokeConfigured;
   const route = selected === "AUTO" ? undefined : teamMailRoute(selected);
   const mailHint = section === "mail"
@@ -261,6 +266,12 @@ export default function HubWorkspace() {
   async function submit(e:FormEvent){
     e.preventDefault();if(!text.trim()||writing.current)return;writing.current=true;setError("");setNotice("");const message=text.trim();let resolved=selected;
     try{
+      if (actualChannel === "whatsapp") {
+        if (!whatsAppDraft) throw new Error("Instinct의 원본·연동에서 WhatsApp 연락처를 확인해 주세요.");
+        window.open(whatsAppDraft, "_blank", "noopener,noreferrer");
+        setNotice("WhatsApp에서 초안을 확인하고 전송하세요.");
+        return;
+      }
       if (actualChannel === "telegram") {
         if (selected !== "Poke") throw new Error("Telegram 초안은 Poke를 선택해서 열 수 있습니다.");
         setPhase("Windows에서 Poke 초안 여는 중…");
@@ -299,7 +310,7 @@ export default function HubWorkspace() {
   function chooseAgent(value: string) {
     setTarget(value);
     setNotice("");
-    if (value !== "Poke" && (channel === "poke" || channel === "telegram")) setChannel("mail");
+    if (channel !== "codex") setChannel(undefined);
   }
   async function photo(file?:File) {
     if(!file||!role)return;
@@ -314,15 +325,16 @@ export default function HubWorkspace() {
     <div className="compose-top"><span className="compose-star">✳</span><h2>{isChat?"대화 이어가기":activeAgent?activeAgent+"에게 요청":"어떤 일을 맡길까요?"}</h2></div>
     <textarea ref={textBox} aria-label="요청 내용" maxLength={MAX_ITEMS.dispatchMessage} value={text} onChange={e=>setText(e.target.value)} placeholder={isChat?"같은 주제로 메시지를 이어가세요…":"예: 이번 공모전의 참가 자격을 검토해 줘"} required/>
     <div className="compose-controls">{!role && <select aria-label="담당자" value={target} onChange={e=>chooseAgent(e.target.value)}><option value="AUTO">✧ AI 자동 배정</option>{names.map(r=><option key={r}>{r}</option>)}</select>}
-    {!isChat && <select aria-label="실행 채널" value={channel} onChange={e=>{setChannel(e.target.value as Channel);setNotice("");}}>
+    {!isChat && <select aria-label="실행 채널" value={actualChannel} onChange={e=>{setChannel(e.target.value as Channel);setNotice("");}}>
       <option value="mail">팀 Gmail</option><option value="codex">로컬 Codex</option>
+      {selected === "Instinct" ? <option value="whatsapp">WhatsApp 초안</option> : null}
       {selected === "Poke" ? <option value="telegram">Telegram 초안</option> : null}
       {canUsePoke || channel === "poke" ? <option value="poke" disabled={!canUsePoke}>Poke Inbound API</option> : null}
     </select>}
-    <button className="send" disabled={!!phase || !text.trim() || (actualChannel === "codex" && !connection.ready) || (actualChannel === "poke" && !canUsePoke)}>
-      {phase ? "처리 중…" : actualChannel === "telegram" ? "Telegram에 초안 열기 ↗" : actualChannel === "poke" ? "Poke API 호출 ↗" : actualChannel === "mail" ? "메일 보내기 ↗" : "작업 맡기기 ↗"}
+    <button className="send" disabled={!!phase || !text.trim() || (actualChannel === "whatsapp" && !whatsAppDraft) || (actualChannel === "codex" && !connection.ready) || (actualChannel === "poke" && !canUsePoke)}>
+      {phase ? "처리 중…" : actualChannel === "whatsapp" ? "WhatsApp에 초안 열기 ↗" : actualChannel === "telegram" ? "Telegram에 초안 열기 ↗" : actualChannel === "poke" ? "Poke API 호출 ↗" : actualChannel === "mail" ? "메일 보내기 ↗" : "작업 맡기기 ↗"}
     </button></div>
-    <small className="compose-note" aria-live="polite">{phase || notice || (actualChannel === "codex" ? connection.detail : actualChannel === "telegram" ? "Telegram Desktop에서 발송 전 초안을 확인합니다." : actualChannel === "poke" ? "Poke Inbound API · 기존 Telegram 대화" : mailHint)}</small>
+    <small className="compose-note" aria-live="polite">{phase || notice || (actualChannel === "codex" ? connection.detail : actualChannel === "whatsapp" ? (instinctChatUrl ? "Instinct와의 WhatsApp 대화에서 초안을 확인하고 전송합니다." : <a href="#agent/Instinct/records">WhatsApp 연락처 연결 →</a>) : actualChannel === "telegram" ? "Telegram Desktop에서 발송 전 초안을 확인합니다." : actualChannel === "poke" ? "Poke Inbound API · 기존 Telegram 대화" : mailHint)}</small>
     {error&&<p className="hub-alert" role="alert">{error}</p>}</form>;
   const term=search.trim().toLowerCase();
   const filtered=[...items,...tasks.filter(isWorkspaceTask)].filter(i=>(!activeAgent||i.role===activeAgent||i.participants?.includes(activeAgent))&&(section!=="tasks"||!id||encodeURIComponent(i.status)===id)&&(filter==="전체"||i.kind===filter)&&(!term||(i.title+" "+i.role+" "+i.status).toLowerCase().includes(term)));
@@ -356,13 +368,14 @@ export default function HubWorkspace() {
     {section==="services"&&<NativeServices/>}
     {section==="live"&&<LiveWorkspace/>}
     {section==="projects"&&<><ProjectActivity runs={runs}/><OperationsDesk feed={feed}/></>}
-    {section==="map"&&<MapPanel items={items} photos={photos} channel={channel}/>}
+    {section==="map"&&<MapPanel items={items} photos={photos} channel={channel ?? "mail"}/>}
     {section==="calendar"&&<WorkCalendar tasks={workTasks}/>}
     {section==="outputs"&&<><ProjectShelf folders={folders} runs={runs}/><details className="simple-disclosure"><summary>중간 결과와 기존 자료</summary><WorkOutputs feed={feed} jobs={jobs} runs={runs}/></details></>}
     {section==="home"&&<>{unreadCount>0&&<a className="question-link" href="#questions">안 읽은 에이전트 확인 요청 {unreadCount}개 ›</a>}<FolderIndex tasks={workTasks} preferences={preferences} sources={sourceRooms} compact folders={folders} runs={runs} onChange={readRuns}/><a className="question-link" href="#live">Codex 개발 작업실 열기 →</a><div className="assistant-band"><div className="composer-mode"><button aria-pressed={!direct} onClick={()=>setDirect(false)}>팀 대화</button><button aria-pressed={direct} onClick={()=>setDirect(true)}>채널별 요청</button></div>{direct?composer:<RoomComposer folders={customFolders} pokeConfigured={pokeConfigured} tasks={workTasks} onSent={openRoom}/>}</div>
       <div className="home-counts"><div className="summary-strip"><div><b>{feed ? running : "—"}</b><small>Codex 진행</small></div><div><b>{feed ? items.filter(i=>mailWaiting(i.status)).length : "—"}</b><small>메일 회신 대기</small></div><button onClick={()=>setRoute("outputs")}><small>제작물 열기 ↗</small></button></div></div><StudioOverview tasks={workTasks} ready={!!feed} photos={photos}/>
       <div className="section-title"><h2>최근 작업</h2><button onClick={()=>setRoute("tasks")}>전체 보기 →</button></div><details className="simple-disclosure"><summary>최근 작업 기록 펼치기</summary><RecordList items={items} limit={7}/></details></>}
-    {activeAgent&&agent&&<><div className="agent-banner agent-identity"><Avatar role={activeAgent} photos={photos}/><div><b>{activeAgent==="Dot"?"ChatGPT Dot · ":""}{agent.role}</b><p>{agent.output}</p></div>{profileUrl && <a className="profile-source" href={profileUrl} target="_blank" rel="noreferrer">{activeAgent==="Dot"?"Dot 대화 열기":"원래 앱 열기"} ↗</a>}<a className="profile-source" href={"#room/"+activeAgent}>팀 대화에서 호출</a><button onClick={()=>photoFile.current?.click()}>사진 변경</button><input hidden type="file" accept="image/png,image/jpeg,image/webp" ref={photoFile} onChange={e=>void photo(e.target.files?.[0])}/></div><nav className="project-tabs">{[["rooms","대화방"],["channels","채널별 요청"],["questions","확인 요청"+(agentUnread?" "+agentUnread:"")],["records","원본·연동"]].map(([k,l])=><button key={k} aria-pressed={agentTab===k} onClick={()=>setAgentTab(k)}>{l}</button>)}</nav>{agentTab==="rooms"&&<><header className="library-heading"><h2>{activeAgent}의 프로젝트 대화방</h2><a href={"#room/"+activeAgent}>＋ 새 대화</a></header><SessionList role={participants.find(p=>p===activeAgent)} runs={runs} grouped/>{Array.from(new Set(agentThreads.map(t=>t.project))).map(pid=><section key={pid}><div className="library-heading"><h2>{folders.find(f=>f.id===pid)?.title||"프로젝트 미지정"} · 채널 대화</h2></div><SourceRoomList rooms={agentThreads.filter(t=>t.project===pid)}/></section>)}</>}{agentTab==="channels"&&composer}</>}
+    {activeAgent&&agent&&<><div className="agent-banner agent-identity"><Avatar role={activeAgent} photos={photos}/><div><b>{activeAgent==="Dot"?"ChatGPT Dot · ":""}{agent.role}</b><p>{agent.output}</p></div>{profileUrl && <a className="profile-source" href={profileUrl} target="_blank" rel="noreferrer">{activeAgent==="Dot"?"Dot 대화 열기":"원래 앱 열기"} ↗</a>}<a className="profile-source" href={"#room/"+activeAgent}>팀 대화에서 호출</a><button onClick={()=>photoFile.current?.click()}>사진 변경</button><input hidden type="file" accept="image/png,image/jpeg,image/webp" ref={photoFile} onChange={e=>void photo(e.target.files?.[0])}/></div><nav className="project-tabs">{[["rooms","대화방"],["channels","채널별 요청"],["questions","확인 요청"+(agentUnread?" "+agentUnread:"")],["records","원본·연동"]].map(([k,l])=><button key={k} aria-pressed={agentTab===k} onClick={()=>setAgentTab(k)}>{l}</button>)}</nav>{nativeAgent&&(agentTab==="rooms"||agentTab==="channels")&&<NativeChat key={nativeAgent} role={nativeAgent}/>} {agentTab==="rooms"&&<><header className="library-heading"><h2>{activeAgent}의 프로젝트 대화방</h2><a href={"#room/"+activeAgent}>＋ 새 대화</a></header><SessionList role={participants.find(p=>p===activeAgent)} runs={runs} grouped/>{Array.from(new Set(agentThreads.map(t=>t.project))).map(pid=><section key={pid}><div className="library-heading"><h2>{folders.find(f=>f.id===pid)?.title||"프로젝트 미지정"} · 채널 대화</h2></div><SourceRoomList rooms={agentThreads.filter(t=>t.project===pid)}/></section>)}</>}{agentTab==="channels"&&!nativeAgent&&composer}</>}
+    {(activeAgent==="Poke"||activeAgent==="Instinct")&&agentTab!=="questions"&&<MessengerReplies key={"messenger-"+activeAgent} role={activeAgent}/>}
     {activeAgent&&agentTab==="questions"&&<QuestionInbox key={activeAgent} state={questions} role={activeAgent} folders={folders}/>}
     {agentTab==="records"&&activeAgent==="Instinct"&&<InstinctContact url={instinctChatUrl} onSaved={setInstinctChatUrl}/>}
     {agentTab==="records"&&(activeAgent==="Pickle"||activeAgent==="Vooy")&&<AgentNotes key={activeAgent} role={activeAgent} tasks={workTasks}/>}

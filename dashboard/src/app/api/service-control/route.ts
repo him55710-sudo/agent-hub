@@ -7,6 +7,7 @@ import { deliver, deliveries } from "@/lib/team-inbox";
 import { writeTeamJson } from "@/lib/team-feed";
 import { callConnectedApp } from "@/lib/codex-apps";
 import { pokeReady } from "@/lib/poke";
+import { androidJobs } from "@/lib/android-bridge";
 
 export const dynamic = "force-dynamic";
 type Evidence = {
@@ -42,6 +43,14 @@ export function GET() {
   const dir = getConfig().localDir;
   if (!dir) return jsonError("local", "이 PC의 허브에서 사용하세요.", 404);
   const state = read(dir);
+  for (const role of ["Cue", "Pickle", "Vooy"] as const) {
+    const job = androidJobs(dir).filter(j => j.role === role && j.state === "reply" && j.reply && j.device).at(-1);
+    if (!job) continue;
+    const evidence: Evidence = { role, level: "실제 Android 앱 요청·답변 확인", detail: `${job.device!.package}에서 요청 ID ${job.id}가 포함된 실제 답변을 받았습니다. 대화창에서 원문과 Notion 기록 상태를 확인할 수 있습니다.`, at: job.replyAt, url: `#agent/${role}/channels` };
+    const index = state.evidence.findIndex(e => e.role === role);
+    if (index >= 0) state.evidence[index] = evidence;
+    else state.evidence.push(evidence);
+  }
   return NextResponse.json({
     ...state,
     pokeConfigured: pokeReady(),

@@ -123,9 +123,9 @@ export default function QuestionInbox({
           {state.feed && <small>안 읽음 {unread(scoped)} · 전체 {scoped.length}</small>}
         </h2>
       </header>
-      {state.feed?.android && !project && !runId && (!role || role === "Cue" || role === "Vooy") && (
+      {state.feed?.android && !project && !runId && (!role || role === "Cue" || role === "Vooy" || role === "Pickle") && (
         <details className="android-sync"><summary>BlueStacks 자동 수신 · {state.feed.android.enabled ? state.feed.android.detail : "꺼짐"}</summary>
-          <p>열려 있는 Cue·Vooy 대화 화면에서 보이는 문구를 15초 간격으로 읽습니다. 대화는 에이전트의 원본·연동에, 확인 질문은 이 수신함에 보관합니다.</p>
+          <p>열려 있는 Cue·Pickle·Vooy 대화 화면에서 보이는 문구를 약 15초 간격으로 읽습니다. 대화는 원본·연동에 보관하고, 앱에서 발신자를 확인한 질문은 이 수신함에 보관합니다.</p>
           <p>보관한 화면 {state.feed.android.records}개 · 최근 대화 확인 {stamp(state.feed.android.lastSeen)}</p>
           <button type="button" disabled={!!busy} className="filter-reset" onClick={async () => {
             setBusy("android"); setError("");

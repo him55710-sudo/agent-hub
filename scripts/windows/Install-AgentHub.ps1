@@ -3,6 +3,13 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+$installGate = [Threading.Mutex]::new($false, ('Local\AgentHubInstaller-' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value))
+$ownsInstallGate = $false
+try {
+    try { $ownsInstallGate = $installGate.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $ownsInstallGate = $true }
+    if (-not $ownsInstallGate) { throw 'Another Agent Hub installation is running. The current release remains unchanged.' }
+
 $sourceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $installRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Agent Hub'
 $releaseRoot = Join-Path $installRoot 'releases'
@@ -60,6 +67,10 @@ try {
 }
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$framework = Split-Path $compiler
+$reader = Join-Path $releasePath 'scripts/windows/ReadMessengerReplies.exe'
+& $compiler /nologo /codepage:65001 /platform:x64 /target:exe "/reference:$framework/WPF/UIAutomationClient.dll" "/reference:$framework/WPF/UIAutomationTypes.dll" "/reference:$framework/WPF/WindowsBase.dll" /reference:System.Web.Extensions.dll "/out:$reader" (Join-Path $PSScriptRoot 'ReadMessengerReplies.cs')
+if ($LASTEXITCODE -ne 0) { throw 'The messenger reply reader build failed.' }
 $stagedLauncher = Join-Path $releasePath 'AgentHub.exe'
 & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /reference:System.Windows.Forms.dll "/out:$stagedLauncher" (Join-Path $PSScriptRoot 'AgentHubLauncher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'The desktop launcher build failed.' }
@@ -100,7 +111,16 @@ $activeRelease = Join-Path $installRoot 'active-release.txt'
 $newPointer = Join-Path $installRoot "$releaseId.txt"
 [IO.File]::WriteAllText($newPointer, $releaseId)
 if (Test-Path -LiteralPath $activeRelease) {
-    [IO.File]::Replace($newPointer, $activeRelease, (Join-Path $installRoot 'previous-release.txt'))
+    for ($pointerAttempt = 0; $pointerAttempt -lt 20; $pointerAttempt++) {
+        try {
+            [IO.File]::Replace($newPointer, $activeRelease, (Join-Path $installRoot 'previous-release.txt'))
+            break
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 65535) -notin 32,33 -or $pointerAttempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 150
+        }
+    }
 } else {
     [IO.File]::Move($newPointer, $activeRelease)
 }
@@ -120,3 +140,7 @@ $resume.WorkingDirectory = $installRoot
 $resume.Description = 'Resume authorized Agent Hub projects after Windows sign-in'
 $resume.Save()
 Write-Output "Agent Hub installed. Desktop shortcut: $($shortcut.FullName)"
+} finally {
+    if ($ownsInstallGate) { $installGate.ReleaseMutex() }
+    $installGate.Dispose()
+}
