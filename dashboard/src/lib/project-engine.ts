@@ -30,6 +30,8 @@ import { androidJobs } from "./android-bridge";
 import { syncProjectServiceNotes } from "./project-notion";
 import { messengerEntries,startMessengerSync } from "./messenger-replies";
 import { projectMessengerReply } from "./project-messenger";
+import {getConfig} from "./env";
+import {pokeReplyChannel,readPokeNotionReply,pokeNotionInstructions,pokeClarification} from "./poke-notion";
 export { readRuns } from "./project-store";
 function change(dir: string, id: string, edit: (run: ProjectRun) => void) {
   const all = readRuns(dir),
@@ -225,6 +227,10 @@ export function controlRun(
     }
     const s = activeSteps(r).find((s) => s.id === stepId);
     if (!s) throw new Error("현재 단계를 다시 확인하세요.");
+    if(action==="clarify"&&r.mode==="connected"&&s.role==="Poke"&&s.pokeReplyChannel==="notion"&&answer?.trim()) {
+      Object.assign(s,pokeClarification(s,answer,r.project));
+      (r.events??=[]).push({at:new Date().toISOString(),stepId:s.id,role:s.role,text:"실제 Poke의 Notion 확인 요청에 답변 전달"});return;
+    }
     if (action === "clarify" && r.mode === "connected" && s.status === "attention" && s.androidJobId && answer?.trim()) {
       const job = androidJobs(dir).find(j => j.id === s.androidJobId);
       if (job?.state !== "reply") throw Error("실제 앱의 회신을 받은 뒤 설명을 보낼 수 있습니다.");
@@ -263,6 +269,7 @@ export function controlRun(
       return;
     }
     if (action === "retry" && s.status === "attention") {
+      if(s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply&&!s.quota)throw Error("실제 Poke 확인 요청의 답변을 입력하고 계속해 주세요.");
       (r.events ??= []).push({
         at: new Date().toISOString(),
         stepId: s.id,
@@ -277,6 +284,7 @@ export function controlRun(
         (s.previousAndroidJobs ??= []).push(s.androidJobId);
         s.androidJobId = randomUUID();
       }
+      if(s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply&&s.quota){s.pokeRequestId=randomUUID();s.notionReply=undefined;s.nativeReply=undefined;}
       Object.assign(s, {
         status: "pending",
         nextCheck: 0,
@@ -344,6 +352,7 @@ function localStep(dir: string, run: ProjectRun, i: number) {
 async function pokeStep(dir: string, run: ProjectRun, index: number) {
   const step = run.stages[index];
   const subject = "[autoss][FROM:Poke] " + step.id;
+  const replyChannel=pokeReplyChannel(step),pageId=step.pokeNotionPageId||getConfig().roundtableId;
   if (!step.pokeDelivery) {
     const started = new Date().toISOString();
     // Persist the attempt first. A lost acknowledgement must not repeat the external action.
@@ -351,24 +360,28 @@ async function pokeStep(dir: string, run: ProjectRun, index: number) {
       status: "working",
       started,
       pokeDelivery: "sending",
+      pokeReplyChannel:replyChannel,
+      ...(replyChannel==="notion"?{pokeNotionPageId:pageId}:{}),
+      ...(replyChannel==="notion"?{pokeRequestId:step.pokeRequestId||step.id}:{}),
       detail: "Poke API 전송 중",
     });
     const instructions = [
       "autoss 팀 대화의 Poke 발언 요청입니다.",
       makeHandoff(run, index),
-      "결과를 Telegram에 남겨 주세요. 연결된 팀 Gmail을 사용할 수 있으면 같은 결과를 팀 계정 " +
+      step.feedback?"Owner explanation for this same project step:\n"+step.feedback:"",
+      ...(replyChannel==="notion" ? pokeNotionInstructions(step,run.project,pageId) : ["결과를 Telegram에 남겨 주세요. 연결된 팀 Gmail을 사용할 수 있으면 같은 결과를 팀 계정 " +
         TEAM_GMAIL +
         "에서 그 계정 자신에게 아래 제목과 본문 형식으로도 보내 주세요.",
       "제목 " + subject,
-      "[FROM:Poke]\nAH-DONE " + step.id + " Poke\n(실제 발언과 근거)\nAH-END",
+      "[FROM:Poke]\nAH-DONE " + step.id + " Poke\n(실제 발언과 근거)\nAH-END"]),
     ];
     const response = await sendPokeMessage(instructions.join("\n\n"));
     if (response.ok) {
       updateStep(dir, run.id, step.id, {
         status: "waiting",
         pokeDelivery: "accepted",
-        detail: "Poke API 접수 · Telegram 또는 팀 메일 답장 대기",
-        nextCheck: Date.now() + 30000,
+        detail: replyChannel==="notion"?"Poke API 접수 · Notion 결과 또는 Telegram 완료 회신 대기":"Poke API 접수 · Telegram 또는 팀 메일 답장 대기",
+        nextCheck: Date.now() + (replyChannel==="notion"?10000:30000),
       });
     } else {
       const uncertain =
@@ -389,6 +402,18 @@ async function pokeStep(dir: string, run: ProjectRun, index: number) {
   }
   const native=projectMessengerReply(step,messengerEntries(dir,"Poke"));
   if(native){updateStep(dir,run.id,step.id,{...native,status:"done",quota:false,detail:"실제 Telegram의 같은 요청 ID 완료 회신 확인"});return;}
+  if(replyChannel==="notion") {
+    try {
+      const reply=await readPokeNotionReply(pageId,step.id,step.started!,step.pokeRequestId||step.id,run.project);
+      if(reply&&"question" in reply){updateStep(dir,run.id,step.id,{status:"attention",notionReply:reply.notionReply,nativeReply:reply.notionReply.body,detail:"실제 Poke 확인 요청 · "+reply.question.slice(0,180)});return;}
+      if(reply&&"result" in reply){
+        if(quotaNotice(reply.result)){updateStep(dir,run.id,step.id,{status:"attention",quota:true,notionReply:reply.notionReply,nativeReply:reply.notionReply.body,detail:"실제 Poke Notion 회신에서 사용량 제한을 확인했습니다."});return;}
+        updateStep(dir,run.id,step.id,{...reply,status:"done",quota:false,finished:reply.notionReply.at,detail:"Poke API 요청과 일치하는 Notion 완료 기록 확인"});return;
+      }
+      updateStep(dir,run.id,step.id,{status:"waiting",detail:"Poke API 접수 · 같은 요청 ID의 Notion 완료 기록 대기",nextCheck:Date.now()+10000});
+    }catch(error){updateStep(dir,run.id,step.id,{status:"waiting",detail:"Notion 결과 확인 재시도 · "+(error as Error).message.slice(0,180),nextCheck:Date.now()+30000});}
+    return;
+  }
   syncMailbox(dir);
   const candidate =
     readTeamFeed(dir).mail.find(

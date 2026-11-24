@@ -40,6 +40,11 @@ export type Step = PlannedAssignment & {
   nativeReply?: string;
   messengerReply?: {id:string;at:string;body:string;channel:"Telegram"|"WhatsApp"};
   pokeDelivery?: "sending" | "accepted" | "uncertain" | "rejected";
+  pokeReplyChannel?: "notion" | "mail";
+  pokeNotionPageId?: string;
+  pokeRequestId?: string;
+  pokeReplyHistory?: {requestId:string;started:string;reply:{pageId:string;body:string;at:string;pageEditedAt?:string}}[];
+  notionReply?: {pageId:string;body:string;at:string;pageEditedAt?:string};
   quota?: boolean;
   threadId?: string;
   detail?: string;
