@@ -1,0 +1,6 @@
+{
+  "minSdk": 23,
+  "sha256": "5327fbc96ad14d548f0cc0ab9e778247fca6bc859f71a4c2d50a2bdf931911de",
+  "sourceSha256": "f4d8782395f3933e589c705819057bdee58c48c072ba5406efa76349ebb5b6ab",
+  "className": "app.agenthub.input.SetText"
+}

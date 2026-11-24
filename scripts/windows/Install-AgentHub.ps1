@@ -94,7 +94,15 @@ if (Test-Path -LiteralPath $launcher) {
         } catch {
             if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
         }
-        if ($activeJobs.Count -eq 0 -and $activeLive.Count -eq 0) { break }
+        $activeAndroid = $false
+        try {
+            $androidState = Invoke-RestMethod 'http://127.0.0.1:39217/api/android-bridge' -TimeoutSec 30
+            if ($androidState.PSObject.Properties.Name -contains 'busy') { $activeAndroid = [bool]$androidState.busy }
+            else { $activeAndroid = @($androidState.jobs | Where-Object { $_.state -eq 'sending' }).Count -gt 0 }
+        } catch {
+            if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
+        }
+        if ($activeJobs.Count -eq 0 -and $activeLive.Count -eq 0 -and -not $activeAndroid) { break }
         if ([DateTime]::UtcNow -ge $jobDeadline) { throw 'Agent Hub still has active jobs. The current release is still running.' }
         if (-not $waitingForJobs) { Write-Output 'Waiting for active Agent Hub jobs before switching releases.' }
         $waitingForJobs = $true

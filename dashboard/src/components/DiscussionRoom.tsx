@@ -21,6 +21,7 @@ import {
 import type { TeamTask } from "@/lib/types";
 import { TEAM_CHANNELS, teamMailRoute } from "@/lib/team-channels";
 import { MarkdownBody } from "./HubDocument";
+const isNativeRole = (role: string) => role === "Cue" || role === "Pickle" || role === "Vooy";
 
 const aliases: Record<string, ActiveRole> = {
   보이: "Vooy",
@@ -60,7 +61,7 @@ const modeName = (mode: ProjectRun["mode"]) =>
   mode === "codex"
     ? "로컬 Codex"
     : mode === "connected"
-      ? "기존 계정"
+      ? "실제 서비스"
       : "팀 Gmail";
 export function RoomComposer({
   fixedProject,
@@ -100,7 +101,7 @@ export function RoomComposer({
   const mode =
     run?.mode ||
     route ||
-    (pokeConfigured && roles.includes("Poke") ? "connected" : "mail");
+    "connected";
   const hasNativePoke = mode === "connected" && roles.includes("Poke");
   const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false);
@@ -245,9 +246,7 @@ export function RoomComposer({
               value={mode}
               onChange={(e) => setRoute(e.target.value as ProjectRun["mode"])}
             >
-              {pokeConfigured && (
-                <option value="connected">기존 계정 · Gmail / Poke V2</option>
-              )}
+              <option value="connected">실제 앱 / 연결된 서비스</option>
               <option value="mail">팀 Gmail</option>
               <option value="codex">이 PC의 Codex 역할</option>
             </select>
@@ -276,8 +275,8 @@ export function RoomComposer({
           " · " +
             (mode === "codex"
               ? "로컬 Codex로 실행"
-              : hasNativePoke
-                ? "Poke는 V2 API · 나머지는 팀 Gmail"
+              : mode === "connected"
+                ? "실제 앱과 연결 채널로 전달"
                 : "팀 메일로 전달")}
       </small>
       {roles.length > 1 && (
@@ -300,8 +299,11 @@ export function RoomComposer({
           ).map((r) => (
             <div key={r}>
               {r} ·{" "}
-              {r === "Poke" && hasNativePoke
+              {mode === "connected" && isNativeRole(r)
+                ? "실제 Android 앱 · 요청·답변 자동 인계"
+                : r === "Poke" && hasNativePoke
                 ? "V2 API 호출 · Telegram 또는 팀 메일 답장"
+                : r === "Dot" ? "팀 Gmail · 자체 발송은 Dot의 주기 점검 대기"
                 : (teamMailRoute(r).handoff ? "Cue 경유 · " : "") +
                   teamMailRoute(r).recipient}
             </div>
@@ -432,6 +434,7 @@ export function RunConversation({
     [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"talk" | "files">("talk");
   const [telegramReply, setTelegramReply] = useState("");
+  const [nativeFeedback, setNativeFeedback] = useState<Record<string,string>>({});
   const active = activeSteps(run),
     current = active[0];
   const focusRef = useRef<HTMLLIElement | null>(null);
@@ -632,6 +635,8 @@ export function RunConversation({
                           )}
                         </div>
                       )}
+                      {s.nativeReply && <details><summary>실제 앱에서 받은 회신·확인 요청</summary><MarkdownBody text={s.nativeReply}/></details>}
+                      {s.androidJobId && s.status === "attention" && s.nativeReply && <details className="room-log"><summary>에이전트에게 설명하고 계속</summary><label>같은 프로젝트 단계에 보낼 답변<textarea maxLength={4000} value={nativeFeedback[s.id] || ""} onChange={event=>setNativeFeedback(values=>({...values,[s.id]:event.target.value}))}/></label><button disabled={busy || !nativeFeedback[s.id]?.trim()} onClick={()=>void control("clarify",s.id,nativeFeedback[s.id])}>실제 앱에 답변 전달</button></details>}
                       {active.includes(s) &&
                         run.mode === "connected" &&
                         s.role === "Poke" &&
@@ -703,6 +708,7 @@ export function RunConversation({
                         {s.threadId && (
                           <a href={"#mail/" + s.threadId}>원본 대화 ↗</a>
                         )}
+                        {s.androidJobId && <a href={`#agent/${s.role}/channels`}>실제 앱 요청·답변 원문 ↗</a>}
                         {run.mode === "codex" && s.started && (
                           <a href={"#chat/" + s.id}>Codex 대화 ↗</a>
                         )}

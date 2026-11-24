@@ -140,9 +140,9 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
   Cue: {
     native:
       "전용 메일·컴퓨터·연결 앱과 반복 루틴. 배정과 결과 취합에 적합합니다.",
-    extension: "Manus V2의 agent.list로 Cue 앱 에이전트를 찾고 해당 task_id에 메시지를 보낼 수 있습니다. Hub의 현재 전달 경로는 전용 Gmail입니다.",
+    extension: "Hub가 로컬 ADB로 실제 Cue 앱에 요청하고 답변을 읽습니다. 전용 Gmail 경로도 유지합니다. Manus V2 API의 현재 계정 연결은 별도입니다.",
     observed:
-      "팀 메일의 실제 발신자 Lago/Cue와 전달 기록을 조회할 수 있습니다.",
+      "기존 계정의 실제 앱에서 CUE_NATIVE_OK와 같은 요청 ID가 돌아왔고 Notion에 자동 기록됐습니다.",
     limit:
       "계정별 잔여량·초기화 시각을 Hub에서 읽는 경로는 확인되지 않았습니다.",
     instagram:
@@ -154,7 +154,7 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
     extension:
       "공식 Connections에서 Google·Microsoft·Slack·Notion 등을 연결할 수 있습니다.",
     observed:
-      "Notion RT-0008에서 NASHA 포함과 AresNav 점수 교정 의견을 확인했습니다. Cue가 전달한 항목입니다. 새 요청은 [TO:Pickle] 팀 Gmail로 보냅니다.",
+      "실제 Pickle 앱 왕복을 확인했습니다. 웹에서 보낸 별도 요청은 15.3초 뒤 실제 답변으로 자동 수신됐고 Notion에 저장됐습니다.",
     limit:
       "플랜이 필요합니다. 주간 한도는 월요일 오전 4시 미국 태평양시간에 초기화됩니다. 잔여량은 My Pickle에서 확인합니다.",
     instagram: "허브를 통한 게시·DM이나 Pickle의 Instagram 전용 연결은 미확인.",
@@ -170,7 +170,7 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
     extension:
       "Recipe Studio에서 Notion MCP 연결과 비공개 레시피의 도구 선택을 확인했습니다. 해당 레시피의 읽기 시험은 실행 오류였습니다. 채팅 기록을 남긴 Notion 페이지를 연결해 읽을 수 있습니다.",
     observed:
-      "Vooy 명의의 팀 메일에서 TradingView 모의 검증과 문서 확인 한계를 읽었습니다. 발신 계정은 팀 Gmail입니다.",
+      "실제 gogo 앱에서 VOOY_NATIVE_OK와 요청 ID가 돌아왔습니다. Recipe 실행 오류와 별개로 Android 앱 직접 요청·응답과 Notion 자동 기록이 확인됐습니다.",
     limit: "공개된 고정 초기화 주기와 계정 잔여량은 미확인입니다.",
     instagram:
       "팀의 BDAI 인스타그램 후보 조사가 기록돼 있습니다. 계정 권한이나 게시 실행을 입증하는 기록은 아닙니다.",
@@ -185,7 +185,7 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
     extension:
       "지원 플러그인·GitHub·로컬 작업과 연계 가능합니다. Hub는 Dot이 점검하는 팀 Gmail을 사용합니다.",
     observed:
-      "개인 Dot과 팀 메일 경로를 확인했습니다. 로컬 Codex의 Dot 역할은 별도 실행 경로입니다.",
+      "개인 ChatGPT Dot에서 DOT_READY AH-DOT-LIVE-20261125-0448를 받았습니다. Cue 발신 메일의 도착 이벤트가 설정돼 있고 공유 계정 자체 발송은 10분 주기 점검에 의존합니다. 실제 이벤트 왕복은 검증 중입니다.",
     limit:
       "개인 Dot과 로컬 Codex의 사용량은 별도로 확인해야 합니다. Hub의 실행 전 점검은 로컬 Codex에 적용됩니다.",
     instagram:

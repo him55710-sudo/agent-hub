@@ -32,6 +32,12 @@ export type Step = PlannedAssignment & {
   turnId?: string;
   replies?: MailRecord[];
   previousAttempts?: string[];
+  androidJobId?: string;
+  androidContextIds?: string[];
+  previousAndroidJobs?: string[];
+  transport?: "android";
+  feedback?: string;
+  nativeReply?: string;
   pokeDelivery?: "sending" | "accepted" | "uncertain" | "rejected";
   quota?: boolean;
   threadId?: string;

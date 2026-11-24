@@ -113,7 +113,7 @@ export async function POST(req: Request) {
       addTurn(dir, v.id, v.turnId, brief, v.roles);
       return NextResponse.json({ ok: true }, { status: 202 });
     }
-    if (!["pause", "resume", "accept", "retry"].includes(v.action))
+    if (!["pause", "resume", "accept", "retry", "clarify"].includes(v.action))
       return jsonError("action", "지원하지 않는 동작입니다.", 400);
     controlRun(dir, v.id, v.action, v.stepId, normalizeText(v.answer, 4000));
     return NextResponse.json({ ok: true });

@@ -30,6 +30,8 @@ import { readSourceRooms } from "./source-rooms";
 import { readLocalRoundtable } from "./local-roundtable";
 import { deriveApprovals } from "./roundtable";
 import { androidRecords, androidQuestions, androidStatus } from "./bluestacks";
+import { androidJobs } from "./android-bridge";
+import { nativeJobQuestions } from "./android-questions";
 
 const file = "agent-questions.json";
 const capturedFile = "agent-question-captures.json";
@@ -324,6 +326,9 @@ export function readQuestions(dir: string, refresh = true): QuestionFeed {
   for (const q of read<Item[]>(dir, capturedFile, [])) all.set(q.id, q);
   const android = androidRecords(dir);
   for (const q of androidQuestions(android)) all.set(q.id, q);
+  const nativeScopes = new Map(runs.flatMap(run => run.stages.flatMap(step =>
+    [step.androidJobId, ...(step.previousAndroidJobs || [])].filter(Boolean).map(id => [id!, {project:run.project,runId:run.id,stepId:step.id,closed:step.status === "done"}] as const))));
+  for (const q of nativeJobQuestions(androidJobs(dir),nativeScopes)) all.set(q.id,q);
   const mailSteps = new Map(
     runs.flatMap((r) =>
       r.stages

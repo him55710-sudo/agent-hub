@@ -3,6 +3,7 @@ import { getConfig } from "@/lib/env";
 import { jsonError } from "@/lib/http";
 import {
   androidLock,
+  androidBusy,
   androidStatus,
   captureAndroid,
   connectAndroid,
@@ -30,7 +31,7 @@ export async function GET(req: Request) {
         },
       );
     startAndroidSync(dir);
-    return NextResponse.json({ ...await androidStatus(dir), notes: androidNotes(dir) });
+    return NextResponse.json({ ...await androidStatus(dir), notes: androidNotes(dir), busy: androidBusy() });
   } catch (e) {
     return jsonError("android", (e as Error).message, 409);
   }

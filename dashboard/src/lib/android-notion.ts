@@ -16,7 +16,7 @@ export function androidNote(job: AndroidJob) {
   const hash = createHash("sha256").update(job.reply).digest("hex").slice(0, 20);
   const marker = `ANDROID-REPLY ${job.id}:${hash}`;
   const excerpt = job.reply.slice(0, 12000);
-  return { marker, content: `\n\n## 실제 ${job.role} 앱 · 요청과 응답\n\n실행 주체: ${job.device.package} · ${job.device.runtime} · 로컬 ADB\n\n요청 ID: ${job.id}\n\n요청 시각: ${job.at} · 답변 확인: ${job.replyAt}\n\n### 오너 요청\n\n${job.body}\n\n### 실제 앱 답변\n\n${excerpt}${excerpt.length < job.reply.length ? "\n\n(긴 답변의 앞부분입니다. 전체 원문은 이 PC의 Agent Hub에 보관합니다.)" : ""}\n\n${marker}` };
+  return { marker, content: `\n\n## 실제 ${job.role} 앱 · 요청과 응답\n\n실행 주체: ${job.device.package} · ${job.device.runtime} · 로컬 ADB\n\n요청 ID: ${job.id}\n\n요청 시각: ${job.at} · 답변 확인: ${job.replyAt}${job.origin ? `\n\n프로젝트: ${job.origin.title} · 전달 근거: ${job.origin.from}\n\n[이 PC의 프로젝트 대화](http://127.0.0.1:39217/#room/${job.origin.runId})` : ""}\n\n### ${job.origin ? "Agent Hub가 전달한 프로젝트 요청" : "오너 요청"}\n\n${job.body}\n\n### 실제 앱 답변\n\n${excerpt}${excerpt.length < job.reply.length ? "\n\n(긴 답변의 앞부분입니다. 전체 원문은 이 PC의 Agent Hub에 보관합니다.)" : ""}\n\n${marker}` };
 }
 const host = globalThis as typeof globalThis & { androidNoteWriters?: Set<string> };
 export async function syncAndroidNotes(dir: string) {

@@ -25,6 +25,8 @@ import {
 } from "./project-plan";
 
 import { readRuns, runsFile as file } from "./project-store";
+import { androidProjectStep, usesNativeProjectStep, nativeAwaitingReply } from "./project-android";
+import { androidJobs } from "./android-bridge";
 export { readRuns } from "./project-store";
 function change(dir: string, id: string, edit: (run: ProjectRun) => void) {
   const all = readRuns(dir),
@@ -219,11 +221,22 @@ export function controlRun(
     }
     const s = activeSteps(r).find((s) => s.id === stepId);
     if (!s) throw new Error("현재 단계를 다시 확인하세요.");
+    if (action === "clarify" && r.mode === "connected" && s.status === "attention" && s.androidJobId && answer?.trim()) {
+      const job = androidJobs(dir).find(j => j.id === s.androidJobId);
+      if (job?.state !== "reply") throw Error("실제 앱의 회신을 받은 뒤 설명을 보낼 수 있습니다.");
+      (s.previousAndroidJobs ??= []).push(s.androidJobId);
+      s.androidJobId = randomUUID();
+      s.feedback = answer.trim().slice(0, 4000);
+      Object.assign(s, { status: "pending", nextCheck: 0, quota: false, nativeReply: undefined, detail: undefined });
+      (r.events ??= []).push({at:new Date().toISOString(),stepId:s.id,role:s.role,text:"실제 앱의 확인 요청에 설명 전달"});
+      return;
+    }
     if (
       action === "accept" &&
       r.mode !== "codex" &&
       ["waiting", "attention"].includes(s.status) &&
       (s.threadId ||
+        (s.androidJobId && androidJobs(dir).some(j => j.id === s.androidJobId && j.state === "reply")) ||
         (r.mode === "connected" &&
           s.role === "Poke" &&
           s.pokeDelivery &&
@@ -255,6 +268,10 @@ export function controlRun(
       if (r.mode === "codex") {
         (s.previousAttempts ??= []).push(s.id);
         s.id = randomUUID();
+      }
+      if (s.androidJobId && s.quota && androidJobs(dir).some(j => j.id === s.androidJobId && j.state === "reply")) {
+        (s.previousAndroidJobs ??= []).push(s.androidJobId);
+        s.androidJobId = randomUUID();
       }
       Object.assign(s, {
         status: "pending",
@@ -537,11 +554,18 @@ export function startProjectEngine(dir: string) {
         void (async () => {
           try {
             if (run.mode === "codex") localStep(dir, run, i);
+            else if (usesNativeProjectStep(run, s))
+              updateStep(dir, run.id, s.id, await androidProjectStep(dir, run, i));
             else if (run.mode === "connected" && s.role === "Poke")
               await pokeStep(dir, run, i);
             else await mailStep(dir, run, i);
           } catch (e) {
             const detail = e instanceof Error ? e.message : "연결 확인 필요";
+            if (usesNativeProjectStep(run, s)) {
+              const jobs=androidJobs(dir), job = jobs.find(j => j.id === (s.androidJobId || s.id)) || jobs.filter(j=>s.androidContextIds?.includes(j.id)).at(-1);
+              updateStep(dir, run.id, s.id, { detail, status: job && nativeAwaitingReply(job) ? "waiting" : "attention", nextCheck: Date.now() + 15000 });
+              return;
+            }
             updateStep(dir, run.id, s.id, {
               detail,
               nextCheck: Date.now() + 300000,

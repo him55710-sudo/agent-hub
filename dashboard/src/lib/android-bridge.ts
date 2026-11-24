@@ -7,11 +7,13 @@ import type { ActiveRole } from "./operating-guide";
 import { AGENTS } from "./agents";
 import { Parser } from "htmlparser2";
 import { randomUUID } from "node:crypto";
+import { androidInputArtifact, pasteAndroidText } from "./android-input";
 import { androidEnvironment, androidExecutable, androidRuntimeList, type AndroidRuntime } from "./android-runtime";
 
 const execute = promisify(execFile);
 export type AndroidNode = {
   index: number;
+  parentIndex?: number;
   text: string;
   description: string;
   resource: string;
@@ -21,10 +23,12 @@ export type AndroidNode = {
   editable: boolean;
   password: boolean;
   clickable: boolean;
+  enabled: boolean;
 };
 type Selector = Pick<AndroidNode, "resource" | "className" | "description"> & { anchor?: "input-bottom-right" };
 export type AndroidApp = {
   package: string;
+  maxInputChars?: number;
   requiredMarkers?: string[];
   input?: Selector;
   send?: Selector;
@@ -46,6 +50,7 @@ export type AndroidJob = {
   reply?: string;
   replyAt?: string;
   detail?: string;
+  origin?: { runId: string; title: string; from: "owner" | "Cue" | "team" };
 };
 function read<T>(dir: string, file: string, fallback: T): T {
   try {
@@ -87,11 +92,13 @@ async function adb(dir: string, args: string[], binary = false) {
 }
 export function androidNodes(xml: string): AndroidNode[] {
   const nodes: AndroidNode[]=[];
+  const parents: number[]=[];
   const parser=new Parser({onopentag(name,a){
     if(name!=="node") return;
     const password = a.password === "true";
     nodes.push({
       index:nodes.length,
+      ...(parents.length ? { parentIndex: parents[parents.length-1] } : {}),
       text: password ? "" : a.text || "",
       description: password ? "" : a["content-desc"] || "",
       resource: a["resource-id"] || "",
@@ -101,8 +108,10 @@ export function androidNodes(xml: string): AndroidNode[] {
       editable: a.class === "android.widget.EditText",
       password,
       clickable: a.clickable === "true",
+      enabled: a.enabled !== "false",
     });
-  }},{xmlMode:true,decodeEntities:true});
+    parents.push(nodes.length-1);
+  },onclosetag(name){if(name==="node")parents.pop();}},{xmlMode:true,decodeEntities:true});
   parser.end(xml);
   return nodes;
 }
@@ -201,8 +210,10 @@ export async function connectAndroid(dir: string, address: string, runtime: Andr
   writeTeamJson(dir, "android-bridge.json", { runtime, serial: target, apps: changedDevice ? {} : prior.apps });
   return androidStatus(dir);
 }
-const host = globalThis as typeof globalThis & { androidBridgeTail?: Promise<void> };
+const host = globalThis as typeof globalThis & { androidBridgeTail?: Promise<void>; androidBridgeQueued?: number };
+export const androidBusy = () => (host.androidBridgeQueued || 0) > 0;
 export async function androidLock<T>(action: () => Promise<T>): Promise<T> {
+  host.androidBridgeQueued = (host.androidBridgeQueued || 0) + 1;
   const prior = host.androidBridgeTail ?? Promise.resolve();
   let release!: () => void;
   host.androidBridgeTail = new Promise<void>(resolve => { release = resolve; });
@@ -210,6 +221,7 @@ export async function androidLock<T>(action: () => Promise<T>): Promise<T> {
   try {
     return await action();
   } finally {
+    host.androidBridgeQueued!--;
     release();
   }
 }
@@ -218,6 +230,7 @@ export async function mapAndroidApp(
   role: ActiveRole,
   app: AndroidApp,
 ) {
+  if (app.maxInputChars !== undefined && (!Number.isInteger(app.maxInputChars) || app.maxInputChars < 100 || app.maxInputChars > 50000)) throw Error("앱의 실제 입력 제한을 확인하세요.");
   if (
     !AGENTS.some((a) => a.key === role) ||
     !/^[a-zA-Z]\w*(?:\.[\w]+)+$/.test(app.package)
@@ -295,9 +308,11 @@ export function selectAndroidElement(nodes: AndroidNode[], selector?: Selector) 
       return y>=box[3] && y<=box[3]+160 && Math.abs(x-box[2])<=Math.max(160,(box[2]-box[0])*.15);
     }).sort((a,b)=>rect(b)![2]-rect(a)![2]);
     if(candidates.length>1 && rect(candidates[0])![2]===rect(candidates[1])![2]) throw Error("전송 버튼 위치가 겹칩니다. 실제 화면을 다시 확인하세요.");
-    matches=candidates.slice(0,1);
+    // Cue hides the send arrow over its input limit, leaving only the microphone.
+    // Require the observed microphone + arrow pair and the arrow at the input's right edge.
+    matches = candidates.length >= 2 && Math.abs((rect(candidates[0])![0]+rect(candidates[0])![2])/2-box[2]) <= 64 ? candidates.slice(0,1) : [];
   }
-  if (matches.length !== 1 || matches[0].password)
+  if (matches.length !== 1 || matches[0].password || matches[0].enabled === false)
     throw Error("채팅 요소를 현재 화면에서 하나로 확인하지 못했습니다.");
   return matches[0];
 }
@@ -313,9 +328,10 @@ async function tap(dir: string, node: AndroidNode) {
     String(Math.round((+b[2] + +b[4]) / 2)),
   ]);
 }
-export function androidWireText(id: string, body: string) {
-  // ADB's stock text input accepts ASCII. The app receives an explicit Unicode JSON request.
-  const json = JSON.stringify({ request_id: id, text: body }).replace(
+export function androidWireText(id: string, body: string, unicode = false) {
+  // Stock ADB key events need ASCII escapes; the verified paste helper preserves Unicode directly.
+  const raw = JSON.stringify({ request_id: id, text: body });
+  const json = unicode ? raw : raw.replace(
     /[^\x20-\x7e]|%/g,
     (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
   );
@@ -329,6 +345,7 @@ export async function sendAndroidMessage(
   id: string,
   role: ActiveRole,
   body: string,
+  origin?: AndroidJob["origin"],
 ) {
   const prior = androidJobs(dir).find((j) => j.id === id);
   if (prior) {
@@ -339,6 +356,10 @@ export async function sendAndroidMessage(
   const app = await openApp(dir, role),
     before = await hierarchy(dir),
     input = element(verifyAndroidChat(before,app), app.input);
+  const artifact = androidConfig(dir).runtime === "desktop" ? androidInputArtifact() : undefined;
+  const wireText = androidWireText(id, body, !!artifact);
+  const inputLimit = app.maxInputChars ?? (role === "Cue" ? 3000 : undefined);
+  if (inputLimit && wireText.length > inputLimit) throw Error(`실제 앱의 ${inputLimit}자 입력 제한을 넘었습니다. 한국어 전달 인코딩을 포함한 길이입니다. 요청을 줄이거나 원문 입력 연결을 사용하세요.`);
   if (input.packageName !== app.package || before.some((n) => n.password))
     throw Error(
       "앱의 로그인·인증 화면은 BlueStacks에서 직접 완료한 뒤 채팅 화면을 여세요.",
@@ -351,9 +372,10 @@ export async function sendAndroidMessage(
     id,
     role,
     body,
-    wireText: androidWireText(id, body),
+    wireText,
     at: new Date().toISOString(),
     state: "sending",
+    ...(origin ? { origin } : {}),
     device: { runtime: androidConfig(dir).runtime ?? "app-player", serial: androidConfig(dir).serial, package: app.package },
   };
   const save = () => {
@@ -365,11 +387,14 @@ export async function sendAndroidMessage(
   };
   save();
   try {
+    if (artifact) await pasteAndroidText(dir, artifact, app, job.wireText, inputLimit, args => adb(dir, args));
+    else {
     await tap(dir, input);
     // Large injected strings can be truncated by a busy native composer (observed in Vooy).
     for (let offset = 0; offset < job.wireText.length; offset += 120) {
       const text = job.wireText.slice(offset, offset + 120).replace(/ /g, "%s").replace(/'/g, "'\\''");
       await adb(dir, ["shell", "input", "text", "'" + text + "'"]);
+    }
     }
     const typed = await hierarchy(dir);
     if (element(verifyAndroidChat(typed,app), app.input).text !== job.wireText)
@@ -397,6 +422,7 @@ export async function submitAndroidMessage(dir: string, id: string) {
   const app=await openApp(dir,job.role);
   try {
     const nodes=verifyAndroidChat(await hierarchy(dir),app);
+    if (nodes.some(n => /Button$/.test(n.className) && ["붙여넣기", "전체 선택", "Paste", "Select all"].includes(n.text || n.description))) throw Error("텍스트 편집 메뉴가 열려 있습니다. 입력칸을 한 번 눌러 닫은 뒤 전송하세요.");
     if (element(nodes,app.input).text!==job.wireText) throw Error("앱 초안이 변경됐습니다. 원문을 확인하세요.");
     const send=element(nodes,app.send);
     // Persist the ambiguous boundary before the irreversible send click.
@@ -405,6 +431,7 @@ export async function submitAndroidMessage(dir: string, id: string) {
     await tap(dir,send);
     const after=verifyAndroidChat(await hierarchy(dir),app);
     if (element(after,app.input).text.trim()) throw Error("전송 버튼을 눌렀지만 입력칸이 비워지지 않았습니다.");
+    if (!androidMessageVisible(after, app, job)) throw Error("입력칸은 비었지만 실제 대화의 전송 원문을 확인하지 못했습니다. 자동 재전송하지 않습니다.");
     job.state="submitted"; job.detail="실제 앱의 입력·전송 확인 · 서비스 답변 대기";
   } catch(error) {job.state="uncertain";job.detail=(error as Error).message;}
   writeTeamJson(dir,"android-jobs.json",jobs);
@@ -419,7 +446,9 @@ export async function readAndroidReply(dir: string, id: string) {
   const app = await openApp(dir, job.role);
   if (!app.response) throw Error("실제 답변 요소를 먼저 지정하세요.");
   const nodes = verifyAndroidChat(await hierarchy(dir),app);
-  const reply = extractAndroidReply(nodes,app,job);
+  const reply = app.package === "com.vooy.mobile" && job.origin
+    ? await readVooyPacket(dir, app, job, nodes)
+    : extractAndroidReply(nodes,app,job,jobs.map(item=>item.wireText));
   if (reply) {
     job.reply = reply;
     job.replyAt = new Date().toISOString();
@@ -437,7 +466,8 @@ export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: Andr
   let changed = false;
   for (const job of jobs.filter(j => j.role === role && j.state !== "prepared" && j.state !== "sending")) {
     if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== app.package)) continue;
-    const reply = extractAndroidReply(nodes, app, job);
+    if(job.origin && job.state==="reply" && job.reply && (/^AH-DONE [a-f0-9-]+ \w+\n[\s\S]*\nAH-END\s*$/.test(job.reply) || job.reply.trim()===`AH-CONTEXT-OK ${job.id}`))continue;
+    const reply = extractAndroidReply(nodes, app, job,jobs.map(item=>item.wireText));
     if (!reply || reply === job.reply) continue;
     job.reply = reply; job.replyAt = new Date().toISOString(); job.state = "reply";
     job.detail = "실제 앱에서 같은 요청 ID의 답변 자동 수신";
@@ -445,16 +475,107 @@ export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: Andr
   }
   if (changed) writeTeamJson(dir, "android-jobs.json", jobs);
 }
-export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: AndroidJob) {
+export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: AndroidJob, outgoingWires: string[] = [job.wireText]) {
   if (!app.response) return;
+  // Later outgoing messages quote earlier request IDs. A clipped outgoing bubble
+  // must never replace the earlier agent's real receipt.
+  nodes=nodes.filter(node=>{
+    const value=(node.text||node.description).trim();
+    return value.length<=40 || !value.includes(job.id) || !outgoingWires.some(wire=>wire?.includes(value) || wire?.includes(value.replace(/\\\\/g,"\\")));
+  });
+  if(app.package === "com.pickle.client") {
+    const seeds=nodes.filter(n=>n.packageName===app.package && n.className===app.response!.className && !n.editable && n.text.includes(job.id) && !n.text.includes("Agent Hub owner request") && !job.wireText.includes(n.text) && !job.body.includes(n.text));
+    const groups=[...new Set(seeds.map(seed=>seed.parentIndex===undefined ? seed.text : nodes.filter(n=>n.packageName===app.package && n.parentIndex===seed.parentIndex && n.className===app.response!.className && !n.editable).map(n=>n.text).filter(Boolean).join("\n")))];
+    const safe=groups.filter(text=>!text.includes("Agent Hub owner request") && !text.includes("Owner request from Cue team"));
+    if(job.origin)return safe.find(text=>/^AH-DONE [a-f0-9-]+ Pickle\b/.test(text) && /(?:^|\n)AH-END\s*$/.test(text)) || safe.find(text=>/AUTOSS-ASK\s*\|/.test(text));
+    return safe.length?safe.join("\n"):undefined;
+  }
+  if (app.package === "com.vooy.mobile" && job.origin) {
+    const blocks=vooyReplyBlocks(nodes), packet=vooyPacket(blocks,job);
+    if(packet)return packet;
+    return blocks.find(text=>text.includes(job.id) && /AUTOSS-ASK\s*\|/.test(text));
+  }
   const matches = nodes.filter(
     (n) =>
       n.packageName === app.package &&
       (!app.response!.resource || n.resource === app.response!.resource) &&
-      n.className === app.response!.className &&
+      (n.className === app.response!.className || (app.package === "ai.manus.agents" && n.className === "android.widget.ImageView")) &&
       !n.editable,
   ).map(n=>(n.text || n.description).trim()).filter(text=>text.includes(job.id)
     && !text.includes("Owner request from Cue team") && !text.includes("Agent Hub owner request")
     && !job.wireText.includes(text) && !job.body.includes(text));
+  if(job.origin) {
+    if(job.body.startsWith("Context part "))return matches.find(text=>text===`AH-CONTEXT-OK ${job.id}`);
+    return matches.find(text=>new RegExp(`^AH-DONE [a-f0-9-]+ ${job.role}\\b`).test(text) && /(?:^|\n)AH-END\s*$/.test(text) && text.includes("request_id: "+job.id))
+      || matches.find(text=>/AUTOSS-ASK\s*\|/.test(text));
+  }
   return matches.length ? [...new Set(matches)].join("\n") : undefined;
+}
+
+// Vooy virtualizes long replies into several accessible message bubbles. A viewport
+// can contain only the end, so a project receipt must join overlapping real pages.
+export function vooyReplyBlocks(nodes: AndroidNode[]) {
+  const byIndex = new Map(nodes.map(node => [node.index, node]));
+  const inConversation = (node: AndroidNode) => {
+    let parent = node.parentIndex;
+    for (let depth=0; parent !== undefined && depth<30; depth++) {
+      const current=byIndex.get(parent);
+      if (!current) return false;
+      if (current.className === "android.widget.ScrollView" && current.description === "대화 내용") return true;
+      parent=current.parentIndex;
+    }
+    return false;
+  };
+  return nodes.filter(n=>n.packageName==="com.vooy.mobile" && n.className==="android.widget.Button" && n.description && inConversation(n))
+    .map(n=>n.description.trim()).filter(text=>!text.includes("Agent Hub owner request") && !text.includes("Owner request from Cue team"));
+}
+export function mergeAndroidReplyPages(older: string[], newer: string[]) {
+  if (!older.length || !newer.length) return undefined;
+  for (let count=Math.min(older.length,newer.length); count>0; count--)
+    if (older.slice(-count).every((value,index)=>value===newer[index])) return [...older.slice(0,-count),...newer];
+}
+export function vooyPacket(blocks: string[], job: AndroidJob) {
+  const text=blocks.join("\n"), starts=[...text.matchAll(/(?:^|\n)AH-DONE [a-f0-9-]+ Vooy\b/g)];
+  for (const start of starts.reverse()) {
+    const packet=text.slice(start.index!+(text[start.index!]==="\n"?1:0)), end=packet.match(/(?:^|\n)AH-END\b/);
+    if (!end) continue;
+    const completed=packet.slice(0,end.index!+end[0].length);
+    if (completed.includes(job.id) && !completed.includes("Agent Hub owner request")) return completed;
+  }
+}
+async function readVooyPacket(dir: string, app: AndroidApp, job: AndroidJob, initial: AndroidNode[]) {
+  let nodes=initial, blocks=vooyReplyBlocks(nodes), moved=0;
+  const swipe=async(down:boolean)=>{
+    const own=verifyAndroidChat(nodes,app), views=own.filter(n=>n.className==="android.widget.ScrollView" && n.description==="대화 내용");
+    if(views.length!==1)return false;
+    const box=views[0].bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+    if(!box)return false;
+    const input=element(own,app.input), inputTop=Number(input.bounds.match(/^\[\d+,(\d+)\]/)?.[1]);
+    const bottom=Math.min(box[3],inputTop)-40, top=Math.max(box[1]+160,bottom-280), x=Math.round((box[0]+box[2])/2);
+    if(!Number.isFinite(bottom)||bottom-top<80)return false;
+    await adb(dir,["shell","input","swipe",String(x),String(down?bottom:top),String(x),String(down?top:bottom),"450"]);
+    nodes=verifyAndroidChat(await hierarchy(dir),app);
+    return true;
+  };
+  try {
+    for(let page=0;page<8;page++) {
+      const packet=vooyPacket(blocks,job) || extractAndroidReply(nodes,app,job);
+      if(packet)return packet;
+      if(!await swipe(false))break;
+      moved++;
+      const older=vooyReplyBlocks(nodes), merged=mergeAndroidReplyPages(older,blocks);
+      if(!merged || (merged.length===blocks.length && merged.every((value,index)=>value===blocks[index])))break;
+      blocks=merged;
+    }
+    return vooyPacket(blocks,job);
+  } finally {
+    // Explicit project collection restores the conversation's latest viewport.
+    for(let step=0;step<moved;step++)if(!await swipe(true))break;
+  }
+}
+export function androidMessageVisible(nodes: AndroidNode[], app: AndroidApp, job: AndroidJob) {
+  return !!extractAndroidReply(nodes, app, job) || nodes.some(n => {
+    const value = (n.text || n.description).trim();
+    return n.packageName === app.package && !n.editable && value.length > job.id.length + 20 && value.includes(job.id) && (value.includes(job.wireText) || job.wireText.includes(value));
+  });
 }

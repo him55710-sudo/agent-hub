@@ -44,7 +44,7 @@ export default function NativeChat({ role }: { role: AndroidRole }) {
     <div className="native-chat-log" aria-live="polite">
       {!jobs.length && <p className="library-empty">첫 요청을 보내면 이곳에 원문과 실제 답변이 함께 표시됩니다.</p>}
       {jobs.map(job => <article key={job.id} className="native-chat-exchange">
-        <div className="native-chat-owner"><small>나 · {new Date(job.at).toLocaleString("ko-KR")}</small><p>{job.body}</p></div>
+        <div className="native-chat-owner"><small>{job.origin ? "Hub 전달 · " + (job.origin.from === "Cue" ? "Cue 배정" : job.origin.from === "team" ? "팀 회신 취합" : "프로젝트 요청") : "나"} · {new Date(job.at).toLocaleString("ko-KR")}</small>{job.origin ? <details><summary>{job.origin.title} · 실제 전달문 보기</summary><p>{job.body}</p></details> : <p>{job.body}</p>}</div>
         <div className="native-chat-reply"><small>{role} · {stateLabel(job)}</small>{job.reply ? <p>{job.reply}</p> : <p className="ops-meta">{job.detail}</p>}</div>
         <details><summary>전송 근거와 기록</summary><p>요청 ID: {job.id}</p><p>실행 앱: {job.device?.package || app?.package}</p><p>{job.replyAt ? "답변 확인: " + new Date(job.replyAt).toLocaleString("ko-KR") : "서비스의 실제 응답을 기다리고 있습니다."}</p>
           {job.reply && <p>Notion: {snapshot?.notes?.[job.id]?.state === "saved" ? "자동 기록 완료" : snapshot?.notes?.[job.id]?.state === "retry" ? "연결 복구 후 자동 재시도" : "자동 기록 대기"}</p>}
