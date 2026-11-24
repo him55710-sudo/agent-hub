@@ -115,7 +115,7 @@ export async function POST(req: Request) {
             page_id: state.pageId,
             command: "insert_content",
             position: { type: "end" },
-            new_str: `\n\n## ${marker}\n\n오너 → 실제 Cue · 메일 발송 확인 · Cue 회신 대기\n\n${request.message}\n\n[메일 원문](https://mail.google.com/mail/u/0/#all/${result.threadId})`,
+            content: `\n\n## ${marker}\n\n오너 → 실제 Cue · 메일 발송 확인 · Cue 회신 대기\n\n${request.message}\n\n[메일 원문](https://mail.google.com/mail/u/0/#all/${result.threadId})`,
           });
         const latest = read(dir),
           item = latest.requests.find((r) => r.id === request.id);
