@@ -19,17 +19,26 @@ type TeamChannel = {
 };
 
 export const TEAM_CHANNELS: TeamChannel[] = [
-  { agent: "Cue", platform: "앱", route: "Cue 전용 메일", url: "https://cue.im/" },
-  { agent: "Pickle", platform: "앱", route: "팀 Gmail 받은편지함 · [TO:Pickle]", url: "https://www.pickle.com/" },
-  { agent: "Vooy", platform: "앱 · Recipe Studio", route: "Notion MCP · Cue 경유 팀 메일", url: "https://app.vooy.com/ko/recipes/store" },
-  { agent: "Dot", platform: "ChatGPT Dot", route: "공모전 협업 메일 · Dot의 기존 Gmail 자동 점검", url: "https://chatgpt.com/" },
+  { agent: "Cue", platform: "앱", route: "실제 Android 앱 대화 · 프로젝트 배정·종합 · 전용 메일", url: "https://cue.im/" },
+  { agent: "Pickle", platform: "앱", route: "실제 Android 앱 대화 · 프로젝트 회신 · 팀 Gmail", url: "https://www.pickle.com/" },
+  { agent: "Vooy", platform: "앱 · Recipe Studio", route: "실제 Android 앱 대화 · 프로젝트 회신 · Recipe Studio", url: "https://app.vooy.com/ko/recipes/store" },
+  { agent: "Dot", platform: "ChatGPT Dot", route: "기존 개인 Dot 대화 · 팀 Gmail 점검 · Android 로그인 후 연결 검증 필요", url: "https://chatgpt.com/" },
   { agent: "Instinct", platform: "WhatsApp", route: "Instinct 전용 메일 · 이메일 회신", url: "https://web.whatsapp.com/" },
-  { agent: "Poke", platform: "Telegram", route: "Telegram 초안 · Cue → Pickle 메일 중계", url: `https://t.me/${POKE_TELEGRAM_USERNAME}` },
+  { agent: "Poke", platform: "Telegram", route: "V2 API 직접 요청 · 새 프로젝트의 Notion 결과·확인 질문 · Telegram", url: `https://t.me/${POKE_TELEGRAM_USERNAME}` },
 ];
 
 export function pokeTelegramDraftUrl(message: string) {
   const text = encodeURIComponent(message.toWellFormed());
   return `tg://resolve?domain=${POKE_TELEGRAM_USERNAME}&text=${text}`;
+}
+
+export function instinctDraftUrl(chatUrl: string | undefined, message: string) {
+  const phone = chatUrl?.match(/^https:\/\/web\.whatsapp\.com\/send\?phone=([1-9]\d{6,14})$/)?.[1];
+  if (!phone || !message.trim()) return undefined;
+  const url = new URL("https://web.whatsapp.com/send");
+  url.searchParams.set("phone", phone);
+  url.searchParams.set("text", message.trim());
+  return url.href;
 }
 
 export function usesTeamInbox(agent: AgentKey) {

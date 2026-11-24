@@ -142,7 +142,7 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
       "전용 메일·컴퓨터·연결 앱과 반복 루틴. 배정과 결과 취합에 적합합니다.",
     extension: "Hub가 로컬 ADB로 실제 Cue 앱에 요청하고 답변을 읽습니다. 전용 Gmail 경로도 유지합니다. Manus V2 API의 현재 계정 연결은 별도입니다.",
     observed:
-      "기존 계정의 실제 앱에서 CUE_NATIVE_OK와 같은 요청 ID가 돌아왔고 Notion에 자동 기록됐습니다.",
+      "설치된 Hub에서 실제 Cue 배정 → Vooy·Pickle 회신 → Cue 종합이 약 108초에 자동 완료됐습니다. 네 단계의 같은 요청 번호 회신과 Notion 기록을 확인했습니다.",
     limit:
       "계정별 잔여량·초기화 시각을 Hub에서 읽는 경로는 확인되지 않았습니다.",
     instagram:
@@ -183,9 +183,9 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
     native:
       "클라우드 컴퓨터·브라우저, 백그라운드 작업, 코드와 문서 제작에 적합합니다.",
     extension:
-      "지원 플러그인·GitHub·로컬 작업과 연계 가능합니다. Hub는 Dot이 점검하는 팀 Gmail을 사용합니다.",
+      "Hub는 Dot이 점검하는 팀 Gmail을 사용합니다. 공식 ChatGPT Android 앱은 기존 개인 Dot 계정 로그인 뒤 실제 대화 연결을 검증해야 합니다.",
     observed:
-      "개인 ChatGPT Dot에서 DOT_READY AH-DOT-LIVE-20261125-0448를 받았습니다. Cue 발신 메일의 도착 이벤트가 설정돼 있고 공유 계정 자체 발송은 10분 주기 점검에 의존합니다. 실제 이벤트 왕복은 검증 중입니다.",
+      "개인 ChatGPT Dot의 운영 페이지 읽기는 확인했습니다. 해당 Notion 플러그인은 페이지 변경 이벤트가 없다고 답했고, 공유 Gmail 자체 발송은 주기 점검에 의존합니다. Android 앱의 로그인·직접 왕복은 아직 미검증입니다.",
     limit:
       "개인 Dot과 로컬 Codex의 사용량은 별도로 확인해야 합니다. Hub의 실행 전 점검은 로컬 Codex에 적용됩니다.",
     instagram:
@@ -200,7 +200,7 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
     extension:
       "계정의 전용 메일로 요청하고 같은 Gmail 스레드의 결과를 읽습니다.",
     observed:
-      "기존 WhatsApp 대화와 메시지 입력창을 PC에서 확인했습니다. 전용 이메일은 같은 요청 ID의 실제 인계 회신을 반환했습니다.",
+      "기존 WhatsApp 대화와 입력창을 확인했습니다. 전용 메일의 과거 수신 확인은 약 4분 18초였고 실제 인계 회신도 있지만, 최신 C1 요청의 완료 회신은 아직 없습니다. WhatsApp 직접 자동 호출은 미검증입니다.",
     limit:
       "플랜의 정확한 잔여량·초기화 시각을 외부에서 읽는 경로는 미확인입니다.",
     instagram:
@@ -210,9 +210,9 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
   Poke: {
     native: "메시지·리마인더와 외부 이벤트 알림. 짧은 변경 통지에 적합합니다.",
     extension:
-      "공식 Inbound API와 사용자 정의 MCP·Recipe를 지원합니다. API 접수와 실제 메신저 답장은 별도입니다.",
+      "기존 V2 API로 직접 요청하고 새 프로젝트는 기존 Notion 라운드테이블의 실제 결과·확인 질문을 읽습니다. 이미 보낸 메일 방식 단계는 유지합니다.",
     observed:
-      "Windows 허브가 Poke V2 API로 시험을 보낸 뒤 기존 Telegram 대화에서 요청한 문구의 답장을 확인했습니다. 현재 키 상태는 팀 연동 관리에서 확인합니다.",
+      "실제 Poke가 Notion에 완료 기록을 남겼고, 질문 → 합성 시험 답변 → 새 요청 번호의 완료 회신도 약 31.5초에 확인했습니다. 별도 HTTP 시험 서버가 결과를 자동 수신했습니다. API 접수만으로 완료 처리하지 않습니다.",
     limit:
       "Free는 한도 소진 후 경량 모드, Pro는 순환 회복, Ultra는 크레딧 방식입니다. 개인 리셋 일자는 구독 화면에서 확인합니다.",
     instagram:

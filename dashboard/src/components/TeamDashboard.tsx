@@ -129,6 +129,7 @@ export default function TeamDashboard({ authorization,initialSection="대화",em
               </div>
               <p className="text-sm text-slate-300">{route}</p>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-sky-300">
+                <a href={`#agent/${agent}/${["Cue", "Pickle", "Vooy"].includes(agent) ? "channels" : "rooms"}`}>{["Cue", "Pickle", "Vooy"].includes(agent) ? "실제 앱 대화" : "프로젝트 대화방"} →</a>
                 <a href={teamMailUrl(agent)} target="_blank" rel="noreferrer">Gmail 작성 ↗</a>
                 {url ? <a href={agent === "Dot" ? state?.dotChatUrl ?? url : url} target="_blank" rel="noreferrer">{platform === "앱" ? "공식 사이트" : platform} 열기 ↗</a> : null}
               </div>
