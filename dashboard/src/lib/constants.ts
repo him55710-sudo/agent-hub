@@ -15,3 +15,5 @@ export const POLL_CHOICES = [
 
 export const DEFAULT_POLL_MS = 15000;
 export const POLL_STORAGE_KEY = "agent-hub:poll-ms";
+export const TEAM_DRAFT_KEY = "agent-hub:team-draft";
+export const TEAM_NOTION_HUB = "313f4aa1-4014-8044-9023-ec83d6b74815";

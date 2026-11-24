@@ -1,0 +1,127 @@
+import { readSourceRooms, bindSourceRoom } from "@/lib/source-rooms";
+import {
+  readFolders,
+  addFolder,
+  readPreferences,
+  setPreference,
+} from "@/lib/project-folders";
+import { readTeamFeed } from "@/lib/team-feed";
+import { projectChoices } from "@/lib/project-plan";
+import { NextResponse } from "next/server";
+import { selectParticipants } from "@/lib/discussion";
+import { getConfig } from "@/lib/env";
+import { jsonError, normalizeText } from "@/lib/http";
+import {
+  createRun,
+  addTurn,
+  controlRun,
+  readRuns,
+  startProjectEngine,
+} from "@/lib/project-engine";
+export const dynamic = "force-dynamic";
+export function GET() {
+  const dir = getConfig().localDir;
+  if (!dir) return jsonError("local_only", "Windows 전용", 404);
+  startProjectEngine(dir);
+  return NextResponse.json({
+    runs: readRuns(dir).reverse(),
+    folders: readFolders(dir),
+    preferences: readPreferences(dir),
+    sources: readSourceRooms(dir),
+  });
+}
+export async function POST(req: Request) {
+  const dir = getConfig().localDir;
+  if (!dir) return jsonError("local_only", "Windows 전용", 404);
+  if (
+    req.headers.get("origin") !== new URL(req.url).origin &&
+    req.headers.get("origin") !==
+      "http://127.0.0.1:" + (process.env.AGENT_HUB_LOCAL_PORT ?? "39217")
+  )
+    return jsonError("origin", "Hub 화면에서 실행해 주세요.", 403);
+  const v = await req.json().catch(() => null);
+  if (
+    !v ||
+    typeof v.id !== "string" ||
+    !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(v.id)
+  )
+    return jsonError("id", "실행 식별자 필요", 400);
+  try {
+    if (v.action === "bind" || v.action === "lifecycle") {
+      const runs = readRuns(dir);
+      if (
+        !projectChoices(readTeamFeed(dir).tasks, readFolders(dir)).some(
+          (p) => p.id === v.project,
+        ) &&
+        !runs.some((r) => r.project === v.project)
+      )
+        throw Error("프로젝트를 선택하세요.");
+      if (v.action === "lifecycle")
+        return NextResponse.json({
+          preference: setPreference(dir, v.project, v.field, v.value),
+        });
+      if (
+        runs.some((r) =>
+          r.stages.some((s) =>
+            v.kind === "mail"
+              ? s.threadId === v.sourceId
+              : s.id === v.sourceId || s.previousAttempts?.includes(v.sourceId),
+          ),
+        )
+      )
+        throw Error("이미 프로젝트에서 시작한 대화입니다.");
+      return NextResponse.json({
+        source: bindSourceRoom(dir, v.kind, v.sourceId, v.project),
+      });
+    }
+    if (v.action === "folder") {
+      return NextResponse.json({
+        folder: addFolder(
+          dir,
+          v.id,
+          normalizeText(v.title, 90),
+          projectChoices(readTeamFeed(dir).tasks),
+        ),
+      });
+    }
+    if (v.action === "start") {
+      const brief = normalizeText(v.brief, 2000);
+      if (!brief || !["mail", "codex", "connected"].includes(v.mode))
+        return jsonError("brief", "실행 방식과 새 요청을 입력하세요.", 400);
+      return NextResponse.json(
+        {
+          run: createRun(
+            dir,
+            v.id,
+            v.project,
+            brief,
+            v.mode,
+            v.roles === undefined ? undefined : selectParticipants(v.roles),
+          ),
+        },
+        { status: 202 },
+      );
+    }
+    if (v.action === "turn") {
+      const brief = normalizeText(v.brief, 2000);
+      if (
+        !brief ||
+        typeof v.turnId !== "string" ||
+        !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(v.turnId)
+      )
+        return jsonError("turn", "요청과 식별자를 확인하세요.", 400);
+      addTurn(dir, v.id, v.turnId, brief, v.roles);
+      return NextResponse.json({ ok: true }, { status: 202 });
+    }
+    if (!["pause", "resume", "accept", "retry"].includes(v.action))
+      return jsonError("action", "지원하지 않는 동작입니다.", 400);
+    controlRun(dir, v.id, v.action, v.stepId, normalizeText(v.answer, 4000));
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return jsonError(
+      "project",
+      e instanceof Error ? e.message : "프로젝트 처리 실패",
+      409,
+    );
+  }
+}

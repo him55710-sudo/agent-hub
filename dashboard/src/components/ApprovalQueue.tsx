@@ -5,6 +5,7 @@ import type { ApprovalDecision, ApprovalItem } from "@/lib/types";
 import { cn, IconCheck, IconExternal, IconSpinner, IconX, Panel } from "./ui";
 
 type Props = {
+  localMode: boolean;
   items: ApprovalItem[];
   decisions: Record<string, ApprovalDecision>;
   busyRtId: string | null;
@@ -12,7 +13,7 @@ type Props = {
   className?: string;
 };
 
-export default function ApprovalQueue({ items, decisions, busyRtId, onDecide, className }: Props) {
+export default function ApprovalQueue({ localMode, items, decisions, busyRtId, onDecide, className }: Props) {
   const [confirming, setConfirming] = useState<{
     rtId: string;
     decision: "APPROVED" | "REJECTED";
@@ -52,11 +53,15 @@ export default function ApprovalQueue({ items, decisions, busyRtId, onDecide, cl
       {items.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-1 px-4 py-8 text-center">
           <p className="text-[12px] font-medium text-slate-300">대기 중인 승인 카드가 없습니다</p>
-          <p className="text-[11px] leading-relaxed text-slate-500">
+          {localMode ? (
+            <p className="text-[11px] leading-relaxed text-slate-400">
+              작성 칸에서 ‘승인 요청’을 골라 저장하면 여기에 표시됩니다.
+            </p>
+          ) : <p className="text-[11px] leading-relaxed text-slate-500">
             에이전트가 <span className="font-mono text-slate-400">오너승인대기</span> 로 올리면 여기에
             나타나고, 승인/반려가 라운드테이블에{" "}
             <span className="font-mono text-slate-400">[OWNER:APPROVED]</span> 로 기록됩니다.
-          </p>
+          </p>}
         </div>
       ) : (
         <ul className="space-y-2 p-2.5">

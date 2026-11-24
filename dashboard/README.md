@@ -1,10 +1,12 @@
 # agent-hub 관제 대시보드 (`dashboard/`)
 
+Windows에서 API 키 없이 메모와 승인 기록을 관리하려면 [Agent Hub Windows 사용 안내](../WINDOWS.md)를 참고하세요.
+
 7-에이전트 팀(**Cue · Pickle · Dot · Vooy · Instinct · Muse · Poke**)을 **한 화면**에서 읽고·지시하고·승인하고·Codex로 실행하는 커맨드 센터입니다.
 
 - 대화 원본: 노션 **「💬 에이전트 라운드테이블」** (append-only)
 - 실행: 오너 Windows PC의 **self-hosted Codex 러너** (`codex-runner.yml`)
-- 알림: **Poke Inbound API** → 오너 아이메시지
+- 알림: **Poke Inbound API** → Poke 계정에 설정된 메신저(현재 Telegram)
 - 설계·보안·장애 대응 전문: **[../docs/DASHBOARD_ARCHITECTURE.md](../docs/DASHBOARD_ARCHITECTURE.md)**
 
 ```
@@ -45,7 +47,7 @@ npm start                     # 기본 포트 3000, 바꾸려면 set PORT=3200
 | 1 | 없음 | 화면·로스터·상태 표시 (라운드테이블은 "토큰 없음" 안내) |
 | 2 | `NOTION_TOKEN` | 라운드테이블 읽기·쓰기, 승인 큐·승인 기록 |
 | 3 | `GITHUB_TOKEN` | Codex 실행 목록·원클릭 실행 |
-| 4 | `POKE_API_KEY` | 명령 발송 시 오너 아이메시지 깨우기 |
+| 4 | `POKE_API_KEY` | 명령 발송 시 Poke Inbound API 호출 |
 | 5 | `DASHBOARD_PASSCODE` | 접속 잠금(외부 배포 시 필수) |
 
 > 노션 통합은 **페이지 연결**까지 해야 동작합니다: 라운드테이블 페이지 우측 상단 `⋯` → `Connections` → 만든 통합 추가.
@@ -57,7 +59,7 @@ npm start                     # 기본 포트 3000, 바꾸려면 set PORT=3200
 | 동작 | 결과 |
 | --- | --- |
 | 메시지 읽기 | `RT-XXXX`, 화자(Cue·Pickle·Dot·Vooy·Instinct·Muse·Poke·오너), 상태(미확인/논의중/합의완료/오너승인대기), 본문·근거 링크, 스레드·다음 |
-| 지시 보내기 | 대상 9종 × 유형 4종(지시·토론·승인·Codex 실행) → 노션 RT 기록 + (Poke/ALL 이면) 아이메시지 + (Codex면) 로컬 Codex |
+| 지시 보내기 | 대상 9종 × 유형 4종(지시·토론·승인·Codex 실행) → 노션 RT 기록 + (Poke/ALL이면) Poke API 호출 + (Codex면) 로컬 Codex |
 | 승인/반려 | `[OWNER:APPROVED]` / `[OWNER:REJECTED]` 를 라운드테이블에 기록(감사 로그). 2단계 확인 후 실행 |
 | Codex 실행 | 버튼 → `workflow_dispatch` → 오너 PC `codex exec`, 결과는 목록·로그 링크로 |
 | 새로고침 | 자동 5·15·60초 또는 수동. 탭으로 돌아오면 즉시 1회 갱신 |

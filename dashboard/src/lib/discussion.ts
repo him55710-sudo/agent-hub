@@ -1,0 +1,83 @@
+import type { ActiveRole, Assignment } from "./operating-guide";
+export const participants: ActiveRole[] = [
+  "Vooy",
+  "Cue",
+  "Pickle",
+  "Instinct",
+  "Dot",
+  "Poke",
+];
+export const portrait = (role: string) =>
+  "/portraits/" + role.toLowerCase() + "-hd.webp";
+export const roleNames: Record<ActiveRole, string> = {
+  Vooy: "근거 검증",
+  Cue: "조율",
+  Pickle: "검수",
+  Instinct: "탐색",
+  Dot: "제작",
+  Poke: "전달",
+};
+export function selectParticipants(value: unknown): ActiveRole[] {
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    value.length > participants.length ||
+    new Set(value).size !== value.length ||
+    value.some((r) => !participants.includes(r))
+  )
+    throw new Error("참가자를 한 명 이상 선택하세요.");
+  return value.slice();
+}
+export type Phase = "plan" | "contribution" | "synthesis";
+export type PlannedAssignment = Assignment & { phase?: Phase };
+export function discussionPlan(
+  roles: ActiveRole[],
+  assignments: Assignment[] = [],
+): PlannedAssignment[] {
+  const work = (role: ActiveRole) =>
+    assignments.find((s) => s.role === role)?.work;
+  if (roles.length === 1)
+    return [
+      {
+        role: roles[0],
+        work:
+          work(roles[0]) || "요청을 수행하고 결과와 근거를 대화에 남겨 주세요.",
+      },
+    ];
+  const team = roles.filter((r) => r !== "Cue");
+  const responsibilities = team
+    .map((r) => r + " · " + (work(r) || roleNames[r]))
+    .join("\n");
+  return [
+    {
+      role: "Cue",
+      phase: "plan",
+      work:
+        "이번 요청을 우선해 완료 조건을 정하고, 아래 각 담당자가 독립적으로 수행할 지시를 이름별로 짧게 작성해 주세요. 각 담당자는 같은 배정문을 받습니다. autoss가 이 배정문을 각 담당자에게 전달합니다.\n" +
+        responsibilities,
+    },
+    ...team.map((role) => ({
+      role,
+      phase: "contribution" as const,
+      work:
+        (work(role) ||
+          roleNames[role] + " 관점에서 제안과 근거를 작성해 주세요.") +
+        " 이번 요청과 Cue의 배정문에 맞춰 수행하고 결과를 Cue에게 회신해 주세요.",
+    })),
+    {
+      role: "Cue",
+      phase: "synthesis",
+      work: [
+        work("Cue"),
+        "각 담당자의 실제 회신을 대조해 합의와 이견을 정리하고, 완료 조건을 확인해 최종 결과와 남은 일을 제출해 주세요.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    },
+  ];
+}
+export function quotaNotice(text: string) {
+  return /(?:HTTP\s*)?\b429\b|quota[_ -]?(?:exceeded|exhausted)|insufficient[_ -](?:quota|credits)|(?:rate|usage)[_ -]?limit(?:ed|[_ -](?:reached|exceeded))|(?:hit|reached|exceeded) (?:your |the |our )?(?:current |daily |weekly |monthly )?(?:usage|message|rate|credit) limit|out of messages|too many requests|(?:out of|not (?:have )?(?:enough|sufficient)) credits|(?:사용량|크레딧|요청 한도|사용 한도|메시지 한도|메시지 제한).{0,12}(?:소진|초과|도달|부족)/i.test(
+    text,
+  );
+}

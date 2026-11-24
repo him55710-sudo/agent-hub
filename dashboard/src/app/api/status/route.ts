@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
 import { AGENTS } from "@/lib/agents";
 import { getConfig, repoUrl, roundtableUrl } from "@/lib/env";
+import { startProjectEngine } from "@/lib/project-engine";
+import { liveHub } from "@/lib/live-hub";
+import { startAndroidSync } from "@/lib/bluestacks";
+import { pokeReady } from "@/lib/poke";
 import type { AgentStatus, StatusResponse } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const config = getConfig();
+  if (config.localDir) { startProjectEngine(config.localDir); liveHub(config.localDir); startAndroidSync(config.localDir); }
 
   const notionOn = Boolean(config.notionToken);
-  const pokeOn = Boolean(config.pokeKey);
+  const pokeOn = pokeReady();
   const githubOn = Boolean(config.githubToken);
 
   const agents: AgentStatus[] = AGENTS.map((agent) => {
@@ -24,7 +29,7 @@ export async function GET() {
       return {
         key: agent.key,
         online: pokeOn,
-        detail: pokeOn ? "Poke Inbound API 설정됨" : "POKE_API_KEY 없음",
+        detail: pokeOn ? "Poke Inbound API 설정됨" : "Poke API 키 없음",
       };
     }
     return {
@@ -36,6 +41,7 @@ export async function GET() {
 
   const payload: StatusResponse = {
     ok: true,
+    localMode: Boolean(config.localDir),
     checkedAt: new Date().toISOString(),
     notion: {
       configured: notionOn,
@@ -48,8 +54,10 @@ export async function GET() {
     },
     poke: {
       configured: pokeOn,
-      target: "아이메시지 (Poke Inbound API)",
-      hint: pokeOn ? "오너 아이메시지로 즉시 전달 가능" : "POKE_API_KEY 를 넣으면 켜집니다",
+      target: "Poke Inbound API · Telegram",
+      hint: pokeOn
+        ? "Poke 계정에 설정된 메신저로 전달 요청 가능"
+        : config.localDir ? "팀 원본 기록 → 연동에서 Poke V2 키를 저장하세요" : "POKE_API_KEY 를 넣으면 켜집니다",
     },
     github: {
       configured: githubOn,

@@ -1,7 +1,10 @@
+import { recordPokeStatus } from "./provider-status";
 import { getConfig } from "./env";
+import { hasSavedPokeKey, readPokeKey } from "./poke-key";
 
 export function pokeReady(): boolean {
-  return Boolean(getConfig().pokeKey);
+  const { localDir, pokeKey } = getConfig();
+  return Boolean(pokeKey || (localDir && hasSavedPokeKey(localDir)));
 }
 
 export type PokeResult =
@@ -9,13 +12,23 @@ export type PokeResult =
   | { ok: false; status: number; message: string };
 
 /**
- * Poke Inbound API (V2 키) — 오너 아이메시지 대화방을 즉시 깨웁니다.
+ * Poke Inbound API (V2 키). Poke가 요청을 받고 계정의 메신저 설정에 따라 응답합니다.
  * https://poke.com/docs/api
  *   POST https://poke.com/api/v1/inbound/api-message
  *   Authorization: Bearer <V2 키>   body: { "message": "..." }
  */
 export async function sendPokeMessage(message: string): Promise<PokeResult> {
-  const { pokeKey } = getConfig();
+  const { localDir, pokeKey: environmentKey } = getConfig();
+  let pokeKey = environmentKey;
+  if (localDir) {
+    try {
+      pokeKey = await readPokeKey(localDir) ?? environmentKey;
+    } catch {
+      if (!environmentKey) {
+        return { ok: false, status: 0, message: "저장된 Poke 키를 읽지 못했습니다. 연동 화면에서 다시 저장해 주세요." };
+      }
+    }
+  }
   if (!pokeKey) {
     return { ok: false, status: 0, message: "POKE_API_KEY 가 설정되지 않았습니다." };
   }
@@ -32,36 +45,31 @@ export async function sendPokeMessage(message: string): Promise<PokeResult> {
       signal: AbortSignal.timeout(15_000),
     });
 
-    const text = await response.text();
     if (!response.ok) {
+      if(localDir) recordPokeStatus(localDir,response.status);
       return {
         ok: false,
         status: response.status,
         message:
           response.status === 401
             ? "Poke 키가 유효하지 않습니다(401). Kitchen에서 만든 V2 키인지 확인하세요."
-            : `Poke Inbound API ${response.status}: ${text.slice(0, 200)}`,
+            : `Poke Inbound API 요청 실패 (${response.status}).`,
       };
     }
 
-    let success = true;
-    try {
-      const parsed = JSON.parse(text) as { success?: boolean };
-      if (typeof parsed.success === "boolean") success = parsed.success;
-    } catch {
-      // 응답이 비어 있어도 2xx 면 전달로 봅니다.
+    const payload = await response.json().catch(() => null) as { success?: unknown } | null;
+    if (payload?.success !== true) {
+      return { ok: false, status: response.status, message: "Poke가 요청 접수를 확인하지 않았습니다." };
     }
 
-    if (!success) {
-      return { ok: false, status: response.status, message: "Poke 가 success:false 를 반환했습니다." };
-    }
-
+    if(localDir) recordPokeStatus(localDir,200);
     return { ok: true };
-  } catch (error) {
+  } catch {
+    if(localDir) recordPokeStatus(localDir,0);
     return {
       ok: false,
       status: 0,
-      message: `Poke 연결 실패: ${error instanceof Error ? error.message : String(error)}`,
+      message: "Poke API에 연결하지 못했습니다.",
     };
   }
 }
