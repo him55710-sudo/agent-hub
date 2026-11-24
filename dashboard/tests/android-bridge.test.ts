@@ -3,7 +3,8 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { androidNodes, androidWireText, sendAndroidMessage, connectAndroid, androidLock } from "../src/lib/android-bridge";
+import { androidNodes, androidWireText, sendAndroidMessage, connectAndroid, androidLock, readAndroidReply } from "../src/lib/android-bridge";
+import { androidEnvironment } from "../src/lib/android-runtime";
 
 test("Unicode requests preserve Korean, emoji and shell punctuation", () => {
   const body = "피클 확인 😊 ' \" $() ` & %s \\ 경로\n다음 줄";
@@ -44,4 +45,19 @@ test("only one app manipulation runs at a time", async () => {
   release();
   await pending;
   assert.equal(await androidLock(async () => "ready"), "ready");
+});
+
+test("Desktop uses its own ADB server and cannot attach to the old player port",async()=>{
+  assert.equal(androidEnvironment("desktop").ANDROID_ADB_SERVER_PORT,"5038");
+  assert.equal(androidEnvironment("app-player").ANDROID_ADB_SERVER_PORT,"5037");
+  await assert.rejects(connectAndroid(tmpdir(),"127.0.0.1:5555","desktop"),/6610~6619/);
+});
+
+test("reading an old job cannot open a different Android device",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"agenthub-adb-device-test-"));
+  try {
+    writeFileSync(join(dir,"android-jobs.json"),JSON.stringify([{id:"old",role:"Pickle",device:{runtime:"desktop",serial:"127.0.0.1:6610",package:"com.pickle.client"}}]));
+    writeFileSync(join(dir,"android-bridge.json"),JSON.stringify({runtime:"app-player",serial:"127.0.0.1:5555",apps:{Pickle:{package:"com.pickle.client"}}}));
+    await assert.rejects(readAndroidReply(dir,"old"),/전송했던 Android 기기/);
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });

@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeTeamJson } from "./team-feed";
 import type { ActiveRole } from "./operating-guide";
 import { AGENTS } from "./agents";
+import { androidEnvironment, androidExecutable, androidRuntimeList, type AndroidRuntime } from "./android-runtime";
 
 const execute = promisify(execFile);
 export type AndroidNode = {
@@ -27,6 +28,7 @@ export type AndroidApp = {
   response?: Selector;
 };
 export type AndroidConfig = {
+  runtime?: AndroidRuntime;
   serial: string;
   apps: Partial<Record<ActiveRole, AndroidApp>>;
 };
@@ -37,6 +39,7 @@ export type AndroidJob = {
   at: string;
   state: "sending" | "submitted" | "uncertain" | "reply";
   wireText: string;
+  device?: { runtime: AndroidRuntime; serial: string; package: string };
   reply?: string;
   replyAt?: string;
   detail?: string;
@@ -58,16 +61,6 @@ export function androidConfig(dir: string): AndroidConfig {
 export function androidJobs(dir: string): AndroidJob[] {
   return read(dir, "android-jobs.json", []);
 }
-function executable() {
-  const path = [
-    process.env.AGENT_HUB_ADB_PATH,
-    join(
-      process.env.ProgramFiles || "C:/Program Files",
-      "BlueStacks_nxt/HD-Adb.exe",
-    ),
-  ].find((p) => p && existsSync(p));
-  return path;
-}
 function serial(value: string) {
   if (
     !/^127\.0\.0\.1:\d{4,5}$/.test(value) ||
@@ -77,10 +70,12 @@ function serial(value: string) {
   return value;
 }
 async function adb(dir: string, args: string[], binary = false) {
-  const path = executable();
+  const config = androidConfig(dir), runtime = config.runtime ?? "app-player";
+  const path = await androidExecutable(runtime);
   if (!path)
     throw Error("BlueStacks의 ADB 실행 파일이 아직 설치되지 않았습니다.");
-  return execute(path, ["-s", serial(androidConfig(dir).serial), ...args], {
+  return execute(path, ["-s", serial(config.serial), ...args], {
+    env: androidEnvironment(runtime),
     windowsHide: true,
     timeout: 20000,
     maxBuffer: 12 * 1024 * 1024,
@@ -134,12 +129,15 @@ async function hierarchy(dir: string) {
 }
 export async function androidStatus(dir: string) {
   const config = androidConfig(dir),
-    installed = !!executable();
+    runtimes = await androidRuntimeList(),
+    installed = !!runtimes.find(r=>r.id===(config.runtime ?? "app-player"))?.installed;
+  let sdk: number | undefined, androidVersion: string | undefined;
   if (!installed)
     return {
       installed,
       connected: false,
       config,
+      runtimes,
       packages: [] as string[],
       detail: "BlueStacks 설치와 앱 로그인이 필요합니다.",
       jobs: androidJobs(dir),
@@ -148,11 +146,18 @@ export async function androidStatus(dir: string) {
     const state = await adb(dir, ["get-state"]);
     if (String(state.stdout).trim() !== "device")
       throw Error("ADB 연결 확인 필요");
+    sdk = Number(String((await adb(dir,["shell","getprop","ro.build.version.sdk"])).stdout).trim());
+    androidVersion = String((await adb(dir,["shell","getprop","ro.build.version.release"])).stdout).trim();
+    if (config.runtime === "desktop" && sdk !== 36) throw Error("선택한 연결은 BlueStacks Desktop의 Android 16 기기가 아닙니다.");
+    const size = await adb(dir,["shell","wm","size"]);
+    if (!/(?:Physical|Override) size:\s*\d+x\d+/.test(String(size.stdout))) throw Error("ADB 제어 권한을 확인하세요.");
+    if (String((await adb(dir,["shell","getprop","sys.boot_completed"])).stdout).trim() !== "1") throw Error("Android가 부팅 중입니다.");
     const packages = await adb(dir, ["shell", "pm", "list", "packages", "-3"]);
     return {
       installed,
       connected: true,
       config,
+      runtimes, sdk, androidVersion,
       packages: String(packages.stdout)
         .split(/\r?\n/)
         .filter((v) => v.startsWith("package:"))
@@ -160,27 +165,35 @@ export async function androidStatus(dir: string) {
       detail: "실제 Android 기기 연결됨 · 앱별 로그인 상태를 확인하세요.",
       jobs: androidJobs(dir),
     };
-  } catch {
+  } catch (error) {
+    const failure = (error as Error).message;
     return {
       installed,
       connected: false,
       config,
+      runtimes, sdk, androidVersion,
       packages: [] as string[],
-      detail: "BlueStacks에서 ADB를 켠 뒤 로컬 주소를 연결하세요.",
+      detail: /error: closed/i.test(failure) && config.runtime === "desktop"
+        ? "BlueStacks Desktop 설정 → 고급에서 Connect to Android at 127.0.0.1을 켜고 저장해 주세요."
+        : sdk ? (failure.startsWith("Command failed:") ? "Android 제어 명령에 응답하지 않았습니다. 로컬 ADB 설정과 실행 상태를 확인하세요." : failure)
+        : "선택한 BlueStacks에서 ADB를 켠 뒤 표시된 로컬 주소를 연결하세요.",
       jobs: androidJobs(dir),
     };
   }
 }
-export async function connectAndroid(dir: string, address: string) {
-  const path = executable();
-  if (!path) throw Error("BlueStacks 설치를 먼저 완료하세요.");
+export async function connectAndroid(dir: string, address: string, runtime: AndroidRuntime = androidConfig(dir).runtime ?? "app-player") {
   const target = serial(address);
+  if (runtime === "desktop" && !/^127\.0\.0\.1:661\d$/.test(target)) throw Error("BlueStacks Desktop 설정의 127.0.0.1:6610~6619 주소를 입력하세요.");
+  const path = await androidExecutable(runtime);
+  if (!path) throw Error("BlueStacks 설치를 먼저 완료하세요.");
   await execute(path, ["connect", target], {
     windowsHide: true,
     timeout: 15000,
+    env: androidEnvironment(runtime),
   });
   const prior = androidConfig(dir);
-  writeTeamJson(dir, "android-bridge.json", { ...prior, serial: target });
+  const changedDevice = target !== prior.serial || runtime !== (prior.runtime ?? "app-player");
+  writeTeamJson(dir, "android-bridge.json", { runtime, serial: target, apps: changedDevice ? {} : prior.apps });
   return androidStatus(dir);
 }
 const host = globalThis as typeof globalThis & { androidBridgeBusy?: boolean };
@@ -309,6 +322,7 @@ export async function sendAndroidMessage(
     wireText: androidWireText(id, body),
     at: new Date().toISOString(),
     state: "sending",
+    device: { runtime: androidConfig(dir).runtime ?? "app-player", serial: androidConfig(dir).serial, package: app.package },
   };
   const save = () => {
     const jobs = androidJobs(dir),
@@ -342,6 +356,9 @@ export async function readAndroidReply(dir: string, id: string) {
   const jobs = androidJobs(dir),
     job = jobs.find((j) => j.id === id);
   if (!job) throw Error("요청을 선택하세요.");
+  const config = androidConfig(dir);
+  if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== config.apps[job.role]?.package))
+    throw Error("이 요청을 전송했던 Android 기기와 앱을 먼저 다시 연결하세요.");
   const app = await openApp(dir, job.role);
   if (!app.response) throw Error("실제 답변 요소를 먼저 지정하세요.");
   const nodes = await hierarchy(dir);

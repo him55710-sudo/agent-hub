@@ -3,6 +3,7 @@ import "./native-services.css";
 import { useEffect, useRef, useState } from "react";
 import { AGENTS } from "@/lib/agents";
 import type { ActiveRole } from "@/lib/operating-guide";
+import type { AndroidRuntime } from "@/lib/android-runtime";
 import type {
   AndroidApp,
   AndroidConfig,
@@ -16,6 +17,9 @@ type Mobile = {
   config: AndroidConfig;
   packages: string[];
   jobs: AndroidJob[];
+  runtimes?: { id: AndroidRuntime; label: string; installed: boolean }[];
+  sdk?: number;
+  androidVersion?: string;
 };
 type Services = {
   pageId?: string;
@@ -53,12 +57,22 @@ export default function NativeServices() {
     [error, setError] = useState("");
   const cueId = useRef<string | undefined>(undefined),
     phoneId = useRef<string | undefined>(undefined);
+  const [runtime, setRuntime] = useState<AndroidRuntime>("app-player");
+  const initialized = useRef(false);
   async function refresh() {
     const [m, s] = await Promise.allSettled([
       api("/api/android-bridge"),
       api("/api/service-control"),
     ]);
-    if (m.status === "fulfilled") setMobile(m.value);
+    if (m.status === "fulfilled") {
+      setMobile(m.value);
+      if (!initialized.current) {
+        initialized.current = true;
+        const selected = m.value.config.runtime ?? (Object.keys(m.value.config.apps).length ? "app-player" : m.value.runtimes?.some((r: {id:string;installed:boolean})=>r.id==="desktop"&&r.installed) ? "desktop" : "app-player");
+        setRuntime(selected);
+        setAddress(selected === "desktop" && !m.value.config.runtime ? "127.0.0.1:6610" : m.value.config.serial);
+      }
+    }
     if (s.status === "fulfilled") setServices(s.value);
   }
   useEffect(() => {
@@ -185,6 +199,17 @@ export default function NativeServices() {
                       원문 확인 ↗
                     </a>
                   )}
+                  {(a.key === "Instinct" || a.key === "Poke") && (
+                    <div className="ops-links">
+                      <a href={`#agent/${a.key}/channels`}>{a.key === "Instinct" ? "WhatsApp" : "Telegram"}으로 요청 →</a>
+                      <a href={`#agent/${a.key}/records`}>대화 기록 →</a>
+                    </div>
+                  )}
+                  {a.key === "Pickle" && (
+                    <a href="https://play.google.com/store/apps/details?id=com.pickle.client" target="_blank" rel="noreferrer">
+                      피클 Google Play 열기 ↗
+                    </a>
+                  )}
                 </dd>
               </div>
             );
@@ -193,7 +218,8 @@ export default function NativeServices() {
       </section>
       <section className="ops-card">
         <h2>BlueStacks · 실제 앱 연결</h2>
-        <p>{mobile?.detail || "설치와 연결 상태 확인 중…"}</p>
+        <p>{mobile && runtime !== (mobile.config.runtime ?? "app-player") ? "선택한 Android 환경의 연결 버튼을 눌러 확인하세요." : mobile?.detail || "설치와 연결 상태 확인 중…"}</p>
+        {mobile?.androidVersion && <p>현재 연결 기기: Android {mobile.androidVersion}</p>}
         <p className="ops-meta">
           설치 → Google Play·앱 로그인 → BlueStacks 로컬 ADB 연결 → 실제 채팅
           화면 연결 → 원문 전송·답변 확인
@@ -204,9 +230,21 @@ export default function NativeServices() {
             void act("/api/android-bridge", {
               action: "connect",
               serial: address,
+              runtime,
             });
           }}
         >
+          <label>
+            Android 실행 환경
+            <select value={runtime} onChange={e=>{
+              const selected=e.target.value as AndroidRuntime;
+              setRuntime(selected);
+              setAddress(selected === (mobile?.config.runtime ?? "app-player") ? mobile?.config.serial || "127.0.0.1:5555" : selected === "desktop" ? "127.0.0.1:6610" : "127.0.0.1:5555");
+              setNodes([]);setShot(0);setPackage("");setSelectors({input:"",send:"",response:""});
+            }}>
+              {(mobile?.runtimes || [{id:"app-player",label:"BlueStacks 5 App Player",installed:mobile?.installed}]).map(r=><option key={r.id} value={r.id}>{r.label}{r.installed ? "" : " · 설치 필요"}</option>)}
+            </select>
+          </label>
           <label>
             BlueStacks 설정에 표시된 ADB 주소
             <input
@@ -214,20 +252,20 @@ export default function NativeServices() {
               onChange={(e) => setAddress(e.target.value)}
             />
           </label>
-          <button disabled={busy || !mobile?.installed}>
+          <button disabled={busy || !(mobile?.runtimes ? mobile.runtimes.find(r=>r.id===runtime)?.installed : mobile?.installed)}>
             로컬 Android 연결
           </button>
         </form>
         <div className="ops-links">
           <a
-            href="https://support.bluestacks.com/hc/en-us/articles/23925869130381-How-to-enable-Android-Debug-Bridge-on-BlueStacks-5"
+            href={runtime === "desktop" ? "https://support.bluestacks.com/hc/en-us/articles/50160237316237-How-to-Use-BlueStacks-Desktop-with-AI-Agents" : "https://support.bluestacks.com/hc/en-us/articles/23925869130381-How-to-enable-Android-Debug-Bridge-on-BlueStacks-5"}
             target="_blank"
             rel="noreferrer"
           >
             공식 ADB 설정 안내 ↗
           </a>
         </div>
-        {mobile?.connected && (
+        {mobile?.connected && runtime === (mobile.config.runtime ?? "app-player") && (
           <>
             <label>
               실제 앱

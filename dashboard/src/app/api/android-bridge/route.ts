@@ -46,8 +46,10 @@ export async function POST(req: Request) {
       | ActiveRole
       | undefined;
     return await androidLock(async () => {
-      if (v.action === "connect" && typeof v.serial === "string")
-        return NextResponse.json(await connectAndroid(dir, v.serial));
+      if (v.action === "connect" && typeof v.serial === "string") {
+        if (v.runtime !== undefined && v.runtime !== "desktop" && v.runtime !== "app-player") return jsonError("runtime","설치된 Android 환경을 선택하세요.",400);
+        return NextResponse.json(await connectAndroid(dir, v.serial, v.runtime));
+      }
       if (v.action === "capture")
         return NextResponse.json(await captureAndroid(dir, role));
       if (v.action === "map" && role && v.app && typeof v.app === "object") {
