@@ -1,0 +1,29 @@
+.native-services .ops-card dl {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.native-services .ops-card dl > div {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fafaf8;
+}
+.native-services .ops-card dt {
+  color: var(--ink, #242425);
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.native-services .ops-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.native-services .ops-card dd p { color: var(--muted); font-size: 13px; }
+.native-services button:disabled { opacity: .5; cursor: not-allowed; }
+.native-services pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  .native-services .ops-card dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+  .native-services .ops-card dl { grid-template-columns: minmax(0, 1fr); }
+}
