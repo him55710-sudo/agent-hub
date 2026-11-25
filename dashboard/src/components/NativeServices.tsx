@@ -1,6 +1,7 @@
 "use client";
 import "./native-services.css";
 import NativeChat from "./NativeChat";
+import BrowserConnection from "./BrowserConnection";
 import type { AndroidNote } from "@/lib/android-notion";
 import { useEffect, useRef, useState } from "react";
 import { AGENTS } from "@/lib/agents";
@@ -129,6 +130,7 @@ export default function NativeServices() {
   return (
     <div className="ops-desk native-services">
       <NativeChat role="Cue"/>
+      <BrowserConnection/>
       <details className="ops-card">
         <summary>Cue에게 메일로 자료 전달</summary>
         <p>

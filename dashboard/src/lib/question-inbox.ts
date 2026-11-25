@@ -33,6 +33,8 @@ import { androidRecords, androidQuestions, androidStatus } from "./bluestacks";
 import { androidJobs } from "./android-bridge";
 import { nativeJobQuestions } from "./android-questions";
 import {pokeNotionQuestions} from "./poke-notion";
+import {browserProjectQuestions} from "./project-browser";
+import {browserJobs} from "./browser-bridge";
 
 const file = "agent-questions.json";
 const capturedFile = "agent-question-captures.json";
@@ -331,6 +333,7 @@ export function readQuestions(dir: string, refresh = true): QuestionFeed {
     [step.androidJobId, ...(step.previousAndroidJobs || [])].filter(Boolean).map(id => [id!, {project:run.project,runId:run.id,stepId:step.id,closed:step.status === "done"}] as const))));
   for (const q of nativeJobQuestions(androidJobs(dir),nativeScopes)) all.set(q.id,q);
   for (const q of pokeNotionQuestions(runs)) all.set(q.id,q);
+  for (const q of browserProjectQuestions(runs,browserJobs(dir))) all.set(q.id,q);
   const mailSteps = new Map(
     runs.flatMap((r) =>
       r.stages

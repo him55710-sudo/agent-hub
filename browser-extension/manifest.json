@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Agent Hub · 실제 대화 연결",
+  "version": "1.0.0",
+  "minimum_chrome_version": "120",
+  "description": "지정한 개인 Dot 웹 대화와 Instinct WhatsApp 대화를 이 PC의 Agent Hub 프로젝트에 연결합니다.",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://chatgpt.com/*", "https://web.whatsapp.com/*", "http://127.0.0.1/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_popup": "popup.html", "default_title": "Agent Hub 실제 대화 연결"},
+  "content_scripts": [{"matches": ["https://chatgpt.com/dots/*", "https://web.whatsapp.com/*"], "js": ["dom.js", "content.js"], "run_at": "document_idle"}],
+  "content_security_policy": {"extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' ws://127.0.0.1:39219;"}
+}

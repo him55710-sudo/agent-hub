@@ -183,9 +183,9 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
     native:
       "클라우드 컴퓨터·브라우저, 백그라운드 작업, 코드와 문서 제작에 적합합니다.",
     extension:
-      "Hub는 Dot이 점검하는 팀 Gmail을 사용합니다. 공식 ChatGPT Android 앱은 기존 개인 Dot 계정 로그인 뒤 실제 대화 연결을 검증해야 합니다.",
+      "기존에 로그인된 개인 Dot 웹 대화를 브라우저 확장으로 프로젝트에 연결합니다. Android 로그인이 추가로 필요하지 않습니다. 기존 팀 Gmail 경로도 유지합니다.",
     observed:
-      "개인 ChatGPT Dot의 운영 페이지 읽기는 확인했습니다. 해당 Notion 플러그인은 페이지 변경 이벤트가 없다고 답했고, 공유 Gmail 자체 발송은 주기 점검에 의존합니다. Android 앱의 로그인·직접 왕복은 아직 미검증입니다.",
+      "실제 개인 Dot 웹 대화에 직접 요청했고 약 28초 뒤 Notion에 같은 요청 번호의 DOT_WEB_OK 완료 기록이 추가됐습니다. 웹 대화의 실제 답장도 확인했습니다. 상시 자동 연결은 브라우저 확장 설치·대화 지정 후 검증합니다.",
     limit:
       "개인 Dot과 로컬 Codex의 사용량은 별도로 확인해야 합니다. Hub의 실행 전 점검은 로컬 Codex에 적용됩니다.",
     instagram:
@@ -198,9 +198,9 @@ export const CAPABILITIES: Record<ActiveRole, Capability> = {
   Instinct: {
     native: "문자·전화와 컴퓨터로 작업합니다. 새 기회·후보 탐색에 적합합니다.",
     extension:
-      "계정의 전용 메일로 요청하고 같은 Gmail 스레드의 결과를 읽습니다.",
+      "기존 실제 WhatsApp 대화를 브라우저 확장으로 연결합니다. Hub가 회신을 수신하고 Notion에 기록하므로 Instinct의 Notion 직접 접근은 필수가 아닙니다.",
     observed:
-      "기존 WhatsApp 대화와 입력창을 확인했습니다. 전용 메일의 과거 수신 확인은 약 4분 18초였고 실제 인계 회신도 있지만, 최신 C1 요청의 완료 회신은 아직 없습니다. WhatsApp 직접 자동 호출은 미검증입니다.",
+      "실제 WhatsApp 직접 요청에 약 50초 뒤 같은 요청 번호의 INSTINCT_WHATSAPP_OK 회신이 왔고 Hub 수신기에 자동 저장됐습니다. Instinct에서는 두 운영 Notion 페이지가 404로 열리지 않았습니다. 상시 자동 발신은 확장 설치 후 검증합니다.",
     limit:
       "플랜의 정확한 잔여량·초기화 시각을 외부에서 읽는 경로는 미확인입니다.",
     instagram:

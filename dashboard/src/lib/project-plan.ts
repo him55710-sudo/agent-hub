@@ -35,7 +35,10 @@ export type Step = PlannedAssignment & {
   androidJobId?: string;
   androidContextIds?: string[];
   previousAndroidJobs?: string[];
-  transport?: "android";
+  transport?: "android" | "browser";
+  browserJobId?: string;
+  previousBrowserJobs?: string[];
+  browserReply?: {role:"Dot"|"Instinct";direction:"received";body:string;messageId:string;url:string;at:string};
   feedback?: string;
   nativeReply?: string;
   messengerReply?: {id:string;at:string;body:string;channel:"Telegram"|"WhatsApp"};

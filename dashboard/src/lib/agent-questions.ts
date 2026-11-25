@@ -10,7 +10,7 @@ import {
 export type AgentQuestion = {
   id: string;
   role: ActiveRole;
-  source: "Gmail" | "Notion" | "로컬 Codex" | "직접 보관" | "BlueStacks";
+  source: "Gmail" | "Notion" | "로컬 Codex" | "직접 보관" | "BlueStacks" | "브라우저";
   question: string;
   at: string;
   url: string;

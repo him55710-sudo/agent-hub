@@ -32,6 +32,8 @@ import { messengerEntries,startMessengerSync } from "./messenger-replies";
 import { projectMessengerReply } from "./project-messenger";
 import {getConfig} from "./env";
 import {pokeReplyChannel,readPokeNotionReply,pokeNotionInstructions,pokeClarification} from "./poke-notion";
+import {startBrowserBridge,browserJobs} from "./browser-bridge";
+import {usesBrowserProjectStep,browserProjectStep} from "./project-browser";
 export { readRuns } from "./project-store";
 function change(dir: string, id: string, edit: (run: ProjectRun) => void) {
   const all = readRuns(dir),
@@ -227,6 +229,12 @@ export function controlRun(
     }
     const s = activeSteps(r).find((s) => s.id === stepId);
     if (!s) throw new Error("현재 단계를 다시 확인하세요.");
+    if(action==="clarify"&&r.mode==="connected"&&s.status==="attention"&&s.browserJobId&&answer?.trim()){
+      if(browserJobs(dir).find(j=>j.id===s.browserJobId)?.state!=="reply")throw Error("실제 브라우저 회신을 받은 뒤 답할 수 있습니다.");
+      (s.previousBrowserJobs??=[]).push(s.browserJobId);s.browserJobId=randomUUID();
+      Object.assign(s,{feedback:answer.trim().slice(0,4000),status:"pending",nextCheck:0,quota:false,nativeReply:undefined,browserReply:undefined,started:undefined,detail:undefined});
+      (r.events??=[]).push({at:new Date().toISOString(),stepId:s.id,role:s.role,text:"실제 웹 대화의 확인 요청에 답변 전달"});return;
+    }
     if(action==="clarify"&&r.mode==="connected"&&s.role==="Poke"&&s.pokeReplyChannel==="notion"&&answer?.trim()) {
       Object.assign(s,pokeClarification(s,answer,r.project));
       (r.events??=[]).push({at:new Date().toISOString(),stepId:s.id,role:s.role,text:"실제 Poke의 Notion 확인 요청에 답변 전달"});return;
@@ -269,6 +277,7 @@ export function controlRun(
       return;
     }
     if (action === "retry" && s.status === "attention") {
+      if(s.browserJobId){const job=browserJobs(dir).find(j=>j.id===s.browserJobId);if(job?.state==="reply"&&s.quota){(s.previousBrowserJobs??=[]).push(s.browserJobId);s.browserJobId=randomUUID();s.browserReply=undefined;s.nativeReply=undefined;}else if(job)throw Error("실제 웹 회신에는 답변을 보내세요. 전송 중단은 원본 초안·대화를 확인한 뒤 새 요청으로 이어가세요.");}
       if(s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply&&!s.quota)throw Error("실제 Poke 확인 요청의 답변을 입력하고 계속해 주세요.");
       (r.events ??= []).push({
         at: new Date().toISOString(),
@@ -570,6 +579,7 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
 }
 export function startProjectEngine(dir: string) {
   if (runtime.hubProjectEngine) return;
+  startBrowserBridge(dir);
   startMessengerSync(dir);
   const busy = new Set<string>();
   let nextNotes=0;
@@ -592,6 +602,7 @@ export function startProjectEngine(dir: string) {
         void (async () => {
           try {
             if (run.mode === "codex") localStep(dir, run, i);
+            else if(usesBrowserProjectStep(dir,run,s))updateStep(dir,run.id,s.id,browserProjectStep(dir,run,i));
             else if (usesNativeProjectStep(run, s))
               updateStep(dir, run.id, s.id, await androidProjectStep(dir, run, i));
             else if (run.mode === "connected" && s.role === "Poke")

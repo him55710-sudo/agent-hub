@@ -303,6 +303,7 @@ export function RoomComposer({
                 ? "실제 Android 앱 · 요청·답변 자동 인계"
                 : r === "Poke" && hasNativePoke
                 ? "V2 API 호출 · 새 요청은 Notion 결과 자동 수신 / Telegram"
+                : mode === "connected" && (r === "Dot" || r === "Instinct") ? `${r === "Dot" ? "개인 Dot 웹" : "실제 WhatsApp"} · 브라우저 확장에 지정한 대화로 전달 · 연결 필요 시 보류`
                 : r === "Dot" ? "팀 Gmail · 자체 발송은 Dot의 주기 점검 대기"
                 : (teamMailRoute(r).handoff ? "Cue 경유 · " : "") +
                   teamMailRoute(r).recipient}
@@ -636,7 +637,7 @@ export function RunConversation({
                         </div>
                       )}
                       {s.nativeReply && <details><summary>실제 서비스에서 받은 회신·확인 요청</summary><MarkdownBody text={s.nativeReply}/></details>}
-                      {(s.androidJobId || (s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply)) && s.status === "attention" && s.nativeReply && <details className="room-log"><summary>에이전트에게 설명하고 계속</summary><label>같은 프로젝트 단계에 보낼 답변<textarea maxLength={4000} value={nativeFeedback[s.id] || ""} onChange={event=>setNativeFeedback(values=>({...values,[s.id]:event.target.value}))}/></label><button disabled={busy || !nativeFeedback[s.id]?.trim()} onClick={()=>void control("clarify",s.id,nativeFeedback[s.id])}>실제 서비스에 답변 전달</button></details>}
+                      {(s.androidJobId || s.browserReply || (s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply)) && s.status === "attention" && s.nativeReply && <details className="room-log"><summary>에이전트에게 설명하고 계속</summary><label>같은 프로젝트 단계에 보낼 답변<textarea maxLength={4000} value={nativeFeedback[s.id] || ""} onChange={event=>setNativeFeedback(values=>({...values,[s.id]:event.target.value}))}/></label><button disabled={busy || !nativeFeedback[s.id]?.trim()} onClick={()=>void control("clarify",s.id,nativeFeedback[s.id])}>실제 서비스에 답변 전달</button></details>}
                       {active.includes(s) &&
                         run.mode === "connected" &&
                         s.role === "Poke" &&
@@ -709,6 +710,7 @@ export function RunConversation({
                           <a href={"#mail/" + s.threadId}>원본 대화 ↗</a>
                         )}
                         {s.androidJobId && <a href={`#agent/${s.role}/channels`}>실제 앱 요청·답변 원문 ↗</a>}
+                        {s.browserReply && <a href={s.browserReply.url} target="_blank" rel="noreferrer">실제 웹 대화 원문 ↗</a>}
                         {s.messengerReply && <a href={`#agent/${s.role}/records`}>실제 {s.messengerReply.channel} 회신 원문 ↗</a>}
                         {s.notionReply && <a href={`https://www.notion.so/${s.notionReply.pageId.replaceAll("-","")}`} target="_blank" rel="noreferrer">실제 Notion 결과 원문 ↗</a>}
                         {run.mode === "codex" && s.started && (

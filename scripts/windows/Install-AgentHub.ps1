@@ -40,7 +40,7 @@ if (-not ((Test-Path -LiteralPath $node) -and (Test-Path -LiteralPath $npm))) {
     }
 }
 
-foreach ($entry in 'bots','contests','docs','scripts','README.md','SETUP.md','WINDOWS.md','.gitignore') {
+foreach ($entry in 'bots','contests','docs','scripts','browser-extension','README.md','SETUP.md','WINDOWS.md','.gitignore') {
     Copy-Item -LiteralPath (Join-Path $sourceRoot $entry) -Destination $releasePath -Recurse
 }
 $sourceDashboard = Join-Path $sourceRoot 'dashboard'
@@ -114,6 +114,14 @@ if (Test-Path -LiteralPath $launcher) {
 
 Copy-Item -LiteralPath $stagedLauncher -Destination $launcher -Force
 Copy-Item -LiteralPath (Join-Path $releasePath 'WINDOWS.md') -Destination $installRoot -Force
+$browserExtension = Join-Path $releasePath 'browser-extension'
+if (Test-Path -LiteralPath $browserExtension) {
+    $installedExtension = Join-Path $installRoot 'browser-extension'
+    New-Item -ItemType Directory -Path $installedExtension -Force | Out-Null
+    Get-ChildItem -LiteralPath $browserExtension -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $installedExtension -Force
+    }
+}
 New-Item -ItemType Directory -Path (Join-Path $installRoot 'data') -Force | Out-Null
 $activeRelease = Join-Path $installRoot 'active-release.txt'
 $newPointer = Join-Path $installRoot "$releaseId.txt"

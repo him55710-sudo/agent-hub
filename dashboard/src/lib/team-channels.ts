@@ -22,8 +22,8 @@ export const TEAM_CHANNELS: TeamChannel[] = [
   { agent: "Cue", platform: "앱", route: "실제 Android 앱 대화 · 프로젝트 배정·종합 · 전용 메일", url: "https://cue.im/" },
   { agent: "Pickle", platform: "앱", route: "실제 Android 앱 대화 · 프로젝트 회신 · 팀 Gmail", url: "https://www.pickle.com/" },
   { agent: "Vooy", platform: "앱 · Recipe Studio", route: "실제 Android 앱 대화 · 프로젝트 회신 · Recipe Studio", url: "https://app.vooy.com/ko/recipes/store" },
-  { agent: "Dot", platform: "ChatGPT Dot", route: "기존 개인 Dot 대화 · 팀 Gmail 점검 · Android 로그인 후 연결 검증 필요", url: "https://chatgpt.com/" },
-  { agent: "Instinct", platform: "WhatsApp", route: "Instinct 전용 메일 · 이메일 회신", url: "https://web.whatsapp.com/" },
+  { agent: "Dot", platform: "ChatGPT Dot", route: "기존 개인 Dot 웹 대화 · 브라우저 확장으로 프로젝트 직접 연결 · 팀 Gmail", url: "https://chatgpt.com/" },
+  { agent: "Instinct", platform: "WhatsApp", route: "실제 WhatsApp 대화 · 브라우저 확장으로 프로젝트 직접 연결 · 전용 메일", url: "https://web.whatsapp.com/" },
   { agent: "Poke", platform: "Telegram", route: "V2 API 직접 요청 · 새 프로젝트의 Notion 결과·확인 질문 · Telegram", url: `https://t.me/${POKE_TELEGRAM_USERNAME}` },
 ];
 
