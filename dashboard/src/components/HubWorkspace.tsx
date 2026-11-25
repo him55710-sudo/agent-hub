@@ -32,6 +32,7 @@ import PickleHandoff from "./PickleHandoff";
 import LiveWorkspace from "./LiveWorkspace";
 import NativeServices from "./NativeServices";
 import NativeChat from "./NativeChat";
+import WorkDesk from "./WorkDesk";
 import "./hub.css";
 import "./studio.css";
 import "./discussion.css";
@@ -146,6 +147,7 @@ export default function HubWorkspace() {
   const [channel,setChannel]=useState<Channel>(),[text,setText]=useState(""),[target,setTarget]=useState("AUTO");
   const [preferences,setPreferences]=useState<Preferences>({});
   const [runs,setRuns]=useState<ProjectRun[]>([]);
+  const [projectNotes,setProjectNotes]=useState<Record<string,{state:"saved"|"retry";pageId?:string}>>({});
   const [runsIssue,setRunsIssue]=useState("");
   const [runsReady,setRunsReady]=useState(false);
   const [sourceRooms,setSourceRooms]=useState<SourceRoom[]>([]);
@@ -156,7 +158,7 @@ export default function HubWorkspace() {
   const [direct,setDirect]=useState(false);
   const [pokeSignal,setPokeSignal]=useState<{state:string;at:string}>();
   const readRuns=useCallback(async()=>{
-    try { const data=await api("/api/projects");setRuns(data.runs);setPreferences(data.preferences||{});setCustomFolders(data.folders||[]);setSourceRooms(data.sources||[]);setRunsReady(true);setRunsIssue(""); }
+    try { const data=await api("/api/projects");setRuns(data.runs);setProjectNotes(data.notes||{});setPreferences(data.preferences||{});setCustomFolders(data.folders||[]);setSourceRooms(data.sources||[]);setRunsReady(true);setRunsIssue(""); }
     catch {setRunsIssue("프로젝트 활동을 갱신하지 못했습니다.");}
   },[]);
   useEffect(()=>{
@@ -348,12 +350,12 @@ export default function HubWorkspace() {
   const unreadCount=unread(questions.feed?.items);
   const folderUnread=unread(questions.feed?.items.filter(i=>i.project===id));
   const agentUnread=unread(questions.feed?.items.filter(i=>i.role===activeAgent));
-  const viewTitle=section==="services"?"Cue 운영 · 실제 앱":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
+  const viewTitle=section==="desk"?"3분할 작업":section==="services"?"Cue 운영 · 실제 앱":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
   return <div className="hub-shell"><aside className="hub-side"><button className="hub-brand" onClick={dismiss}><img className="brand-logo" src="/brand/autoss.webp" alt=""/>autoss</button>
-    <div className="side-cap">워크스페이스</div><nav className="side-nav">{[["services","⇄","Cue 운영 · 실제 앱"],["live","↯","Codex 개발 작업실"],["home","⌂","워크스페이스"],["folders","▱","프로젝트 폴더"],["room","◌","팀 대화"],["questions","?","확인 요청"+(unreadCount?" "+unreadCount:"")],["calendar","▦","작업 캘린더"],["tasks","☷","작업 보드"],["outputs","▧","제작물"],["archive","▤","기록 센터"],["notion","N","Notion 문서"]].map(([route,icon,label])=><button className={section===route||route==="folders"&&section==="folder"||route==="notion"&&section==="doc"?"selected":""} key={route} onClick={()=>setRoute(route)}><span>{icon}</span>{label}</button>)}</nav>
+    <div className="side-cap">워크스페이스</div><nav className="side-nav">{[["desk","▥","3분할 작업"],["services","⇄","Cue 운영 · 실제 앱"],["live","↯","Codex 개발 작업실"],["home","⌂","워크스페이스"],["folders","▱","프로젝트 폴더"],["room","◌","팀 대화"],["questions","?","확인 요청"+(unreadCount?" "+unreadCount:"")],["calendar","▦","작업 캘린더"],["tasks","☷","작업 보드"],["outputs","▧","제작물"],["archive","▤","기록 센터"],["notion","N","Notion 문서"]].map(([route,icon,label])=><button className={section===route||route==="folders"&&section==="folder"||route==="notion"&&section==="doc"?"selected":""} key={route} onClick={()=>setRoute(route)}><span>{icon}</span>{label}</button>)}</nav>
     <div className="side-cap">담당 에이전트 <span>6</span></div><nav className="side-agents">{names.map(n=><button className={role===n?"selected":""} onClick={()=>setRoute("agent/"+n)} key={n}><Avatar role={n} photos={photos}/><b>{n}</b><small>{profiles[n].label}</small></button>)}</nav>
     <div className="side-bottom"><a href="#archive/records">팀 원본 기록</a><a href="#archive/approvals">승인·백업</a><span><i className={connection.ready?"online":""}/> {connection.ready?"Codex 연결됨":"Codex 연결 확인 중"}</span></div></aside>
-    <main className="hub-main"><div className="crumb"><span>autoss</span> / {isChat?"대화":section==="agent"?"에이전트":section==="home"?"홈":viewTitle}</div>
+    <main className={"hub-main"+(section==="desk"?" desk-main":"")}><div className="crumb"><span>autoss</span> / {isChat?"대화":section==="agent"?"에이전트":section==="home"?"홈":viewTitle}</div>
     <header className={"hub-heading"+(section==="folder"?" folder-heading":"")}><div><span className="kicker">{activeAgent?"AGENT PROFILE":isChat?"CONVERSATION":section==="tasks"?"TASK BOARD":section==="calendar"?"CALENDAR":section==="outputs"?"LIBRARY":["notion","doc"].includes(section)?"DOCUMENTS":"WORKSPACE"}</span><h1>{viewTitle}</h1></div>{section==="home"&&<span className="hub-day">{new Intl.DateTimeFormat("ko-KR",{month:"long",day:"numeric",weekday:"short",timeZone:"Asia/Seoul"}).format(new Date())}</span>}</header>
     {section==="folders"&&<a className="folder-back" href="#projects">프로젝트 실행 관리 →</a>}
     {loadError&&<p className="hub-alert">{loadError}</p>}{mailIssue&&<p className="hub-alert">{mailIssue}</p>}
@@ -366,6 +368,7 @@ export default function HubWorkspace() {
     {section==="room"&&room&&questions.feed?.items.some(q=>q.runId===room.id)&&<details className="simple-disclosure"><summary>이 대화에서 받은 확인 요청</summary><QuestionInbox state={questions} folders={folders} runId={room.id}/></details>}
     {section==="room"&&(room?<RunConversation pokeConfigured={pokeConfigured} key={room.id} run={room} focus={path.split("/")[2]} tasks={workTasks} onRefresh={()=>void readRuns()}/>:id&&!roomRole?<p className="hub-empty">{runsReady?"이 대화를 찾을 수 없습니다.":"대화를 불러오는 중…"}</p>:<><RoomComposer folders={customFolders} pokeConfigured={pokeConfigured} key={roomRole || "new"} tasks={workTasks} initialRole={roomRole} onSent={openRoom}/><SessionList runs={runs} grouped/></>)}
     {section==="services"&&<NativeServices/>}
+    {section==="desk"&&<WorkDesk role={participants.find(agent=>agent===id)||"Cue"} runs={runs} notes={projectNotes} photos={photos} pokeConfigured={pokeConfigured} onRefresh={readRuns}/>}
     {section==="live"&&<LiveWorkspace/>}
     {section==="projects"&&<><ProjectActivity runs={runs}/><OperationsDesk feed={feed}/></>}
     {section==="map"&&<MapPanel items={items} photos={photos} channel={channel ?? "mail"}/>}

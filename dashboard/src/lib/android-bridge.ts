@@ -77,7 +77,7 @@ function serial(value: string) {
     throw Error("BlueStacks에 표시된 127.0.0.1 로컬 ADB 주소를 입력하세요.");
   return value;
 }
-async function adb(dir: string, args: string[], binary = false) {
+async function adb(dir: string, args: string[], binary = false,timeoutMs=20000) {
   const config = androidConfig(dir), runtime = config.runtime ?? "app-player";
   const path = await androidExecutable(runtime);
   if (!path)
@@ -85,7 +85,7 @@ async function adb(dir: string, args: string[], binary = false) {
   return execute(path, ["-s", serial(config.serial), ...args], {
     env: androidEnvironment(runtime),
     windowsHide: true,
-    timeout: 20000,
+    timeout: timeoutMs,
     maxBuffer: 12 * 1024 * 1024,
     encoding: binary ? "buffer" : "utf8",
   });
@@ -130,10 +130,11 @@ async function hierarchy(dir: string) {
 export function focusedAndroidPackage(dump: string) {
   return dump.match(/mCurrentFocus=Window\{[^}\r\n]*?\s([\w.]+)\//)?.[1];
 }
+export async function currentAndroidPackage(dir:string,timeoutMs=20000){return focusedAndroidPackage(String((await adb(dir,["shell","dumpsys","window"],false,timeoutMs)).stdout));}
 // Passive observation never launches an app or changes the user's current screen.
 export async function readCurrentAndroidScreen(dir: string, packages: readonly string[]) {
   return androidLock(async () => {
-    const focus = async () => focusedAndroidPackage(String((await adb(dir, ["shell", "dumpsys", "window"])).stdout));
+    const focus = () => currentAndroidPackage(dir);
     const packageName = await focus();
     if (!packageName || !packages.includes(packageName)) return;
     const xml = await hierarchyXml(dir);
@@ -274,8 +275,8 @@ export async function captureAndroid(dir: string, role?: ActiveRole) {
   const nodes = await hierarchy(dir);
   return { at: new Date().toISOString(), nodes };
 }
-export async function screenshotAndroid(dir: string) {
-  return (await adb(dir, ["exec-out", "screencap", "-p"], true))
+export async function screenshotAndroid(dir: string,timeoutMs=20000) {
+  return (await adb(dir, ["exec-out", "screencap", "-p"], true,timeoutMs))
     .stdout as Buffer;
 }
 export function verifyAndroidChat(nodes: AndroidNode[], app: AndroidApp) {

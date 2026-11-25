@@ -38,7 +38,7 @@ internal static class AgentHubLauncher
 
                     if (!IsReady()) StartServer();
                     if (!(args.Length == 1 && args[0] == "--background"))
-                        Process.Start(new ProcessStartInfo(Address + "/#services") { UseShellExecute = true });
+                        Process.Start(new ProcessStartInfo(Address + "/#desk/Cue") { UseShellExecute = true });
                     return 0;
                 }
                 finally { mutex.ReleaseMutex(); }
