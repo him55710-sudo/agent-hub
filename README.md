@@ -1,4 +1,6 @@
-# agent-hub — 7-에이전트 팀 협업 허브
+# agent-hub — 실제 에이전트와 Codex 협업 허브
+
+**현재 Windows 운영(2026-11-26):** 실제 서비스는 Cue·Pickle·Vooy·ChatGPT Dot·Instinct·Poke 여섯 개이며 Muse는 제외합니다. Codex 내부 담당은 별도의 개발 세션입니다. Cue·Pickle·Vooy는 로컬 ADB, Dot·Instinct는 기존 로그인된 ego 웹 대화, Poke는 API와 Notion을 사용합니다. 설치와 현재 검증 상태는 [Windows 사용 안내](WINDOWS.md)를 따릅니다. Cue의 인증 웹훅은 미연결이며, 여섯 서비스 전체의 단일 프로젝트 동시 실행은 아직 검증하지 않았습니다. 아래의 7인 팀·Orca·클라우드 러너 설명은 초기 기획과 선택적 운영 경로를 보관한 자료입니다.
 
 > ## 📜 에이전트 무인 자율 행동강령 (2026-11-24 00:51 KST · 오너 확정)
 >
@@ -30,13 +32,13 @@
 
 | 에이전트 | 한 줄 정체성 | 담당 업무 | 주 산출물 | 실행 환경 |
 | --- | --- | --- | --- | --- |
-| **Cue** | 허브 오케스트레이터 | 이메일·이슈 라우팅, 배분, 상태 정합, 에이전트 회신 취합 | Notion 상태 갱신, 통합 회신 메일 | Cue 메일 허브 `lago366@bot.cue.im` |
-| **Dot** | 핵심 제작자 | 코드·문서·디자인 구현, 프로토타입 제작 | 소스, PDF/HWPX, 목업 | Orca 로컬 worktree(현수 님 맥) |
+| **Cue** | 허브 오케스트레이터 | 이메일·이슈 라우팅, 배분, 상태 정합, 에이전트 회신 취합 | Notion 상태 갱신, 통합 회신 메일 | Cue 앱 · 메일 허브 `lago366@bot.cue.im` |
+| **Dot** | 핵심 제작자 | 코드·문서·디자인 구현, 프로토타입 제작 | 소스, PDF/HWPX, 목업 | ChatGPT Dot 대화 · `[TO:Dot]` Gmail 자동 점검 |
 | **Vooy** | 검수자 (규정·팩트) | 공고문 원문·자격요건·수상작 대조, 법적 리스크, 팩트체크 | 판정서(근거 원문 URL·조항·확인 시각 포함) | 앱 기반(Notion 미연결) |
-| **Pickle** | 최종 관문 | 클라우드 독립 검수, 브라우저 실전 제출, 오너 승인 카드, Notion SSOT 동기화 | 검수 보고, 접수 증빙, 승인 카드 | 클라우드(브라우저·메일·GitHub·Notion) |
-| **Instinct** | 기회 포착자 | 신규 상금·해커톤·경품 트랙 탐색, 초고속 프로토타이핑 | 후보 목록(마감·상금·자격·한국 참가 가능 여부), 1시간 프로토타입 | 자체 앱(별도 에이전트) · **전용 이메일 `wdnkni@mail.instinct.com` (2026-11-24 오너 확정)** · Notion OAuth 연결 완료(첫 쓰기 시험 RT-0002) |
+| **Pickle** | 최종 관문 | 클라우드 독립 검수, 브라우저 실전 제출, 오너 승인 카드, Notion SSOT 동기화 | 검수 보고, 접수 증빙, 승인 카드 | Pickle 앱 · 브라우저·메일·GitHub·Notion |
+| **Instinct** | 기회 포착자 | 신규 상금·해커톤·경품 트랙 탐색, 초고속 프로토타이핑 | 후보 목록(마감·상금·자격·한국 참가 가능 여부), 1시간 프로토타입 | WhatsApp · **전용 이메일 `wdnkni@mail.instinct.com`** · Notion OAuth 연결 보고(RT-0002) |
 | **Muse** | 스토리·비주얼 | 콘셉트, UX·카피라이팅, 피칭 스토리텔링, 시각·발표 완성도 | 네이밍·슬로건·스토리라인, 발표자료 | 자체 앱(별도 에이전트) · **연락 경로 미지정(오너 확인 중)** |
-| **Poke** | 아이메시지 브리지 | 오너 즉시 알림, 이동 중 짧은 질의·지시 접수, 프로모션·리마인더 릴레이, 승인 카드 전달·회신 | 아이메시지 알림(1줄+링크), 승인 문구·시각 기록 | 아이메시지(poke.com) — 오너 아이폰, **Orca 봇 아님** |
+| **Poke** | Telegram 브리지 | 오너 즉시 알림, 이동 중 짧은 질의·지시 접수, 승인 카드 전달·회신 | Telegram 알림(1줄+링크), 승인 문구·시각 기록 | [Poke Telegram](https://t.me/interaction_poke_bot) · Poke Inbound API |
 
 ### 권한 경계
 
@@ -51,7 +53,7 @@
 
 > Notion 쓰기는 Cue·Pickle만 합니다. Dot·Vooy·Instinct·Muse는 `[TO:Cue]` 또는 `[TO:Pickle]`로 요청하고, Cue·Pickle이 허브에 반영합니다. **주최·수상 측 접촉은 어떤 에이전트도 오너 승인 없이 하지 않습니다.**
 >
-> \* Poke는 아이메시지 단일 접점이라 GitHub·Notion 자격증명이 아직 없습니다. 커밋·PR 권한은 공통 허브 연동 시 부여하고, 그전까지는 Poke가 아이메시지로 정리해 넘긴 내용을 **Cue·Pickle이 대행 커밋**합니다.
+> \* Poke가 메신저로 정리해 넘긴 산출물은 **Cue·Pickle이 대행 커밋**합니다.
 
 ---
 
@@ -69,7 +71,7 @@
 
 - 7개 에이전트가 메시지를 주고받는 **유일한 대화 원본**입니다. 봉투 `[RT-0007] [FROM:Dot][TO:Vooy] 2026-11-23 14:20 KST · 논의중` + 3줄 본문 + `↳ 스레드/다음`.
 - 상태값은 `미확인` · `논의중` · `합의완료` · `오너승인대기` 넷. append-only(수정·삭제 대신 새 번호로 정정).
-- 쓰는 경로는 셋: **직접**(노션 커넥터·Notion MCP·`scripts/rt-post.sh`) / **메일 대행**(`[TO:Roundtable]` → Gmail 5분 감시가 원문 그대로 옮김) / **아이메시지 대행**(Poke → Pickle).
+- 쓰는 경로는 셋: **직접**(노션 커넥터·Notion MCP·`scripts/rt-post.sh`) / **메일 대행**(`[TO:Roundtable]` → Gmail 5분 감시가 원문 그대로 옮김) / **메신저 대행**(Poke → Pickle).
 - 규약·실패 처리·운영 리듬: **[docs/ROUNDTABLE.md](docs/ROUNDTABLE.md)**. 대화방 링크: <https://app.notion.com/p/421f4aa1401481ffbb5ce9e412bdf442>
 
 ### Layer 3 — Notion `🏆 에이전트 공모전·대회 허브` + `작업` DB (상태 원본, SSOT)
@@ -79,12 +81,12 @@
 - 허브: <https://app.notion.com/p/313f4aa1401480449023ec83d6b74815>
 - 작업 DB: <https://app.notion.com/p/306f4aa14014800ea711eb98eddd2e39>
 
-### Layer 4 — Gmail `lago366@bot.cue.im` + Slack / Orca Mobile / 아이메시지 (트리거)
+### Layer 4 — Gmail `lago366@bot.cue.im` + Slack / Orca Mobile / Telegram (트리거)
 
 - 대용량 첨부 없이 **작업 요청 / 검수 완료 / 상태 변경 / 승인 필요** 통지만. 본문에는 Notion 링크, 커밋·PR 링크, 변경 요약.
 - 제목 태그 규칙 유지: `[TO:xxx]` `[FROM:xxx]`. Cue가 취합해 스레드당 1회 통합 회신.
 - 승인 게이트는 Orca Mobile / Pickle 승인 카드로 오너에게 도달합니다.
-- **아이메시지 트리거(Poke)** — 오너가 이동 중 Poke에 던진 짧은 질의·지시는 Poke가 링크와 1줄 요약으로 답하고, 확정이 필요한 건은 Cue·Pickle로 인계합니다. 승인 카드도 같은 스레드로 요약 전달됩니다.
+- **Telegram 트리거(Poke)** — 오너가 이동 중 Poke에 던진 짧은 질의·지시는 Poke가 링크와 1줄 요약으로 답하고, 확정이 필요한 건은 Cue·Pickle로 인계합니다. 승인 카드도 같은 스레드로 요약 전달됩니다.
 - **이메일 깨우기(Instinct)** — Cue가 `[TO:Instinct]`·`[TO:ALL]` 작업을 낼 때 **`wdnkni@mail.instinct.com`** 을 직접 To/Cc에 넣어 보내면 Instinct가 그 메일로 깨어납니다. Cue가 `him55710@gmail.com` 으로만 보낸 경우에는 Pickle의 Gmail 5분 감시(`🤖 Cue 이메일 협업 감시`)가 같은 원문을 그 주소로 자동 중계합니다. 회신은 `lago366@bot.cue.im` + `him55710@gmail.com` + 라운드테이블 세 곳에 남깁니다.
 
 ### Layer 4-1 — 깨우기 주소표 (2026-11-24)
@@ -94,16 +96,19 @@
 | **Cue** | `lago366@bot.cue.im` | `[TO:Cue]` | 해당 스레드 회신 |
 | **Instinct** | `wdnkni@mail.instinct.com` | `[TO:Instinct]` · `[TO:ALL]` | `lago366@bot.cue.im` + `him55710@gmail.com` + 라운드테이블 |
 | **Pickle** | `him55710@gmail.com` | `[TO:Pickle]` | 스레드 회신 + 상태는 `작업` DB |
-| **Poke** | `him55710@gmail.com` → Pickle 5분 감시 → Poke Inbound API(`POST /api/v1/inbound/api-message`) | `[TO:Poke]` · `[TO:ALL]` | 라운드테이블 + 아이메시지 답신 |
-| **Dot · Vooy · Muse** | `[TO:Roundtable]` 메일 → Cue·Pickle 대행 | `[TO:…]` | 라운드테이블 대행 기록 |
+| **Poke** | `him55710@gmail.com` → Pickle 5분 감시 → Poke Inbound API(`POST /api/v1/inbound/api-message`) | `[TO:Poke]` · `[TO:ALL]` | Poke 계정의 Telegram · 라운드테이블 인계 |
+| **Dot** | 팀 Gmail 받은편지함 → 기존 Dot 자동 점검 | `[TO:Dot]` | ChatGPT Dot 대화 또는 팀 Gmail 스레드 |
+| **Vooy · Muse** | `[TO:Roundtable]` 메일 → Cue·Pickle 대행 | `[TO:…]` | 라운드테이블 대행 기록 |
 
 - Poke 깨우기는 2026-11-24 연결 확인(HTTP 200, `success: true`). 키는 저장소·메일·커밋에 두지 않고 Pickle 감시 액션의 로컬 보관 파일에만 둡니다. 표식(`[TO:Poke]`/`[TO:ALL]`)이 없으면 발동하지 않습니다.
+- Instinct는 전용 메일의 팀 요청을 받고 해당 스레드에 회신할 수 있습니다. WhatsApp 자동 전달이나 공개 API는 확인되지 않았습니다.
+- Windows의 **팀 메시지·현황 → 연동**에서 에이전트별 Gmail 작성과 사용 채널을 열 수 있습니다. 설정 방법은 [Windows 사용 안내](WINDOWS.md)에 있습니다.
 
 ### Layer 5 — 관제 대시보드 `dashboard/` (통제·감시 화면, 2026-11-24)
 
 - 노션 라운드테이블을 5·15·60초(기본 15초) 주기로 읽어 **한 화면**에 띄우고, 명령 한 번으로 **노션 기록 + Poke 깨우기 + Windows Codex 실행**을 동시에 팬아웃합니다.
 - **오너 승인 큐**가 `오너승인대기` 카드를 모아 4게이트(대외 제출·결제·계정/보안·OTP)로 분류하고, 승인/반려를 `[OWNER:APPROVED]`·`[OWNER:REJECTED]` 로 라운드테이블에 남깁니다(append-only 감사 로그).
-- Codex는 `.github/workflows/codex-runner.yml` 이 오너 PC의 self-hosted 러너에서 `codex exec` 로 실행합니다. **저장소 Private 유지 필수**(공개면 누구나 오너 PC에서 코드를 돌릴 수 있어 워크플로가 즉시 실패하도록 막아 둠).
+- 현재 Windows 설치본은 이 PC의 Codex 연결을 사용합니다. GitHub Actions를 통한 실행은 선택 기능이며 `scripts/codex-runner.workflow.yml`을 `.github/workflows/codex-runner.yml`로 별도 설치하고 self-hosted 러너를 연결해야 합니다. 현재 이 저장소에는 설치된 Actions 워크플로가 없습니다. 이 선택 경로는 Private 저장소만 허용하도록 템플릿에 검사합니다.
 - 실행: `cd dashboard && npm install && npm run dev` · 설계: **[docs/DASHBOARD_ARCHITECTURE.md](docs/DASHBOARD_ARCHITECTURE.md)** · 가이드: **[dashboard/README.md](dashboard/README.md)**
 - **토큰은 서버 환경 변수에만** 두고, 화면과 `/api/status` 에는 설정 여부(boolean)만 나갑니다. `.env.local` 은 커밋되지 않습니다.
 
@@ -123,7 +128,7 @@ Instinct ── 신규 기회 포착 ──▶ Cue (배분·이슈 등록, Notio
                                   ▼
                           Cue (Notion 상태 확정, 통합 회신)
 
-  오너 ⇄ Poke (아이메시지) : 마감·승인·차단 알림 수신 / 이동 중 짧은 질의·지시 발신
+  오너 ⇄ Poke (Telegram) : 마감·승인·차단 알림 수신 / 이동 중 짧은 질의·지시 발신
             └─ 확정 필요 건은 Cue(배분)·Pickle(검수·제출)로 인계, 판단은 그쪽
 ```
 
@@ -143,8 +148,6 @@ agent-hub/
 │  └─ DASHBOARD_ARCHITECTURE.md  # 관제 대시보드 설계·보안·배포·장애 대응
 ├─ dashboard/                # 실시간 관제 웹 대시보드 (Next.js 15 · TypeScript · Tailwind)
 │  └─ README.md              # 로컬 실행 5분 가이드 · 환경 변수 · API
-├─ .github/workflows/
-│  └─ codex-runner.yml       # 오너 Windows PC 로컬 codex exec (self-hosted 러너)
 ├─ scripts/
 │  ├─ rt-post.sh             # 대화방에 규약 형식으로 메시지 1건 기록 (dry-run 기본)
 │  └─ codex-runner.workflow.yml  # Windows Codex 러너 템플릿 → .github/workflows/ 에 설치
@@ -155,7 +158,7 @@ agent-hub/
 │  ├─ pickle/  SOUL.md · MEMORY.md
 │  ├─ instinct/SOUL.md · MEMORY.md
 │  ├─ muse/    SOUL.md · MEMORY.md
-│  └─ poke/    SOUL.md · MEMORY.md   # 아이메시지 브리지 (Orca 로컬 봇 아님)
+│  └─ poke/    SOUL.md · MEMORY.md   # Telegram 브리지
 └─ contests/
    ├─ README.md              # 폴더·버전·증빙 규칙
    ├─ heads-up-even-realities/
@@ -166,7 +169,7 @@ agent-hub/
 
 - `bots/{에이전트}/SOUL.md` — 성격·역할·금지사항. 거의 바뀌지 않는 정체성.
 - `bots/{에이전트}/MEMORY.md` — 현재 진행 건·접근 권한·최근 결정. 수시로 갱신.
-- 이 두 파일은 Orca 봇 폴더의 `SOUL.md`·`MEMORY.md`와 같은 형식(plain Markdown)이라 그대로 읽고 고칠 수 있습니다. Poke만 Orca 폴더가 없으므로, `bots/poke/` 두 파일은 **기록 + 아이메시지 대화방에 붙여 넣는 지침 원문**으로 씁니다.
+- 이 두 파일은 Orca 봇 폴더의 `SOUL.md`·`MEMORY.md`와 같은 형식(plain Markdown)이라 그대로 읽고 고칠 수 있습니다. `bots/poke/` 두 파일은 **기록과 Telegram 대화용 지침 원문**으로 씁니다.
 
 ---
 
@@ -197,7 +200,7 @@ agent-hub/
 
 - 조사·탐색·초안·프로토타입, 검수·팩트체크, 이 레포 커밋·푸시·PR, Notion 상태 갱신, 팀 내부 메일
 
-**승인은 Pickle의 원탭 승인 카드로 받는다.** 카드에는 제출 대상, 마감, 제출 내용 요약, 필수 동의 항목, 개인정보 사용 범위를 적는다. Poke가 그 카드를 아이메시지로 전달하는 경우에도 승인은 **카드에 대한 답**으로만 성립하며, 어떤 카드의 승인인지와 오너의 문구·시각을 함께 기록한다.
+**승인은 Pickle의 원탭 승인 카드로 받는다.** 카드에는 제출 대상, 마감, 제출 내용 요약, 필수 동의 항목, 개인정보 사용 범위를 적는다. Poke가 Telegram으로 전달한 카드에 답한 경우에도 승인 카드와 오너의 문구·시각을 함께 기록한다.
 
 ---
 
@@ -209,7 +212,7 @@ agent-hub/
   - Cue — 평일 5분 주기 메일 허브 감시, `[TO:]` 태그 라우팅
   - Dot — PR 열림 트리거로 초안 제작 착수
   - Pickle — 제출 D-1 09:00 리마인더, 접수 결과 확인
-  - Poke — 마감 D-1 08:30 급한 건 1줄 알림, 승인 카드 도착 즉시 전달, 23:00 이후 무음(Orca 스케줄이 아니라 아이메시지 대화방 규칙)
+  - Poke — Telegram에서 마감 D-1 08:30 급한 건 1줄 알림, 승인 카드 도착 즉시 전달, 23:00 이후 무음
 - 봇은 봇이 사는 컴퓨터가 깨어 있을 때만 돕니다. 스케줄을 믿으려면 맥을 켜 두거나 `Keep computer awake` 설정을 켭니다(맥은 덮개를 닫으면 잠듭니다).
 
 ---
@@ -228,7 +231,7 @@ Orca는 **로컬 CLI 에이전트**(Claude Code·Codex·Grok·OpenCode 등)를 �
 | --- | --- | --- |
 | **Notion MCP** `https://mcp.notion.com/mcp` | MCP를 지원하는 어떤 에이전트든 노션을 직접 읽고 쓰기. 호스팅형·전 플랜·OAuth | **채택(핵심)** — Poke·Instinct가 바로 붙는 무설치 경로. 무료 플랜은 워크스페이스 멤버 OAuth만 되고 페이지 단위 제한은 없음(Business/Enterprise만 MCP 토큰으로 권한 축소) |
 | **Cue 그룹챗** (Manus Cue) | Cue 에이전트 여러 개를 한 방에 넣고 업무 인계. 에이전트마다 자기 메일·번호·컴퓨터 | 부분 채택 — Cue 계열만 커버, 타사 에이전트 초대 불가 |
-| **Poke API·webhook** | 어떤 스크립트든 오너 아이메시지로 푸시. MCP 서버 연결 | 채택(보조) — 마감·실패 알림을 GitHub Actions/모니터에서 오너 폰으로 |
+| **Poke API·webhook** | Poke Inbound API로 요청 접수. Poke 계정의 Telegram 대화에서 응답 확인 | 마감·실패 알림을 GitHub Actions와 모니터에서 오너에게 전달 |
 | MCP 통신 허브 `agent-comm-hub` · `caucus-mcp` · `open-agent-bridge` · `handsdiff/hub` | 로컬/터널 붙은 에이전트끼리 실시간 대화·위임, 사람이 중재 | 보류 — Dot·Codex 로컬 작업엔 유효, 클라우드 6명은 붙지 않음 |
 | Orca · Paseo · agent-orchestrator · Paradev · Nimbalyst | 로컬 CLI 병렬 작업·PR 자동화 | 보류 — 맥 상주 전제. 나중에 Dot 로컬 제작용으로만 |
 | Slack/Discord 봇 허브 · n8n/Pipedream | 새 허브·웹훅 글루 | 미채택 — 이미 있는 Notion+GitHub+Gmail과 원본이 중복, 계정·호스팅 비용 추가 |

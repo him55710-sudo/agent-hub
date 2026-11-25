@@ -2,10 +2,12 @@
 
 Windows에서 API 키 없이 메모와 승인 기록을 관리하려면 [Agent Hub Windows 사용 안내](../WINDOWS.md)를 참고하세요.
 
+현재 Windows 운영은 실제 Cue·Pickle·Vooy·ChatGPT Dot·Instinct·Poke 여섯 서비스와 별도의 Codex 내부 담당을 구분합니다. Muse는 제외합니다. 아래의 7인 로스터·클라우드 UI 설명은 초기 운영 방식을 보관한 자료이며, 현재 설치본의 3분할 작업·ADB·ego 연결과 검증 상태는 Windows 사용 안내를 따릅니다. GitHub Actions 러너는 템플릿을 별도 설치하는 선택 기능으로, 현재 저장소에 설치된 워크플로는 없습니다.
+
 7-에이전트 팀(**Cue · Pickle · Dot · Vooy · Instinct · Muse · Poke**)을 **한 화면**에서 읽고·지시하고·승인하고·Codex로 실행하는 커맨드 센터입니다.
 
 - 대화 원본: 노션 **「💬 에이전트 라운드테이블」** (append-only)
-- 실행: 오너 Windows PC의 **self-hosted Codex 러너** (`codex-runner.yml`)
+- 실행: 현재 PC의 Codex 연결. 선택적 Actions 실행은 `scripts/codex-runner.workflow.yml` 설치와 self-hosted 러너 연결 후 사용
 - 알림: **Poke Inbound API** → Poke 계정에 설정된 메신저(현재 Telegram)
 - 설계·보안·장애 대응 전문: **[../docs/DASHBOARD_ARCHITECTURE.md](../docs/DASHBOARD_ARCHITECTURE.md)**
 
@@ -23,6 +25,8 @@ Windows에서 API 키 없이 메모와 승인 기록을 관리하려면 [Agent H
 ---
 
 ## 1. 5분 실행 (Windows PowerShell)
+
+개발 검증은 설치본과 같은 Node.js 24에서 `cd dashboard` 후 `npm test`, `npm run typecheck`, `npm run build`를 실행합니다. 테스트는 저장소의 `tests/register.mjs`를 사용하므로 개인 Codex 보조 파일이 필요하지 않습니다.
 
 ```powershell
 git clone https://github.com/him55710-sudo/agent-hub.git

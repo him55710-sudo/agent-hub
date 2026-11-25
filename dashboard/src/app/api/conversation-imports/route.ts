@@ -7,6 +7,7 @@ import { jsonError } from "@/lib/http";
 import { writeTeamJson } from "@/lib/team-feed";
 import { AGENTS } from "@/lib/agents";
 import { androidRecords } from "@/lib/bluestacks";
+import { isMessengerRole, messengerEntries } from "@/lib/messenger-replies";
 export const dynamic = "force-dynamic";
 type Entry = {
   id: string;
@@ -29,7 +30,7 @@ export function GET(req: Request) {
   if (!dir) return jsonError("local", "Windows 전용", 404);
   const role = new URL(req.url).searchParams.get("role");
   return NextResponse.json({
-    entries: [...read(dir), ...androidRecords(dir).map(row => ({
+    entries: [...(isMessengerRole(role) ? messengerEntries(dir, role) : []), ...read(dir), ...androidRecords(dir).map(row => ({
       id: row.id, title: row.title + " · BlueStacks", body: row.body, role: row.role, at: row.at,
     }))]
       .filter((e) => e.role === role)

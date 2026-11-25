@@ -4,6 +4,7 @@
   "private": true,
   "description": "agent-hub 7-에이전트 실시간 관제 대시보드 (라운드테이블 · 명령 발송 · 승인 큐 · Windows Codex 러너)",
   "scripts": {
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/register.mjs --test tests/*.test.ts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

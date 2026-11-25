@@ -4,6 +4,7 @@ import { getConfig, repoUrl, roundtableUrl } from "@/lib/env";
 import { startProjectEngine } from "@/lib/project-engine";
 import { liveHub } from "@/lib/live-hub";
 import { startAndroidSync } from "@/lib/bluestacks";
+import { startMessengerSync } from "@/lib/messenger-replies";
 import { pokeReady } from "@/lib/poke";
 import type { AgentStatus, StatusResponse } from "@/lib/types";
 
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const config = getConfig();
-  if (config.localDir) { startProjectEngine(config.localDir); liveHub(config.localDir); startAndroidSync(config.localDir); }
+  if (config.localDir) { startProjectEngine(config.localDir); liveHub(config.localDir); startAndroidSync(config.localDir); startMessengerSync(config.localDir); }
 
   const notionOn = Boolean(config.notionToken);
   const pokeOn = pokeReady();

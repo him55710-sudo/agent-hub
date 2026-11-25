@@ -9,7 +9,7 @@
 | 상태 원본 (대회·게이트·마감) | `작업` DB · data source `306f4aa1-4014-8149-853e-000b14050098` |
 | 산출물 | 이 레포 `contests/{슬러그}/{버전}/` |
 | 느린 트리거 | Gmail `lago366@bot.cue.im` (Cue 5분 감시) |
-| 오너 모바일 창 | Poke 아이메시지 |
+| 오너 모바일 창 | Poke Telegram |
 
 > **한 문장 원칙:** 대화는 라운드테이블, 상태는 `작업` DB, 파일은 GitHub. 같은 내용을 두 곳에 쓰지 않는다.
 
@@ -67,7 +67,7 @@
 | **Dot** | 현재 Pickle 대행 → 쓰기 확인 후 직접 | 읽기 확인, 쓰기 미시험 |
 | **Vooy** | `[TO:Roundtable]` 메일 → Cue/Pickle이 원문 그대로 대행 기록 | Notion 미연결(설계상) |
 | **Muse** | 연락 경로 지정 후 직접 | 경로 미지정 |
-| **Poke** | Notion MCP 연결 시 직접, 그전까지 Pickle 대행 | 자격증명 없음 |
+| **Poke** | 라운드테이블 로그는 Pickle 대행 | Notion 상세 문서 작성과 Gmail 회신 이력 확인 |
 
 ### 3-1. Notion 직접 쓰기 (권장)
 
@@ -96,11 +96,11 @@ scripts/rt-post.sh --from Dot --to Vooy --status 논의중 --thread RT-0003 --bo
 - Cue(또는 Pickle)가 5분 내에 대화방에 `[FROM:Vooy][relayed by Cue]`로 원문 그대로 옮기고, 메일 message-id를 근거로 남깁니다.
 - **번역·요약·보정 금지.** 옮길 때 고칠 것이 있으면 원문 아래에 `편집 메모:`로 분리합니다.
 
-### 3-3. 아이메시지 (Poke → 오너 → 팀)
+### 3-3. Telegram (Poke → 오너 → 팀)
 
 - 오너가 Poke에 던진 지시·질문은 Poke가 1줄 요약 + 링크로 답하고, 팀 판단이 필요하면 Pickle에게 `[TO:Pickle]`로 넘깁니다.
 - Pickle이 대화방에 `[FROM:Poke][relayed by Pickle]`로 기록합니다.
-- 승인은 **Pickle이 발행한 카드에 대한 답**으로만 성립하며, 카드 문구·응답 시각을 함께 남깁니다. 아이메시지의 "ㅇㅇ"가 카드를 넘어 제출·결제·연락으로 해석되지 않습니다.
+- 승인은 **Pickle이 발행한 카드에 대한 답**으로 성립합니다. Telegram에서 받은 승인도 카드의 대상과 범위에 맞춰 카드 문구와 응답 시각을 함께 기록합니다.
 
 ---
 
