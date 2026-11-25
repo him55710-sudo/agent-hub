@@ -34,6 +34,7 @@ import {getConfig} from "./env";
 import {pokeReplyChannel,readPokeNotionReply,pokeNotionInstructions,pokeClarification} from "./poke-notion";
 import {startBrowserBridge,browserJobs} from "./browser-bridge";
 import {usesBrowserProjectStep,browserProjectStep} from "./project-browser";
+import {startEgoBridge} from "./ego-bridge";
 export { readRuns } from "./project-store";
 function change(dir: string, id: string, edit: (run: ProjectRun) => void) {
   const all = readRuns(dir),
@@ -580,6 +581,7 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
 export function startProjectEngine(dir: string) {
   if (runtime.hubProjectEngine) return;
   startBrowserBridge(dir);
+  startEgoBridge(dir);
   startMessengerSync(dir);
   const busy = new Set<string>();
   let nextNotes=0;

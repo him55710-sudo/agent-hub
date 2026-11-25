@@ -9,7 +9,7 @@ import type {BrowserJob} from "@/lib/browser-bridge";
 import "./workdesk.css";
 
 type Note={state:"saved"|"retry";pageId?:string};
-type BrowserState={connected:boolean;dotUrl?:string;roles:Record<string,{ready:boolean;detail:string;url?:string}>;jobs:BrowserJob[]};
+type BrowserState={transport?:string;connected:boolean;dotUrl?:string;roles:Record<string,{ready:boolean;detail:string;url?:string}>;jobs:BrowserJob[]};
 const nativeRole=(role:string):role is "Cue"|"Pickle"|"Vooy"=>["Cue","Pickle","Vooy"].includes(role);
 const stamp=(at?:string)=>at&&Number.isFinite(Date.parse(at))?new Date(at).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
 const stepLabel={pending:"배정 대기",working:"전달 중",waiting:"회신 대기",done:"답변 확인",attention:"확인 필요"};
@@ -64,7 +64,7 @@ export default function WorkDesk({role,runs,notes,photos,pokeConfigured,onRefres
  const serviceTurns=runs.flatMap(run=>run.mode==="connected"?run.stages.filter(step=>step.role===role).map(step=>({run,step})):[]).sort((a,b)=>Date.parse(a.step.started||a.run.at)-Date.parse(b.step.started||b.run.at));
  const service=serviceTurns.at(-1),step=service?.step,browserJob=browser?.jobs.find(candidate=>candidate.id===step?.browserJobId);
  const ready=native?!!(android?.connected&&android.config.apps[role]?.send):role==="Poke"?pokeConfigured:!!browser?.roles[role]?.ready;
- const transport=native?"로컬 ADB → 실제 앱":role==="Poke"?"Poke API → Notion 회신":role==="Dot"?"개인 Dot 웹 대화":"Instinct WhatsApp";
+ const transport=native?"로컬 ADB → 실제 앱":role==="Poke"?"Poke API → Notion 회신":(browser?.transport==="ego"?"ego → ":"")+(role==="Dot"?"개인 Dot 웹 대화":"Instinct WhatsApp");
  const note=native&&job?android?.notes?.[job.id]:step?notes[step.id]:undefined;
  const serviceReplied=!!(step?.browserReply||step?.notionReply||step?.messengerReply||(step?.status==="done"&&!step.result?.startsWith("오너가 확인한 인계문")&&step.replies?.length));
  const original=step?.browserReply?.body||step?.notionReply?.body||step?.messengerReply?.body||step?.nativeReply;
@@ -73,7 +73,7 @@ export default function WorkDesk({role,runs,notes,photos,pokeConfigured,onRefres
  return <section className={"workdesk"+(wide?" is-expanded":"")} data-ratio={ratio} aria-label="실제 에이전트 3분할 작업 화면">
   <header className="desk-toolbar"><div><span className="desk-eyebrow">ACTUAL AGENT WORKSPACE</span><h2>대화와 실행을 한 화면에서</h2></div><div className="desk-layout-tools"><label>화면 비율<select value={ratio} onChange={event=>setRatio(event.target.value)}><option value="balanced">균등하게</option><option value="chat">대화 넓게</option><option value="screen">앱 화면 넓게</option></select></label><button type="button" aria-pressed={wide} onClick={()=>setWide(value=>!value)}>{wide?"메뉴 표시":"넓게 보기"}</button></div></header>
   <nav className="desk-agent-strip" aria-label="대화할 실제 에이전트">{participants.map(agent=><a key={agent} href={`#desk/${agent}`} aria-current={role===agent?"page":undefined}><img src={photos?.[agent]||portrait(agent)} alt=""/><span><b>{agent}</b><small>{roleNames[agent]}</small></span>{role===agent&&<span className="desk-selected-dot"/>}</a>)}</nav>
-  <div className="desk-route"><b>{role}</b><span>{transport}</span><span className={"desk-connection"+(ready?" is-ready":"")}>{ready?(native?"앱 연결 확인":role==="Poke"?"API 키 연결":"실제 대화 연결"):native?"앱 연결 확인 중":role==="Poke"?"API 연결 필요":"브라우저 연결 필요"}</span></div>
+  <div className="desk-route"><b>{role}</b><span>{transport}</span><span className={"desk-connection"+(ready?" is-ready":"")}>{ready?(native?"앱 연결 확인":role==="Poke"?"API 키 연결":browser?.transport==="ego"?"ego 등록 · 전송 전 확인":"실제 대화 연결"):native?"앱 연결 확인 중":role==="Poke"?"API 연결 필요":"브라우저 연결 필요"}</span></div>
   <nav className="desk-mobile-tabs" aria-label="작업 영역">{[["chat","대화"],["screen","실제 화면"],["progress","진행·기록"]].map(([value,label])=><button type="button" key={value} aria-pressed={pane===value} onClick={()=>setPane(value)}>{label}</button>)}</nav>
   <div className="desk-grid"><section className="desk-pane desk-chat-pane" data-active={pane==="chat"}><header className="desk-pane-heading"><span className="desk-pane-number">01</span><h3>{role}와 대화</h3><small>실제 서비스</small></header><div className="desk-pane-content">{native?<NativeChat key={role} role={role} compact onSnapshot={capture}/>:<ServiceChat key={role} role={role} ready={ready} runs={runs} onRefresh={onRefresh}/>}</div></section>
    <section className="desk-pane desk-source-pane" data-active={pane==="screen"}><header className="desk-pane-heading"><span className="desk-pane-number">02</span><h3>{native?"실제 앱 화면":"실제 서비스 원문"}</h3>{source&&!native&&<a href={source} target="_blank" rel="noreferrer">원본 열기 ↗</a>}</header><div className="desk-pane-content">{native?<AppScreen key={role} role={role} enabled={!narrow||pane==="screen"}/>:<div className="desk-original">{original?<><small>{role} · {stamp(step?.browserReply?.at||step?.notionReply?.at||step?.finished)}</small><MarkdownBody text={original}/></>:<div className="desk-chat-empty"><b>{ready?"실제 회신 대기":`${role} 대화 연결 필요`}</b><p>{role==="Poke"?"Poke가 남긴 실제 Notion 회신을 표시합니다.":browser?.roles[role]?.detail||"기존 로그인된 실제 대화를 먼저 지정하세요."}</p><a href="#services">연결 설정 열기 →</a></div>}</div>}</div></section>

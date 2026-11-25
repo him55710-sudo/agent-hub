@@ -8,8 +8,8 @@ import {activeSteps} from "./project-plan";
 
 export type BrowserRole="Dot"|"Instinct";
 export type BrowserReceipt={role:BrowserRole;direction:"received";body:string;messageId:string;url:string;at:string};
-export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:{body:string;messageId:string;url:string;at:string};reply?:BrowserReceipt};
-type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;bindings:Partial<Record<BrowserRole,{url:string;recipient:string}>>};
+export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;driver?:"ego"|"extension";state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:{body:string;messageId:string;url:string;at:string};reply?:BrowserReceipt};
+type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;transport?:"ego"|"extension";egoSpaceId?:number;bindings:Partial<Record<BrowserRole,{url:string;recipient:string}>>};
 type Ready={ready:boolean;detail:string;url:string;at:number};
 type Client={socket:WebSocket;extensionId:string;hash:string;roles:Partial<Record<BrowserRole,Ready>>;seen:number};
 type Runtime={server:WebSocketServer;clients:Set<Client>;port:number;error?:string;timer:NodeJS.Timeout};
@@ -26,7 +26,8 @@ export function browserTarget(role:BrowserRole,value:unknown) {
  if(role==="Dot")return /^https:\/\/chatgpt\.com\/dots\/[a-z0-9~-]+$/i.test(value);
  return value==="https://web.whatsapp.com/";
 }
-export const browserConfigured=(dir:string,role:string)=>roles.includes(role as BrowserRole)&&!!browserConfig(dir).tokenHash&&!!browserConfig(dir).bindings[role as BrowserRole];
+export const browserConfigured=(dir:string,role:string)=>{const config=browserConfig(dir);return roles.includes(role as BrowserRole)&&!!config.bindings[role as BrowserRole]&&(config.transport==="ego"?!!config.egoSpaceId:!!config.tokenHash);};
+export function bindEgoBrowser(dir:string,spaceId:number,bindings:Config["bindings"]){if(!Number.isSafeInteger(spaceId)||spaceId<1||!roles.every(role=>browserTarget(role,bindings[role]?.url)&&bindings[role]?.recipient===role))throw Error("실제 ego 작업공간과 대화를 확인하세요.");writeTeamJson(dir,"browser-bridge.json",{transport:"ego",egoSpaceId:spaceId,bindings,paused:false} satisfies Config);for(const client of host.hubBrowserBridges?.get(dir)?.clients||[])client.socket.close(1000,"Transport changed");}
 export function pairBrowser(dir:string) {
  const token=randomBytes(32).toString("base64url");
  writeTeamJson(dir,"browser-bridge.json",{tokenHash:hash(token),pairExpires:Date.now()+300000,bindings:browserConfig(dir).bindings,paused:false} satisfies Config);
@@ -55,16 +56,17 @@ export function queueBrowserJob(dir:string,job:Pick<BrowserJob,"id"|"role"|"body
  if(!uuid(job.id)||!uuid(job.origin.runId)||!uuid(job.origin.stepId)||!roles.includes(job.role)||!job.body.trim()||job.body.length>40000)throw Error("브라우저 요청 번호와 내용을 확인하세요.");
  const jobs=browserJobs(dir),prior=jobs.find(j=>j.id===job.id);
  if(prior){if(prior.role!==job.role||prior.body!==job.body||JSON.stringify(prior.origin)!==JSON.stringify(job.origin))throw Error("이미 사용한 브라우저 요청의 내용이나 수신자를 바꿀 수 없습니다.");return prior;}
- const config=browserConfig(dir),binding=config.bindings[job.role];if(!config.tokenHash||!binding)throw Error("브라우저 연결에서 실제 대화를 먼저 지정하세요.");
- const created:BrowserJob={...job,target:binding.url,at:new Date().toISOString(),state:"queued"};jobs.push(created);writeTeamJson(dir,"browser-jobs.json",jobs);return created;
+ const config=browserConfig(dir),binding=config.bindings[job.role];if(!browserConfigured(dir,job.role)||!binding)throw Error("브라우저 연결에서 실제 대화를 먼저 지정하세요.");
+ const created:BrowserJob={...job,driver:config.transport||"extension",target:binding.url,at:new Date().toISOString(),state:"queued"};jobs.push(created);writeTeamJson(dir,"browser-jobs.json",jobs);return created;
 }
 function editableJob(dir:string,id:unknown,edit:(job:BrowserJob)=>void) {
  if(!uuid(id))throw Error("브라우저 요청 번호가 필요합니다.");const jobs=browserJobs(dir),job=jobs.find(j=>j.id===id);if(!job)throw Error("브라우저 요청을 찾지 못했습니다.");edit(job);writeTeamJson(dir,"browser-jobs.json",jobs);return job;
 }
 export function browserMaySend(dir:string,job:BrowserJob) {
  const config=browserConfig(dir),run=readRuns(dir).find(r=>r.id===job.origin.runId);
- return !config.paused&&config.bindings[job.role]?.url===job.target&&!!run&&!run.paused&&activeSteps(run).some(s=>s.id===job.origin.stepId);
+ return !config.paused&&(job.driver||"extension")===(config.transport||"extension")&&config.bindings[job.role]?.url===job.target&&!!run&&!run.paused&&activeSteps(run).some(s=>s.id===job.origin.stepId);
 }
+export function claimBrowserJob(dir:string,id:string){return editableJob(dir,id,job=>{if(job.state!=="queued"||!browserMaySend(dir,job))throw Error("현재 요청의 실제 대화 전달이 보류됐습니다.");job.state="claimed";});}
 export function browserPhase(dir:string,id:unknown,phase:unknown,proof?:{body?:unknown;messageId?:unknown;url?:unknown},detail?:unknown) {
  return editableJob(dir,id,job=>{
   if(job.state==="reply")return;
@@ -86,6 +88,7 @@ export function browserReceive(dir:string,id:unknown,receipt:unknown) {
 }
 export function browserStatus(dir:string) {
  const config=browserConfig(dir),runtime=host.hubBrowserBridges?.get(dir),clients=[...(runtime?.clients||[])].filter(c=>Date.now()-c.seen<45000);
+ if(config.transport==="ego"){const state=read<{lastSeen?:string;roles:Record<string,{ready:boolean;detail:string;url?:string}>}>(dir,"ego-browser-state.json",{roles:{}});return{transport:"ego",egoSpaceId:config.egoSpaceId,paired:true,pairing:false,paused:!!config.paused,connected:!!state.lastSeen&&Date.now()-Date.parse(state.lastSeen)<45000,bindings:config.bindings,dotUrl:config.bindings.Dot?.url,roles:Object.fromEntries(roles.map(role=>[role,{ready:!!state.roles[role]?.ready,detail:state.roles[role]?.detail||"ego 대화를 다시 확인하세요.",url:config.bindings[role]?.url}])),jobs:browserJobs(dir).slice(-50).reverse()};}
  return {paired:!!config.extensionId,pairing:!!config.tokenHash&&!config.extensionId,paused:!!config.paused,connected:clients.length>0,port:runtime?.port??Number(process.env.AGENT_HUB_LOCAL_PORT||39217)+2,error:runtime?.error,dotUrl:config.bindings.Dot?.url||readDotChatUrl(dir),bindings:config.bindings,roles:Object.fromEntries(roles.map(role=>{const ready=clients.map(c=>c.roles[role]).find(Boolean);return [role,{ready:!!ready?.ready&&Date.now()-ready.at<45000,detail:ready?.detail||"브라우저 확장에서 대화를 지정하세요.",url:config.bindings[role]?.url}];})),jobs:browserJobs(dir).slice(-50).reverse()};
 }
 export function startBrowserBridge(dir:string) {
@@ -97,7 +100,7 @@ export function startBrowserBridge(dir:string) {
   for(const client of clients){const config=browserConfig(dir);if(config.tokenHash!==client.hash||config.extensionId!==client.extensionId||Date.now()-client.seen>45000){client.socket.close();continue;}
    send(client.socket,{type:"ping",at:Date.now(),paused:!!config.paused});
    for(const role of roles){const ready=client.roles[role];if(!ready?.ready||Date.now()-ready.at>45000)continue;
-    const job=browserJobs(dir).find(j=>j.role===role&&j.state!=="reply"&&j.state!=="attention"&&(j.state!=="queued"||browserMaySend(dir,j)));
+    const job=browserJobs(dir).find(j=>j.driver!=="ego"&&j.role===role&&j.state!=="reply"&&j.state!=="attention"&&(j.state!=="queued"||browserMaySend(dir,j)));
     if(!job||config.bindings[role]?.url!==job.target)continue;
     if(job.state==="queued")editableJob(dir,job.id,j=>{j.state="claimed";});
     send(client.socket,{type:"job",job:{...job,state:job.state==="queued"?"claimed":job.state}});
