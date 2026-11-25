@@ -31,9 +31,20 @@ function reply():CueReply {return {requestId:id,messageId:"mail-id",threadId:"th
 
 test("Cue target and header validation reject credential forwarding and non-Cue hosts",()=>{
   assert.deepEqual(validateCueWebhook(secrets),secrets);
-  for(const url of ["http://cue.im/x","https://127.0.0.1/x","https://cue.im.example.com/x","https://example.com/cue.im","https://user:password@cue.im/x","https://cue.im:444/x"])assert.throws(()=>validateCueWebhook({...secrets,url}));
+  assert.equal(validateCueWebhook({...secrets,url:"https://api.manus.im/test-only"}).url,"https://api.manus.im/test-only");
+  for(const url of ["http://cue.im/x","https://127.0.0.1/x","https://cue.im.example.com/x","https://api.manus.im.example.com/x","https://example.com/cue.im","https://user:password@cue.im/x","https://cue.im:444/x"])assert.throws(()=>validateCueWebhook({...secrets,url}));
   for(const headerName of ["Cookie","Host","Content-Length","Authorization\r\nx-bad"])assert.throws(()=>validateCueWebhook({...secrets,headerName}));
   assert.throws(()=>validateCueWebhook({...secrets,headerValue:"Bearer x\r\nX: bad"}));
+});
+
+test("observed provider limitations cannot publish secret metadata or imply live verification",t=>{
+  const f=fixture(t);
+  writeTeamJson(f.dir,"cue-webhook-capabilities.json",{checkedAt:"2026-11-25T18:15:00Z",authentication:"not-exposed",emailDelivery:"interactive-confirmation",url:secrets.url,headerValue:secrets.headerValue});
+  const status=cueWebhookStatus(f.dir);
+  assert.deepEqual(status.capability,{checkedAt:"2026-11-25T18:15:00Z",authentication:"not-exposed",emailDelivery:"interactive-confirmation"});
+  assert.equal(status.verifiedAt,undefined);
+  assert.ok(!JSON.stringify(status).includes(secrets.url));
+  assert.ok(!JSON.stringify(status).includes(secrets.headerValue));
 });
 
 test("HTTP acceptance persists once but cannot complete a project or create a Notion receipt",async t=>{

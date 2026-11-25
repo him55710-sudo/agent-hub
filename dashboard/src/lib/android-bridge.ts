@@ -287,6 +287,15 @@ export function verifyAndroidChat(nodes: AndroidNode[], app: AndroidApp) {
     throw Error("연결할 때 확인한 채팅 화면이 아닙니다. 앱의 대화창을 다시 여세요.");
   return own;
 }
+export async function waitAndroidChat(read:()=>Promise<AndroidNode[]>,app:AndroidApp,pause=()=>new Promise<void>(resolve=>setTimeout(resolve,250))) {
+  // Launching an app can return before its chat header has appeared. Only observe;
+  // never type, weaken the saved markers, or retry a send across this boundary.
+  for(let attempt=0;;attempt++) {
+    const nodes=await read();
+    try { verifyAndroidChat(nodes,app); return nodes; }
+    catch(error) { if(attempt>=2 || nodes.some(node=>node.password))throw error; await pause(); }
+  }
+}
 export function selectAndroidElement(nodes: AndroidNode[], selector?: Selector) {
   if (!selector)
     throw Error("실제 채팅 화면에서 입력칸과 전송 버튼을 지정하세요.");
@@ -355,7 +364,7 @@ export async function sendAndroidMessage(
     return prior;
   }
   const app = await openApp(dir, role),
-    before = await hierarchy(dir),
+    before = await waitAndroidChat(()=>hierarchy(dir),app),
     input = element(verifyAndroidChat(before,app), app.input);
   const artifact = androidConfig(dir).runtime === "desktop" ? androidInputArtifact() : undefined;
   const wireText = androidWireText(id, body, !!artifact);

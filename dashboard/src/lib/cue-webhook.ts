@@ -30,7 +30,7 @@ export const cueWebhookJobs = (dir: string) => read<CueWebhookJob[]>(join(dir, f
 export function cueWebhookSelected(dir: string) { return cueWebhookConfig(dir)?.useWebhook === true; }
 export function validateCueWebhook(value: Secrets) {
   const target = new URL(value.url);
-  if (target.protocol !== "https:" || target.username || target.password || target.hash || (target.port && target.port !== "443") || !(target.hostname === "cue.im" || target.hostname.endsWith(".cue.im"))) throw Error("Cue의 공식 HTTPS 웹훅 주소를 입력하세요.");
+  if (target.protocol !== "https:" || target.username || target.password || target.hash || (target.port && target.port !== "443") || !(target.hostname === "cue.im" || target.hostname.endsWith(".cue.im") || target.hostname === "api.manus.im")) throw Error("Cue의 공식 HTTPS 웹훅 주소를 입력하세요.");
   if (!/^(?:Authorization|X-[A-Za-z0-9-]{1,80})$/i.test(value.headerName) || typeof value.headerValue !== "string" || !/^[\x21-\x7e][\x20-\x7e]{10,4094}[\x21-\x7e]$/.test(value.headerValue)) throw Error("Cue 트리거의 인증 헤더 이름과 값을 확인하세요.");
   return { ...value, url: target.href };
 }
@@ -49,7 +49,11 @@ export function controlCueWebhook(dir: string, action: "pause" | "resume" | "and
 }
 export function cueWebhookStatus(dir: string) {
   const config = cueWebhookConfig(dir), jobs = cueWebhookJobs(dir);
-  return { configured: !!config?.protectedConfig, selected: !!config?.useWebhook, paused: !!config?.paused, agent: "Lago · 실제 Cue", replyFrom: config?.replyFrom, recipient: TEAM_GMAIL, verifiedAt: jobs.filter(j => j.connectionId === config?.id && j.state === "reply").at(-1)?.reply?.at, jobs: jobs.slice(-40).reverse() };
+  const observation = read<{ checkedAt?: unknown; authentication?: unknown; emailDelivery?: unknown } | undefined>(join(dir,"cue-webhook-capabilities.json"),undefined);
+  // Publish capability flags only; provider metadata can contain secret URLs and headers.
+  const capability = observation && typeof observation.checkedAt === "string" && Number.isFinite(Date.parse(observation.checkedAt)) && observation.authentication === "not-exposed" && observation.emailDelivery === "interactive-confirmation"
+    ? { checkedAt: observation.checkedAt, authentication: "not-exposed" as const, emailDelivery: "interactive-confirmation" as const } : undefined;
+  return { configured: !!config?.protectedConfig, selected: !!config?.useWebhook, paused: !!config?.paused, agent: "Lago · 실제 Cue", replyFrom: config?.replyFrom, recipient: TEAM_GMAIL, capability, verifiedAt: jobs.filter(j => j.connectionId === config?.id && j.state === "reply").at(-1)?.reply?.at, jobs: jobs.slice(-40).reverse() };
 }
 function patch(dir: string, id: string, change: Partial<CueWebhookJob>) {
   const jobs = cueWebhookJobs(dir), job = jobs.find(j => j.id === id);

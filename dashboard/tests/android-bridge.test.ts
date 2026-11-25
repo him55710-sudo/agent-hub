@@ -7,6 +7,7 @@ import { androidNodes, androidWireText, sendAndroidMessage, connectAndroid, andr
 import { androidEnvironment } from "../src/lib/android-runtime";
 import { androidInputArtifact } from "../src/lib/android-input";
 import { vooyReplyBlocks, mergeAndroidReplyPages, vooyPacket } from "../src/lib/android-bridge";
+import { waitAndroidChat } from "../src/lib/android-bridge";
 
 test("Pickle receipt preserves the whole message without including adjacent messages",()=>{
   const app={package:"com.pickle.client",response:{className:"android.widget.TextView",resource:"",description:""}}, job={id:"pickle-id",body:"request",wireText:"Agent Hub owner request pickle-id",origin:{runId:"project"}} as AndroidJob;
@@ -68,6 +69,16 @@ test("class-only chat controls require the verified chat context",()=>{
   assert.equal(verifyAndroidChat(nodes,app).length,2);
   assert.throws(()=>verifyAndroidChat(nodes.slice(1),app),/채팅 화면/);
   assert.throws(()=>verifyAndroidChat(androidNodes('<node package="com.pickle.client" password="true"/>'),app),/로그인/);
+});
+
+test("app startup waits for the same saved chat markers and stops on authentication or a wrong chat",async()=>{
+  const app={package:"ai.manus.agents",requiredMarkers:["Lago","음성 통화"]};
+  const ready=androidNodes('<node package="ai.manus.agents" content-desc="Lago"/><node package="ai.manus.agents" content-desc="음성 통화"/>');
+  let reads=0,pauses=0;
+  assert.deepEqual(await waitAndroidChat(async()=>++reads===1?[]:ready,app,async()=>{pauses++;}),ready);
+  assert.equal(reads,2);assert.equal(pauses,1);
+  reads=0;await assert.rejects(waitAndroidChat(async()=>{reads++;return ready.slice(0,1);},app,async()=>{}),/채팅 화면/);assert.equal(reads,3);
+  reads=0;await assert.rejects(waitAndroidChat(async()=>{reads++;return androidNodes('<node package="ai.manus.agents" password="true"/>');},app,async()=>{throw Error("must not retry authentication");}),/로그인/);assert.equal(reads,1);
 });
 
 test("Cue's unnamed send icon is located relative to the current input",()=>{
