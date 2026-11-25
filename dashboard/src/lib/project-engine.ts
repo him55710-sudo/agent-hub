@@ -35,6 +35,8 @@ import {pokeReplyChannel,readPokeNotionReply,pokeNotionInstructions,pokeClarific
 import {startBrowserBridge,browserJobs} from "./browser-bridge";
 import {usesBrowserProjectStep,browserProjectStep} from "./project-browser";
 import {startEgoBridge} from "./ego-bridge";
+import {cueWebhookSelected,startCueWebhookBridge,cueWebhookJobs} from "./cue-webhook";
+import {usesCueWebhookStep,cueWebhookProjectStep,retryCueWebhook} from "./project-cue";
 export { readRuns } from "./project-store";
 function change(dir: string, id: string, edit: (run: ProjectRun) => void) {
   const all = readRuns(dir),
@@ -139,11 +141,13 @@ export function createRun(
     stages: discussionPlan(
       roles ?? project.stages.map((s) => s.role),
       roles?.length === 1 ? [] : project.stages,
+      mode === "codex" ? "codex" : "service",
     ).map((s) => ({
       turnId: id,
       ...s,
       id: randomUUID(),
       status: "pending",
+      ...(mode === "connected" && s.role === "Cue" ? { transport: cueWebhookSelected(dir) ? "cue-webhook" as const : "android" as const } : {}),
     })),
   };
   all.push(run);
@@ -188,11 +192,12 @@ export function addTurn(
             (p) => p.id === run.project,
           )?.stages;
     run.stages.push(
-      ...discussionPlan(roles, assignments).map((s) => ({
+      ...discussionPlan(roles, assignments, run.mode === "codex" ? "codex" : "service").map((s) => ({
         ...s,
         id: randomUUID(),
         turnId,
         status: "pending" as const,
+        ...(run.mode === "connected" && s.role === "Cue" ? { transport: cueWebhookSelected(dir) ? "cue-webhook" as const : "android" as const } : {}),
       })),
     );
     (run.events ??= []).push({
@@ -230,6 +235,13 @@ export function controlRun(
     }
     const s = activeSteps(r).find((s) => s.id === stepId);
     if (!s) throw new Error("현재 단계를 다시 확인하세요.");
+    if(action==="clarify"&&r.mode==="connected"&&s.status==="attention"&&s.cueWebhookJobId&&answer?.trim()){
+      const job=cueWebhookJobs(dir).find(j=>j.id===s.cueWebhookJobId);
+      if(job?.state!=="attention"||!job.incoming)throw Error("실제 Cue의 확인 질문을 받은 뒤 설명을 보낼 수 있습니다.");
+      (s.previousCueWebhookJobs??=[]).push(job.id);s.cueWebhookJobId=randomUUID();
+      Object.assign(s,{feedback:answer.trim().slice(0,4000),status:"pending",nextCheck:0,quota:false,nativeReply:undefined,cueWebhookReply:undefined,cueWebhookIncoming:undefined,cueWebhookDelivery:undefined,started:undefined,detail:undefined});
+      (r.events??=[]).push({at:new Date().toISOString(),stepId:s.id,role:s.role,text:"실제 Cue 웹훅 회신의 확인 질문에 설명 전달"});return;
+    }
     if(action==="clarify"&&r.mode==="connected"&&s.status==="attention"&&s.browserJobId&&answer?.trim()){
       if(browserJobs(dir).find(j=>j.id===s.browserJobId)?.state!=="reply")throw Error("실제 브라우저 회신을 받은 뒤 답할 수 있습니다.");
       (s.previousBrowserJobs??=[]).push(s.browserJobId);s.browserJobId=randomUUID();
@@ -278,6 +290,7 @@ export function controlRun(
       return;
     }
     if (action === "retry" && s.status === "attention") {
+      if (s.cueWebhookJobId) retryCueWebhook(s, dir);
       if(s.browserJobId){const job=browserJobs(dir).find(j=>j.id===s.browserJobId);if(job?.state==="reply"&&s.quota){(s.previousBrowserJobs??=[]).push(s.browserJobId);s.browserJobId=randomUUID();s.browserReply=undefined;s.nativeReply=undefined;}else if(job)throw Error("실제 웹 회신에는 답변을 보내세요. 전송 중단은 원본 초안·대화를 확인한 뒤 새 요청으로 이어가세요.");}
       if(s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply&&!s.quota)throw Error("실제 Poke 확인 요청의 답변을 입력하고 계속해 주세요.");
       (r.events ??= []).push({
@@ -582,6 +595,7 @@ export function startProjectEngine(dir: string) {
   if (runtime.hubProjectEngine) return;
   startBrowserBridge(dir);
   startEgoBridge(dir);
+  startCueWebhookBridge(dir);
   startMessengerSync(dir);
   const busy = new Set<string>();
   let nextNotes=0;
@@ -604,6 +618,7 @@ export function startProjectEngine(dir: string) {
         void (async () => {
           try {
             if (run.mode === "codex") localStep(dir, run, i);
+            else if (usesCueWebhookStep(run,s))updateStep(dir,run.id,s.id,cueWebhookProjectStep(dir,run,i));
             else if(usesBrowserProjectStep(dir,run,s))updateStep(dir,run.id,s.id,browserProjectStep(dir,run,i));
             else if (usesNativeProjectStep(run, s))
               updateStep(dir, run.id, s.id, await androidProjectStep(dir, run, i));

@@ -21,6 +21,7 @@ import {
 import type { TeamTask } from "@/lib/types";
 import { TEAM_CHANNELS, teamMailRoute } from "@/lib/team-channels";
 import { MarkdownBody } from "./HubDocument";
+import { codexRoleLabel } from "@/lib/codex-roles";
 const isNativeRole = (role: string) => role === "Cue" || role === "Pickle" || role === "Vooy";
 
 const aliases: Record<string, ActiveRole> = {
@@ -202,8 +203,8 @@ export function RoomComposer({
               )
             }
           >
-            <img src={portrait(role)} alt="" />
-            {role}
+            {mode === "codex" ? <span aria-hidden="true">✳</span> : <img src={portrait(role)} alt="" />}
+            {mode === "codex" ? codexRoleLabel(role) : role}
             <span aria-hidden="true">{roles.includes(role) ? "✓" : "+"}</span>
           </button>
         ))}
@@ -248,7 +249,7 @@ export function RoomComposer({
             >
               <option value="connected">실제 앱 / 연결된 서비스</option>
               <option value="mail">팀 Gmail</option>
-              <option value="codex">이 PC의 Codex 역할</option>
+              <option value="codex">Codex 내부 역할 · 외부 앱 호출 없음</option>
             </select>
           </>
         )}
@@ -266,10 +267,10 @@ export function RoomComposer({
       <small className="room-delivery">
         {roles.length
           ? roles.length > 1
-            ? "Cue가 업무를 배정하고 " +
-              roles.filter((r) => r !== "Cue").join(" · ") +
+            ? (mode === "codex" ? codexRoleLabel("Cue") : "실제 Cue") + "가 업무를 배정하고 " +
+              roles.filter((r) => r !== "Cue").map(r => mode === "codex" ? codexRoleLabel(r) : r).join(" · ") +
               "의 회신을 모아 종합합니다."
-            : roles[0] + " 직접 호출"
+            : (mode === "codex" ? codexRoleLabel(roles[0]) : "실제 " + roles[0]) + " 직접 호출"
           : "참가자를 선택하세요."}
         {roles.length > 0 &&
           " · " +
@@ -286,7 +287,9 @@ export function RoomComposer({
             steps={discussionPlan(
               roles,
               choices.find((p) => p.id === (run?.project || project))?.stages,
+              mode === "codex" ? "codex" : "service",
             )}
+            mode={mode}
           />
         </details>
       )}
@@ -388,10 +391,10 @@ export function ProjectActivity({
                 <small>
                   {active.length > 1
                     ? active
-                        .map((s) => s.role + " · " + stageState(s))
+                        .map((s) => (run.mode === "codex" ? codexRoleLabel(s.role) : s.role) + " · " + stageState(s))
                         .join(" / ")
                     : next
-                      ? next.role + " · " + next.work
+                      ? (run.mode === "codex" ? codexRoleLabel(next.role) : next.role) + " · " + next.work
                       : "모든 단계 완료"}
                 </small>
               </div>
@@ -476,7 +479,7 @@ export function RunConversation({
       for (const s of run.stages.filter(
         (s) => s.turnId === turn.id || (!s.turnId && turn.id === run.id),
       )) {
-        parts.push("### " + s.role + " · " + stageState(s), s.work);
+        parts.push("### " + (run.mode === "codex" ? codexRoleLabel(s.role) : "실제 " + s.role) + " · " + stageState(s), s.work);
         if (s.started || s.finished)
           parts.push([s.started, s.finished].filter(Boolean).join(" → "));
         if (s.result) parts.push(s.result);
@@ -597,10 +600,10 @@ export function RunConversation({
                     ref={s.id === focus ? focusRef : undefined}
                     className={s.id === focus ? "selected-result" : ""}
                   >
-                    <img src={portrait(s.role)} alt="" />
+                    {run.mode === "codex" ? <span className="internal-role-symbol" aria-hidden="true">✳</span> : <img src={portrait(s.role)} alt="" />}
                     <div className="speech">
                       <header>
-                        <b>{s.role}</b>
+                        <b>{run.mode === "codex" ? codexRoleLabel(s.role) : "실제 " + s.role}</b>
                         <small>
                           {s.phase ? resultKind(run, s) : roleNames[s.role]} ·{" "}
                           {stageState(s)}
@@ -637,7 +640,8 @@ export function RunConversation({
                         </div>
                       )}
                       {s.nativeReply && <details><summary>실제 서비스에서 받은 회신·확인 요청</summary><MarkdownBody text={s.nativeReply}/></details>}
-                      {(s.androidJobId || s.browserReply || (s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply)) && s.status === "attention" && s.nativeReply && <details className="room-log"><summary>에이전트에게 설명하고 계속</summary><label>같은 프로젝트 단계에 보낼 답변<textarea maxLength={4000} value={nativeFeedback[s.id] || ""} onChange={event=>setNativeFeedback(values=>({...values,[s.id]:event.target.value}))}/></label><button disabled={busy || !nativeFeedback[s.id]?.trim()} onClick={()=>void control("clarify",s.id,nativeFeedback[s.id])}>실제 서비스에 답변 전달</button></details>}
+                      {(s.androidJobId || s.cueWebhookIncoming || s.browserReply || (s.role==="Poke"&&s.pokeReplyChannel==="notion"&&s.notionReply)) && s.status === "attention" && s.nativeReply && <details className="room-log"><summary>에이전트에게 설명하고 계속</summary><label>같은 프로젝트 단계에 보낼 답변<textarea maxLength={4000} value={nativeFeedback[s.id] || ""} onChange={event=>setNativeFeedback(values=>({...values,[s.id]:event.target.value}))}/></label><button disabled={busy || !nativeFeedback[s.id]?.trim()} onClick={()=>void control("clarify",s.id,nativeFeedback[s.id])}>실제 서비스에 답변 전달</button></details>}
+                      {s.cueWebhookJobId&&<details className="room-log"><summary>실제 Cue 웹훅 전송·회신 근거</summary><p>요청 번호: {s.cueWebhookJobId}</p><p>{s.cueWebhookDelivery?.acceptedAt?`HTTP ${s.cueWebhookDelivery.responseStatus} 접수 확인 · ${time(s.cueWebhookDelivery.acceptedAt)}`:"접수 확인 전 · 실제 결과 메일과 별도로 확인합니다."}</p>{(s.cueWebhookReply||s.cueWebhookIncoming)&&<a href={`https://mail.google.com/mail/u/0/#all/${(s.cueWebhookReply||s.cueWebhookIncoming)!.threadId}`} target="_blank" rel="noreferrer">실제 Cue 결과 메일 원본 ↗</a>}</details>}
                       {active.includes(s) &&
                         run.mode === "connected" &&
                         s.role === "Poke" &&

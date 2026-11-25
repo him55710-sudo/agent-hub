@@ -14,6 +14,9 @@ test("Notion batch identifies the actual executor and excludes command dumps",()
   const r=room(), batch=liveNoteBatch(r)!;
   assert.match(batch.content,/실행 주체: 현재 PC의 Codex/);
   assert.ok(batch.content.includes("검사 완료: exit 0"));
+  assert.match(batch.content,/오너 → Codex · 개발 담당/);
+  assert.match(batch.content,/Codex · 개발 담당 → 오너/);
+  assert.ok(!batch.content.includes("### Dot"));
   assert.ok(!batch.content.includes("raw command output"));
   assert.equal(batch.marker,"CODEX-LOG room:result");
   r.notion={state:"synced",detail:"saved",lastMessageId:batch.lastMessageId};
@@ -21,6 +24,7 @@ test("Notion batch identifies the actual executor and excludes command dumps",()
   r.messages.push({id:"next",at:"later",from:"Pickle",to:"Dot",kind:"answer",body:"독립 검사 완료"});
   const next=liveNoteBatch(r)!;
   assert.ok(next.content.includes("독립 검사 완료"));
+  assert.match(next.content,/Codex · 검수 담당 → Codex · 개발 담당/);
   assert.ok(!next.content.includes("검사 완료: exit 0"));
 });
 test("large batches advance in order and mark a long-message excerpt",()=>{

@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { LocalJob, TeamFeed } from "@/lib/types";
 import { resultKind, type ProjectRun } from "@/lib/project-plan";
 import { MarkdownBody, notionId } from "./HubDocument";
+import { codexRoleLabel } from "@/lib/codex-roles";
 
 type Output = { key: string; title: string; source: string; role: string; url?: string; text?: string; history?:string; kind?:string };
 export default function WorkOutputs({ feed, jobs, runs }: { runs:ProjectRun[]; feed?:TeamFeed; jobs:(LocalJob & { answer?:string })[] }) {
@@ -11,9 +12,9 @@ export default function WorkOutputs({ feed, jobs, runs }: { runs:ProjectRun[]; f
   const [search,setSearch] = useState("");
   const outputs: Output[] = [];
   for (const run of runs) for (const step of run.stages) if (step.result && step.status==="done")
-    outputs.push({key:step.id,title:(run.turns?.find(t=>t.id===step.turnId)?.brief || run.title).slice(0,90)+" · "+step.role,source:"프로젝트",role:step.role,kind:resultKind(run,step),text:step.result,history:"#room/"+run.id+"/"+step.id});
+    outputs.push({key:step.id,title:(run.turns?.find(t=>t.id===step.turnId)?.brief || run.title).slice(0,90)+" · "+(run.mode==="codex"?codexRoleLabel(step.role):step.role),source:"프로젝트",role:run.mode==="codex"?codexRoleLabel(step.role):step.role,kind:resultKind(run,step),text:step.result,history:"#room/"+run.id+"/"+step.id});
   for (const j of jobs) if (j.status==="completed" && j.answer?.trim() && !j.projectStep)
-    outputs.push({key:j.id,title:j.topic || j.requestRtId,source:"Codex",role:j.role,url:"#chat/"+(j.chatId || j.id),text:j.answer});
+    outputs.push({key:j.id,title:j.topic || j.requestRtId,source:"Codex",role:codexRoleLabel(j.role),url:"#chat/"+(j.chatId || j.id),text:j.answer});
   for (const t of feed?.tasks || []) if (t.state==="완료") outputs.push({key:t.url,title:t.title,source:"Notion",role:t.role,url:"#doc/"+notionId(t.url)});
   const seen = new Set(outputs.map(o=>o.key));
   for (const m of [...(feed?.messages || [])].reverse()) for (const link of m.links) {

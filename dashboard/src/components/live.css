@@ -303,3 +303,5 @@
     transition: none !important;
   }
 }
+.live-executor-note { margin: 0; padding: 12px 0; color: #475569; font-size: 13px; line-height: 1.6; }
+.live-executor-note a { text-decoration: underline; }

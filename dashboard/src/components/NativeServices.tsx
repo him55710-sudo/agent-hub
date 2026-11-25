@@ -2,6 +2,7 @@
 import "./native-services.css";
 import NativeChat from "./NativeChat";
 import BrowserConnection from "./BrowserConnection";
+import CueWebhookConnection from "./CueWebhookConnection";
 import type { AndroidNote } from "@/lib/android-notion";
 import { useEffect, useRef, useState } from "react";
 import { AGENTS } from "@/lib/agents";
@@ -129,7 +130,8 @@ export default function NativeServices() {
   }
   return (
     <div className="ops-desk native-services">
-      <NativeChat role="Cue"/>
+      <CueWebhookConnection/>
+      <details className="ops-card"><summary>Android 앱의 기존 Cue 대화</summary><NativeChat role="Cue"/></details>
       <BrowserConnection/>
       <details className="ops-card">
         <summary>Cue에게 메일로 자료 전달</summary>

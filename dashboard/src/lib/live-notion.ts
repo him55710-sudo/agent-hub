@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callConnectedApp } from "./codex-apps";
 import type { LiveMessage, LiveRoom } from "./live-types";
+import { codexRoleLabel } from "./codex-roles";
 
 export function liveNoteBatch(room: LiveRoom) {
   const entries = room.messages.filter(m => m.kind !== "activity");
@@ -18,7 +19,7 @@ export function liveNoteBatch(room: LiveRoom) {
   }
   return { marker: `CODEX-LOG ${room.id}:${batch.at(-1)!.id}`, lastMessageId: batch.at(-1)!.id,
     content: `\n\n## Codex 개발 기록 · ${room.title.replace(/[\r\n]/g," ")}\n\n실행 주체: 현재 PC의 Codex 역할 세션 · 외부 서비스의 실행 기록과 별개입니다. 전체 대화와 명령 출력은 Agent Hub의 해당 프로젝트 작업실에 보관합니다.\n\n` +
-      batch.map(m => `### ${m.from} → ${m.to} · ${m.at}\n\n${m.body}${m.body.length < fresh.find(f=>f.id===m.id)!.body.length ? "\n\n(긴 메시지의 앞부분입니다. 전체 원문은 작업실에 있습니다.)" : ""}`).join("\n\n") };
+      batch.map(m => `### ${codexRoleLabel(m.from)} → ${codexRoleLabel(m.to)} · ${m.at}\n\n${m.body}${m.body.length < fresh.find(f=>f.id===m.id)!.body.length ? "\n\n(긴 메시지의 앞부분입니다. 전체 원문은 작업실에 있습니다.)" : ""}`).join("\n\n") };
 }
 
 export async function writeLiveNote(directory: string, room: LiveRoom) {

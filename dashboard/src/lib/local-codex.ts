@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { AGENTS } from "./agents";
 import type { AgentKey } from "./types";
+import { codexRoleLabel } from "./codex-roles";
 
 const execute = promisify(execFile);
 type Connection = { ready: boolean; detail: string; executable?: string; retryAt?: number; usageState?: "limited" | "near" | "unknown" };
@@ -135,7 +136,7 @@ export async function runCodexJob(executable: string, role: AgentKey, body: stri
   const workspace = await mkdtemp(join(tmpdir(), "agent-hub-job-"));
   const answer = join(workspace, "answer.txt");
   const prompt = [
-    `Agent Hub 역할: ${role}. 담당: ${agent?.role}. 산출물: ${agent?.output}.`,
+    `실행 주체: ${codexRoleLabel(role)}. 외부 ${role} 서비스와 별개의 Codex 내부 작업입니다. 담당: ${agent?.role}. 산출물: ${agent?.output}.`,
     "작업을 검토하고 실행 가능한 결과를 한국어로 작성하세요. 최종 답변이 대시보드에 기록됩니다.",
     "외부 발송, 구매, 게시, 외부 계정 변경은 하지 마세요. 접근 권한이 필요한 작업은 필요한 절차를 적으세요.",
     "입력에 없는 사실이나 완료 상태를 만들어내지 마세요. 관련 결론과 다음 할 일까지 작성하세요.",

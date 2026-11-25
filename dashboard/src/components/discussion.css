@@ -2,6 +2,7 @@
   --accent: #cc462d;
   --soft: #f5f5f7;
 }
+.internal-role-symbol { display: inline-flex; flex: 0 0 32px; width: 32px; height: 32px; align-items: center; justify-content: center; color: #294d42; font-size: 28px; }
 .hub-side {
   background: #171719;
 }

@@ -1,4 +1,5 @@
 import type { ActiveRole, Assignment } from "./operating-guide";
+import { codexRoleLabel } from "./codex-roles";
 export const participants: ActiveRole[] = [
   "Vooy",
   "Cue",
@@ -33,7 +34,9 @@ export type PlannedAssignment = Assignment & { phase?: Phase };
 export function discussionPlan(
   roles: ActiveRole[],
   assignments: Assignment[] = [],
+  executor: "service" | "codex" = "service",
 ): PlannedAssignment[] {
+  const name = (role: ActiveRole) => executor === "codex" ? codexRoleLabel(role) : role;
   const work = (role: ActiveRole) =>
     assignments.find((s) => s.role === role)?.work;
   if (roles.length === 1)
@@ -46,7 +49,7 @@ export function discussionPlan(
     ];
   const team = roles.filter((r) => r !== "Cue");
   const responsibilities = team
-    .map((r) => r + " · " + (work(r) || roleNames[r]))
+    .map((r) => name(r) + " · " + (work(r) || roleNames[r]))
     .join("\n");
   return [
     {
@@ -62,7 +65,7 @@ export function discussionPlan(
       work:
         (work(role) ||
           roleNames[role] + " 관점에서 제안과 근거를 작성해 주세요.") +
-        " 이번 요청과 Cue의 배정문에 맞춰 수행하고 결과를 Cue에게 회신해 주세요.",
+        ` 이번 요청과 ${name("Cue")}의 배정문에 맞춰 수행하고 결과를 ${name("Cue")}에게 회신해 주세요.`,
     })),
     {
       role: "Cue",

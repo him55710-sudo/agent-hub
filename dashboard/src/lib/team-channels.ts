@@ -19,11 +19,11 @@ type TeamChannel = {
 };
 
 export const TEAM_CHANNELS: TeamChannel[] = [
-  { agent: "Cue", platform: "앱", route: "실제 Android 앱 대화 · 프로젝트 배정·종합 · 전용 메일", url: "https://cue.im/" },
+  { agent: "Cue", platform: "Cue · Lago", route: "선택한 인증 웹훅 또는 실제 Android 앱 · 프로젝트 배정·종합 · 결과 메일", url: "https://cue.im/" },
   { agent: "Pickle", platform: "앱", route: "실제 Android 앱 대화 · 프로젝트 회신 · 팀 Gmail", url: "https://www.pickle.com/" },
   { agent: "Vooy", platform: "앱 · Recipe Studio", route: "실제 Android 앱 대화 · 프로젝트 회신 · Recipe Studio", url: "https://app.vooy.com/ko/recipes/store" },
-  { agent: "Dot", platform: "ChatGPT Dot", route: "기존 개인 Dot 웹 대화 · 브라우저 확장으로 프로젝트 직접 연결 · 팀 Gmail", url: "https://chatgpt.com/" },
-  { agent: "Instinct", platform: "WhatsApp", route: "실제 WhatsApp 대화 · 브라우저 확장으로 프로젝트 직접 연결 · 전용 메일", url: "https://web.whatsapp.com/" },
+  { agent: "Dot", platform: "ChatGPT Dot", route: "기존 개인 Dot 웹 대화 · ego 또는 지정한 브라우저 연결 · 팀 Gmail", url: "https://chatgpt.com/" },
+  { agent: "Instinct", platform: "WhatsApp", route: "실제 WhatsApp 대화 · ego 또는 지정한 브라우저 연결 · 전용 메일", url: "https://web.whatsapp.com/" },
   { agent: "Poke", platform: "Telegram", route: "V2 API 직접 요청 · 새 프로젝트의 Notion 결과·확인 질문 · Telegram", url: `https://t.me/${POKE_TELEGRAM_USERNAME}` },
 ];
 

@@ -6,6 +6,7 @@ import { kstStamp } from "./env";
 import { IntegrationError, type AppendInput } from "./notion";
 import { deriveApprovals, extractLinks } from "./roundtable";
 import type { AgentKey, LocalJob, RtMessage } from "./types";
+import { codexRoleLabel } from "./codex-roles";
 
 type LocalLog = { version: 1; messages: RtMessage[]; jobs?: LocalJob[] };
 
@@ -139,10 +140,10 @@ export function finishLocalJob(directory: string, id: string, outcome: {
   const job = log.jobs?.find((item) => item.id === id && item.status === "running");
   if (!job) return;
   const message = addMessage(log, {
-    from: outcome.status === "completed" ? job.role : "System",
+    from: outcome.status === "completed" ? codexRoleLabel(job.role) : "System",
     to: "오너",
     status: "합의완료",
-    body: outcome.status === "completed" ? outcome.body : `${job.role} · ${outcome.body}`,
+    body: outcome.status === "completed" ? `실행 주체: ${codexRoleLabel(job.role)} · 현재 PC의 Codex 내부 작업\n\n${outcome.body}` : `${codexRoleLabel(job.role)} · ${outcome.body}`,
     thread: job.requestRtId,
   });
   job.resultRtId = message.rtId;

@@ -18,7 +18,7 @@ const actual: Transport = {
   send: sendAndroidMessage, reply: readAndroidReply, lock: androidLock,
 };
 export function usesNativeProjectStep(run: ProjectRun, step: Step) {
-  return run.mode === "connected" && nativeProjectRole(step.role) && !step.threadId;
+  return run.mode === "connected" && nativeProjectRole(step.role) && !step.threadId && step.transport !== "cue-webhook" && !step.cueWebhookJobId;
 }
 export function nativeContextParts(id: string, body: string, maxChars = 3000) {
   if(androidWireText(id,body,true).length<=maxChars)return [];

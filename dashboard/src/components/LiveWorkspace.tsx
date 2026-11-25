@@ -4,18 +4,9 @@ import type { ActiveRole } from "@/lib/operating-guide";
 import type { LiveMessage, LiveSnapshot } from "@/lib/live-types";
 import { applyLivePatch, type LivePatch } from "@/lib/live-patch";
 import { MarkdownBody } from "./HubDocument";
+import { codexRoleLabel as displayRole } from "@/lib/codex-roles";
 import "./live.css";
 
-const roleLabel: Record<ActiveRole, string> = {
-  Cue: "조율",
-  Pickle: "검수",
-  Dot: "개발",
-  Vooy: "근거 확인",
-  Instinct: "탐색",
-  Poke: "정리",
-};
-const displayRole = (role: string) =>
-  role in roleLabel ? "Codex · " + roleLabel[role as ActiveRole] : role;
 const labels = {
   idle: "대기 중",
   working: "작업 중",
@@ -159,10 +150,11 @@ export default function LiveWorkspace() {
         <div>
           <span className={"live-dot " + (online ? "online" : "")} />
           <b>{!online ? "화면 재연결 중" : state.connection.ready ? "Codex 실행 연결됨" : "화면 연결됨"}</b>
-          <small>현재 Codex 로그인 · 개발용 역할 세션 · {state.connection.detail}</small>
+          <small>실행 주체: 현재 PC의 Codex · {state.connection.detail}</small>
         </div>
         <button onClick={() => setNewRoom(!newRoom)}>＋ 프로젝트 대화</button>
       </header>
+      <p className="live-executor-note">이곳의 조율·개발·검수 담당은 모두 Codex 내부 세션입니다. 실제 Cue·Pickle 등과의 대화는 <a href="#desk/Cue">실제 에이전트 작업 화면</a>에서 확인하세요.</p>
       {(newRoom || !state.rooms.length) && (
         <form className="live-create" onSubmit={create}>
           <label>

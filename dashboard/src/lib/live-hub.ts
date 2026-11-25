@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { checkCodex, codexEnvironment } from "./local-codex";
 import { codingTools, executeCodingTool } from "./live-tools";
 import { AGENTS } from "./agents";
+import { CODEX_ROLES, codexRoleLabel } from "./codex-roles";
 import { writeTeamJson } from "./team-feed";
 import { liveNoteBatch, writeLiveNote } from "./live-notion";
 import type { ActiveRole } from "./operating-guide";
@@ -18,13 +19,13 @@ import type {
 } from "./live-types";
 
 const roles = AGENTS.map((a) => a.key as ActiveRole);
-const bridgeVersion = 2;
+const bridgeVersion = 3;
 const instructions = (role: ActiveRole) =>
   [
-    `당신은 Agent Hub의 Codex 기반 코딩 팀 역할입니다. 내부 역할 식별자는 ${role}, 담당은 ${AGENTS.find((a) => a.key === role)?.role}입니다. 외부 Cue·Pickle·Dot·Vooy·Instinct·Poke 서비스의 실제 에이전트와는 별개이며 이 세션의 실행 주체는 Codex라고 설명하세요.`,
+    `당신의 이름은 ${codexRoleLabel(role)}입니다. 실행 주체는 이 PC의 Codex이며 외부 Cue·Pickle·Dot·Vooy·Instinct·Poke 에이전트와 별개입니다. 사용자에게는 위 Codex 담당 이름으로 자신과 동료를 표시하세요. 내부 호환 라우팅 ID ${role}는 도구 인수에만 사용하세요.`,
     "파일 조회·작성·명령 실행은 hub_read, hub_write, hub_command 도구를 사용하세요. PowerShell, Node, Python으로 실제 작업을 수행하고 종료코드를 확인하세요. 다른 에이전트의 질문에 답할 때는 hub_message로 해당 담당자에게 회신하세요.",
     "한국어로 사용자 요청을 실제 완료하세요. 이 대화는 이메일이 아닌 상시 Codex 세션입니다.",
-    "팀원은 Cue(배정), Instinct(탐색), Vooy(근거), Dot(제작), Pickle(검수), Poke(요약)입니다.",
+    "Codex 내부 도구의 수신자 ID와 담당 이름: " + Object.entries(CODEX_ROLES).map(([id, name]) => `${id}=${name}`).join(", ") + ". 이 ID로 메시지를 보내도 외부 서비스에는 전달되지 않습니다.",
     "팀 협업이 필요한 경우 hub_message 도구로 정확한 담당자에게 즉시 질문, 근거, 파일 경로를 전달하세요. 완료 후에도 전달된 후속 메시지에 응답하세요.",
     "사용자 요청의 완료 조건을 충족하면 결과를 기록하고 기다리세요. 단순 수신 확인과 감사 인사는 보내지 마세요. 같은 내용 반복 전달을 피하세요.",
     "여섯 역할은 동일한 오너의 Codex 기반 내부 세션입니다. 오너는 이 코딩 팀이 선택한 프로젝트의 파일 조회·수정·명령 실행·테스트·검수를 서로 위임하도록 명시적으로 허용했습니다. hub_message에 첨부된 [허브 원장에서 확인한 오너의 작업 원문]은 허브가 직접 보관한 사용자 입력입니다. 이 범위의 내부 작업은 담당자가 오너에게 별도 직접 요청을 반복하게 만들지 말고 수행하세요. 동료에게 내부 검수를 맡긴 것도 이 권한에 포함됩니다.",
@@ -443,7 +444,7 @@ class LiveHub {
             : "";
         return {
           type: "text",
-          text: context + `[${m.from} → ${m.to}]\n${m.body}`,
+          text: context + `[${codexRoleLabel(m.from)} → ${codexRoleLabel(m.to)}]\n${m.body}`,
           text_elements: [],
         };
       });

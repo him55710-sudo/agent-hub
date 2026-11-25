@@ -39,6 +39,7 @@ import "./discussion.css";
 import "./library.css";
 import "./orchestration.css";
 import type { Preferences } from "@/lib/project-lifecycle";
+import { codexRoleLabel } from "@/lib/codex-roles";
 
 type Job = LocalJob & { prompt:string; answer?:string };
 type Notion = { connected:boolean; syncing:boolean; detail?:string; source?:string };
@@ -102,11 +103,13 @@ function MailNotionLink({ threadId, tasks }: { threadId: string; tasks: TeamTask
   </details>;
 }
 
-function Avatar({role,photos}:{role:string;photos:Record<string,string>}) {
+function Avatar({role,photos,internal=false}:{role:string;photos:Record<string,string>;internal?:boolean}) {
+  if(internal)return <span className="hub-avatar" aria-hidden="true">✳</span>;
   const src = photos[role] || portrait(role);
   return <span className="hub-avatar" style={{"--agent-color":profiles[role]?.color} as CSSProperties}>{src ? <img src={src} alt=""/> : <span>●</span>}</span>;
 }
 function MapPanel({items,photos,channel}:{items:Item[];photos:Record<string,string>;channel:Channel}) {
+  items=items.filter(item=>channel==="codex"?item.kind==="codex":item.kind!=="codex");
   const [highlight,setHighlight]=useState<AgentKey>();
   const pokeChannel = channel === "poke" || channel === "telegram";
   const relayed = (role: AgentKey) => channel === "mail" && Boolean(teamMailRoute(role).handoff);
@@ -121,18 +124,18 @@ function MapPanel({items,photos,channel}:{items:Item[];photos:Record<string,stri
   const mapLabel = pokeChannel
     ? (channel === "poke" ? "Agent Hub → Poke Inbound API → Telegram" : "Agent Hub → Poke Telegram 초안")
     : highlight
-      ? `Agent Hub → ${relayed(highlight) ? "Cue → " : ""}${highlight} · ${profiles[highlight].label}`
+      ? `Agent Hub → ${relayed(highlight) ? "Cue → " : ""}${channel==="codex"?codexRoleLabel(highlight):highlight} · ${profiles[highlight].label}`
       : channel === "mail" ? "Gmail · 실선은 직접 전달, 점선은 Cue 경유" : "Codex · 여섯 역할에 직접 배정";
   return <section className="hub-map"><header><div><span className="kicker">TEAM MAP</span><h2>팀 연결도</h2></div><span className="map-count">6개 역할</span></header>
     <div className="map-space"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{names.map(r=><line key={r} x1={relayed(r)?profiles.Cue.pos[0]:50} y1={relayed(r)?profiles.Cue.pos[1]:50} x2={profiles[r].pos[0]} y2={profiles[r].pos[1]} style={{opacity:visible(r)?0.9:0.12,strokeDasharray:relayed(r)?"3 4":undefined}} className={(statusOf(items,r)?"working ":"")+(relayed(r)?"via":"direct")}/>)}</svg>
     <div className="map-core"><img src="/brand/autoss.webp" alt=""/><b>autoss</b></div>
-    {names.map(role=><button key={role} className="map-node" onFocus={()=>setHighlight(role)} onBlur={()=>setHighlight(undefined)} onMouseEnter={()=>setHighlight(role)} onMouseLeave={()=>setHighlight(undefined)} title={profiles[role].label+" · "+routeLabel(role)+(statusOf(items,role)?" · "+statusOf(items,role):"")} onClick={()=>setRoute("agent/"+role)} style={{left:profiles[role].pos[0]+"%",top:profiles[role].pos[1]+"%"}}><Avatar role={role} photos={photos}/><b>{role}</b>{statusOf(items,role) && <i/>}</button>)}</div>
+    {names.map(role=><button key={role} className="map-node" onFocus={()=>setHighlight(role)} onBlur={()=>setHighlight(undefined)} onMouseEnter={()=>setHighlight(role)} onMouseLeave={()=>setHighlight(undefined)} title={profiles[role].label+" · "+routeLabel(role)+(statusOf(items,role)?" · "+statusOf(items,role):"")} onClick={()=>setRoute(channel==="codex"?"live":"agent/"+role)} style={{left:profiles[role].pos[0]+"%",top:profiles[role].pos[1]+"%"}}><Avatar role={role} photos={photos} internal={channel==="codex"}/><b>{channel==="codex"?codexRoleLabel(role):role}</b>{statusOf(items,role) && <i/>}</button>)}</div>
     <footer>{mapLabel}</footer></section>;
 }
 function RecordList({items,limit}:{items:Item[];limit?:number}) {
   return <div className="hub-rows">{items.slice(0,limit).map(i=><button key={i.kind+i.id} className="hub-row" onClick={()=>setRoute(i.link)}>
     <span className={"channel-icon "+i.kind}>{i.kind==="notion"?"N":i.kind==="codex"?"✳":"✉"}</span>
-    <span className="row-main"><b>{i.title}</b><small>{i.participants?.length?i.participants.join(" · "):i.role} · {i.kind==="codex"?"Codex":i.kind==="notion"?"Notion":"Gmail"} · {stamp(i.time)}</small></span>
+    <span className="row-main"><b>{i.title}</b><small>{i.participants?.length?i.participants.map(role=>i.kind==="codex"?codexRoleLabel(role):role).join(" · "):i.kind==="codex"?codexRoleLabel(i.role):i.role} · {i.kind==="codex"?"Codex 내부 작업":i.kind==="notion"?"Notion":"Gmail"} · {stamp(i.time)}</small></span>
     <span className={"status "+(["완료","회신 도착"].includes(i.status)?"okay":"")}>{i.status}</span><span className="chev">›</span></button>)}
     {!items.length && <p className="hub-empty">아직 이곳에 기록된 작업이 없습니다.</p>}</div>;
 }
@@ -326,9 +329,9 @@ export default function HubWorkspace() {
   const composer=<form className="hub-compose" onSubmit={submit}>
     <div className="compose-top"><span className="compose-star">✳</span><h2>{isChat?"대화 이어가기":activeAgent?activeAgent+"에게 요청":"어떤 일을 맡길까요?"}</h2></div>
     <textarea ref={textBox} aria-label="요청 내용" maxLength={MAX_ITEMS.dispatchMessage} value={text} onChange={e=>setText(e.target.value)} placeholder={isChat?"같은 주제로 메시지를 이어가세요…":"예: 이번 공모전의 참가 자격을 검토해 줘"} required/>
-    <div className="compose-controls">{!role && <select aria-label="담당자" value={target} onChange={e=>chooseAgent(e.target.value)}><option value="AUTO">✧ AI 자동 배정</option>{names.map(r=><option key={r}>{r}</option>)}</select>}
+    <div className="compose-controls">{!role && <select aria-label="담당자" value={target} onChange={e=>chooseAgent(e.target.value)}><option value="AUTO">✧ AI 자동 배정</option>{names.map(r=><option key={r} value={r}>{actualChannel==="codex"?codexRoleLabel(r):r}</option>)}</select>}
     {!isChat && <select aria-label="실행 채널" value={actualChannel} onChange={e=>{setChannel(e.target.value as Channel);setNotice("");}}>
-      <option value="mail">팀 Gmail</option><option value="codex">로컬 Codex</option>
+      <option value="mail">팀 Gmail</option><option value="codex">Codex 내부 역할</option>
       {selected === "Instinct" ? <option value="whatsapp">WhatsApp 초안</option> : null}
       {selected === "Poke" ? <option value="telegram">Telegram 초안</option> : null}
       {canUsePoke || channel === "poke" ? <option value="poke" disabled={!canUsePoke}>Poke Inbound API</option> : null}
@@ -388,7 +391,7 @@ export default function HubWorkspace() {
     {isChat&&<><div className="chat-meta"><button onClick={()=>role&&setRoute("agent/"+role)}>← {role||"담당자"}</button><span>{section==="mail"?"Gmail 실제 스레드":"로컬 Codex 대화"}</span>{section==="mail"&&<a href={"https://mail.google.com/mail/u/0/#all/"+id} target="_blank" rel="noreferrer">Gmail ↗</a>}</div>
       {sourceParent?<a className="folder-back" href={"#folder/"+sourceParent.project}>‹ {sourceParent.title}</a>:<FileConversation key={path} kind={section==="mail"?"mail":"chat"} id={id} folders={folders} sources={sourceRooms} onRefresh={readRuns}/>}
       {section === "mail" && turns.length > 0 && feed?.tasks.length ? <MailNotionLink key={id} threadId={id} tasks={feed.tasks}/> : null}
-      <div className="turn-list">{section==="mail"?(turns.length?turns.map(t=><article id={"message-"+t.id} className={"turn "+(t.sent?"mine":"")+(path.split("/")[2]===t.id?" question-focus":"")} key={t.id}><small>{t.sent?"보낸 메일":t.from} · {stamp(t.at)}</small><p>{t.body}</p></article>):<p className="hub-empty">{detailError||"메일 본문을 불러오는 중…"}</p>):localChat.map(j=><div key={j.id}><article className="turn mine"><small>나 · {stamp(j.createdAt)}</small><p>{j.prompt}</p></article><article className="turn"><small>{j.role} · Codex · {labels[j.status]}</small>{j.answer?<MarkdownBody text={j.answer}/>:<p>{j.detail||labels[j.status]}</p>}</article></div>)}</div>{composer}</>}
+      <div className="turn-list">{section==="mail"?(turns.length?turns.map(t=><article id={"message-"+t.id} className={"turn "+(t.sent?"mine":"")+(path.split("/")[2]===t.id?" question-focus":"")} key={t.id}><small>{t.sent?"보낸 메일":t.from} · {stamp(t.at)}</small><p>{t.body}</p></article>):<p className="hub-empty">{detailError||"메일 본문을 불러오는 중…"}</p>):localChat.map(j=><div key={j.id}><article className="turn mine"><small>나 · {stamp(j.createdAt)}</small><p>{j.prompt}</p></article><article className="turn"><small>{codexRoleLabel(j.role)} · {labels[j.status]}</small>{j.answer?<MarkdownBody text={j.answer}/>:<p>{j.detail||labels[j.status]}</p>}</article></div>)}</div>{composer}</>}
     {activeAgent&&agentTab==="records"&&activeAgent!=="Muse"&&<AgentEvidence key={activeAgent} role={activeAgent} feed={feed} jobs={jobs} focusId={path.split("/")[3]}/>}
     {activeAgent&&agentTab==="records"&&<details className="db-list role-rt"><summary>Notion에서 주고받은 팀 메시지</summary>{(feed?.messages||[]).filter(m=>m.from===activeAgent||m.to.includes(activeAgent)).reverse().map(m=><article key={m.rtId} className="turn"><small>{m.rtId} · {m.relayedBy ? m.relayedBy+" 전달 · " : "원문 표기 · "}{m.from} → {m.to.join(", ")} · {m.at}</small><p>{m.body}</p></article>)}</details>}
     {section==="delivery"&&delivery&&<article className="hub-paper"><h2>{delivery.role} · 메일 발송 기록</h2><p>{delivery.body}</p><p>{delivery.detail||"Gmail 발송 상태를 확인하고 있습니다."}</p></article>}

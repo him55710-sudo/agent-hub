@@ -14,6 +14,7 @@ import {
   type Step,
 } from "@/lib/project-plan";
 import type { ActiveRole, Project } from "@/lib/operating-guide";
+import { CODEX_ROLES, codexRoleLabel } from "@/lib/codex-roles";
 
 const positions: Record<number, number[][]> = {
   1: [[76, 50]],
@@ -47,10 +48,13 @@ function recorded(s: Node): s is Step {
 export function AgentDiagram({
   steps,
   run,
+  mode,
 }: {
   steps: Node[];
   run?: ProjectRun;
+  mode?: ProjectRun["mode"];
 }) {
+  const internal = (run?.mode || mode) === "codex";
   const [choice, setChoice] = useState<ActiveRole>();
   const coordinated = steps.some((s) => s.phase === "plan");
   const roles = [...new Set(steps.map((s) => s.role))];
@@ -94,8 +98,8 @@ export function AgentDiagram({
         aria-pressed={role === selected}
         onClick={() => setChoice(role)}
       >
-        <img alt="" src={portrait(role)} />
-        <strong>{role}</strong>
+        {internal ? <span className="internal-role-symbol" aria-hidden="true">✳</span> : <img alt="" src={portrait(role)} />}
+        <strong>{internal ? CODEX_ROLES[role] : role}</strong>
         <small data-active={working && !run?.paused}>{label}</small>
       </button>
     );
@@ -109,7 +113,7 @@ export function AgentDiagram({
       <div className="coord-caption">
         <strong>
           {coordinated
-            ? "Cue 중앙 조율"
+            ? internal ? "Codex 내부 조율" : "실제 Cue 중앙 조율"
             : roles.length === 1
               ? "에이전트 직접 호출"
               : "기존 순차 인계"}
@@ -127,7 +131,7 @@ export function AgentDiagram({
         <div
           className="coord-canvas"
           role="group"
-          aria-label="Cue 중심 업무 배정 및 결과 회수 구조"
+          aria-label={internal ? "Codex 내부 역할의 업무 배정 및 결과 회수 구조" : "실제 Cue 중심 업무 배정 및 결과 회수 구조"}
         >
           <svg
             aria-hidden="true"
@@ -161,8 +165,8 @@ export function AgentDiagram({
               aria-pressed={s.role === selected}
               onClick={() => setChoice(s.role)}
             >
-              <img src={portrait(s.role)} alt="" />
-              <b>{s.role}</b>
+              {internal ? <span className="internal-role-symbol" aria-hidden="true">✳</span> : <img src={portrait(s.role)} alt="" />}
+              <b>{internal ? CODEX_ROLES[s.role] : s.role}</b>
               <small>{state(s)}</small>
               {i < steps.length - 1 && <i aria-hidden="true">›</i>}
             </button>
@@ -171,7 +175,7 @@ export function AgentDiagram({
       )}
       <div className="coord-detail">
         <h4>
-          {selected}{" "}
+          {internal ? codexRoleLabel(selected) : selected}{" "}
           <small>
             {coordinated && selected === "Cue"
               ? "중앙 조율자"
