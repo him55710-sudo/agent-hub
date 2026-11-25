@@ -32,6 +32,8 @@ Cue의 다른 서비스 자동 배정과 실제 여섯 서비스 전체의 상�
 
 ## Dot 웹 · Instinct WhatsApp 직접 연결
 
+무료 보조 브라우저 ego(lite)와 Oracle 무료 VM의 역할·한도·현재 선택은 [무료 실행 환경 비교](docs/FREE_RUNTIME_CHOICES.md)에 정리했습니다. 현재 선택은 Windows·ADB를 유지하면서 ego(lite)를 보조 브라우저로 추가하는 방식입니다. 준비 상태는 `scripts/windows/Test-FreeRuntime.ps1`로 확인합니다. 설치 또는 명령 감지만으로 실제 서비스 연결 완료로 표시하지 않습니다.
+
 개인 Dot은 기존 ChatGPT 웹 로그인과 개인 Dot 대화를 사용합니다. Android 로그인을 추가로 할 필요는 없습니다. Instinct는 기존 WhatsApp 대화를 사용합니다. Hub의 ChatGPT/Codex 로그인만으로 개인 Dot을 호출하는 것은 아니므로, 각 실제 대화 탭을 브라우저 확장에 지정해야 합니다.
 
 확장 소스는 `browser-extension`에 있고 설치 스크립트가 `%LOCALAPPDATA%\Agent Hub\browser-extension`에 복사합니다. Chrome에서 이 로컬 확장을 설치한 뒤 **Cue 운영 · 실제 앱 → Dot 웹 · Instinct WhatsApp 연결**에서 연결 키를 발급하고 확장 버튼에 저장합니다. 5분 안에 처음 연결해야 하며 키를 다시 발급하거나 연결을 해제하면 기존 연결은 끊깁니다. 각 실제 대화 탭을 연 뒤 확장 버튼의 해당 **현재 대화 연결**을 누르세요. 처음 설치한 기존 탭은 한 번 새로고침해 연결 스크립트를 불러옵니다.

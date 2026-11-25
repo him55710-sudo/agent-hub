@@ -1,0 +1,45 @@
+# autoss 무료 실행 환경 선택
+
+확인일: 2026-11-25, 한국 시간. 현재 선택은 **Windows 로컬 실행 + ego(lite) 보조 브라우저**입니다. Oracle로 전체 앱을 옮기지 않습니다.
+
+## 비교
+
+| 항목 | ego(lite) | Oracle Always Free |
+| --- | --- | --- |
+| 제공하는 것 | 내 PC의 Chromium 브라우저와 에이전트용 조작 도구 | 클라우드 VM·스토리지·네트워크 |
+| 무료 범위 | 개인용 앱·브라우저 시간 무료. Codex·모델 사용량은 별도 | A1 월 1,500 OCPU 시간·9,000 GB 시간, 약 2 OCPU·12 GB. 부트·블록 볼륨 합계 200 GB |
+| PC가 꺼진 뒤 실행 | 중단됨 | 클라우드에서 실행 가능. 무료 자원 용량 부족·유휴 회수 가능 |
+| 현재 Windows BlueStacks·ADB | 같은 PC의 기존 브리지 유지 | 현재 Windows 앱과 로컬 ADB를 그대로 실행할 수 없음. 별도 실행 구조 필요 |
+| Dot·WhatsApp 웹 작업 | 같은 PC의 실제 로그인과 작업별 Space를 사용할 수 있음. 실제 계정 확인 필요 | 별도 클라우드 브라우저와 로그인·권한·보안 연결 필요 |
+| 지금 적합한 용도 | 기존 autoss에 웹 작업 도구 추가 | 향후 독립적인 서버·웹훅·백업용으로 별도 검토 |
+
+Oracle의 예전 4 OCPU·24 GB 설명을 현재 무료 한도로 사용하지 않습니다. 현재 공식 문서는 2 OCPU·12 GB를 안내합니다. 무료 계정에서 업그레이드나 유료 자원을 만들지 않습니다.
+
+## 적용 방식
+
+1. Cue·Pickle·Vooy는 기존 BlueStacks → ADB → 실제 앱 경로를 유지합니다.
+2. ego(lite)는 Codex의 웹 작업용 보조 브라우저로 추가합니다. 설치만으로 autoss의 Dot·Instinct 전송 경로가 바뀌지는 않습니다.
+3. 첫 실행 설정과 로그인 자료 이전은 사용자가 앱에서 선택합니다. 다른 브라우저의 쿠키·비밀번호 파일을 스크립트로 추출하지 않습니다.
+4. 설정을 마친 뒤 설치된 `ego-browser skill` 안내를 읽고 공용 페이지 → 로컬 autoss → 허용된 실제 대화 순서로 검증합니다. 앱 설치, 브라우저 연결, 실제 서비스 왕복을 서로 구분해 보고합니다.
+5. 기존 Codex 로그인과 포함 사용량을 사용합니다. 별도 유료 모델 API 키를 추가하지 않습니다. ego(lite)가 Codex나 외부 서비스의 사용량 한도를 늘려 주지는 않습니다.
+6. Windows 베타가 안정적으로 작동하는지 확인한 뒤에만 지속적인 웹 전달에 사용합니다. 기존 앱·데이터·검증된 ADB 전송을 대체하지 않습니다.
+
+## 현재 상태
+
+공식 사이트에서 Windows 설치 파일을 내려받았으며 버전 0.6.3.17과 CITRO LABS PTE. LIMITED의 유효한 Authenticode 서명을 확인했습니다. 사용자 설치 승인을 받아 설치를 마쳤고 실제 앱의 `시작하기` 첫 실행 화면을 확인했습니다. 설치 경로는 `C:\Program Files\Citro Labs\ego lite\Application\ego.exe`입니다. 현재 사용자 첫 실행 설정을 기다립니다. `ego-browser` 연결 및 ego를 통한 autoss 왕복 검증은 아직 완료하지 않았습니다. 기존 Chrome·ADB를 통한 검증 결과와 구분합니다.
+
+준비 상태는 다음 읽기 전용 검사로 확인합니다.
+
+```powershell
+.\scripts\windows\Test-FreeRuntime.ps1
+```
+
+이 검사는 프로그램을 설치·실행하거나 계정에 로그인하지 않습니다. 브라우저 실행 명령과 로컬 Hub·ADB 연결 상태만 확인합니다.
+
+## 공식 근거
+
+- [ego(lite) 개인용 무료 범위](https://lite.ego.app/enterprise)
+- [ego(lite) Windows 소개](https://www.egolite.ai/document/en/docs/windows/product-introduce)
+- [Windows 설치·첫 실행 안내](https://www.egolite.ai/document/en/docs/windows/quick-start)
+- [공식 Windows 설치 지침](https://github.com/citrolabs/ego-lite/blob/main/skills/ego-browser/references/install-windows.md)
+- [Oracle Always Free 현재 한도와 유휴 회수 조건](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
