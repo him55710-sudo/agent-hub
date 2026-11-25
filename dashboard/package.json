@@ -4,6 +4,7 @@
   "private": true,
   "description": "agent-hub 7-에이전트 실시간 관제 대시보드 (라운드테이블 · 명령 발송 · 승인 큐 · Windows Codex 러너)",
   "scripts": {
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/register.mjs --test tests/*.test.ts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -11,17 +12,29 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "html-to-text": "10.0.1",
+    "htmlparser2": "10.1.0",
     "next": "15.5.29",
     "react": "19.1.0",
-    "react-dom": "19.1.0"
+    "react-dom": "19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "ws": "8.23.0"
   },
   "devDependencies": {
+    "@types/html-to-text": "9.0.4",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
+    "@types/ws": "8.18.2",
     "autoprefixer": "10.4.20",
-    "postcss": "8.4.49",
+    "linkedom": "0.18.15",
+    "postcss": "8.5.33",
     "tailwindcss": "3.4.19",
     "typescript": "5.7.3"
+  },
+  "overrides": {
+    "postcss": "$postcss"
   }
 }

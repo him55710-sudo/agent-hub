@@ -1,5 +1,7 @@
 # SETUP — 현수 님 맥에서 Orca 연결하기 (약 5분)
 
+**과거 Orca 역할 실험 안내(2026-11-23):** 아래에서 같은 이름으로 만드는 Orca 봇은 실제 Cue·Pickle·Vooy·ChatGPT Dot·Instinct 서비스가 아닙니다. 현재 Windows 설치와 실제 여섯 서비스 연결은 [Windows 사용 안내](WINDOWS.md)를 따릅니다. Muse는 현재 운영에서 제외하며, Codex 내부 담당도 실제 외부 서비스와 별도로 표시합니다.
+
 이 문서는 `agent-hub`를 Orca 봇 팀으로 굴리기 위한 최소 설정입니다. 순서대로 하면 **Orca 봇 6개(Cue·Dot·Vooy·Pickle·Instinct·Muse)** 가 이 레포의 메모리를 쓰고, GitHub·스케줄 트리거로 돌아갑니다. **7번째 팀원 Poke는 Orca 봇이 아니라 아이메시지에서 도는 별도 서비스**라 설치할 것이 없고, 같은 규칙만 대화방에 넣어 두면 됩니다(→ 3-1).
 
 > 메뉴 이름은 Orca 버전에 따라 조금 다를 수 있습니다. 막히면 <https://orca.dev/docs/bots> 를 보세요.

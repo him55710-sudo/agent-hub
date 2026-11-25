@@ -6,6 +6,26 @@ import { SESSION_COOKIE, verifyPasscodeCookie } from "@/lib/auth";
  * 비워 두면(로컬 전용) 잠그지 않습니다.
  */
 export async function middleware(request: NextRequest) {
+  if (process.env.AGENT_HUB_LOCAL_DIR?.trim()) {
+    const authority = `127.0.0.1:${process.env.AGENT_HUB_LOCAL_PORT ?? "39217"}`;
+    const origin = request.headers.get("origin");
+    const oauthCallback = request.method === "GET" && request.nextUrl.pathname === "/api/team-feed/notion/callback";
+    const oauthReturn = request.method === "GET" && request.nextUrl.pathname === "/team" &&
+      ["connected", "retry"].includes(request.nextUrl.searchParams.get("notion") ?? "") &&
+      request.headers.get("sec-fetch-mode") === "navigate";
+    // A desktop shortcut or a link in chat can open the dashboard as a top-level document.
+    const dashboardLink = request.method === "GET" && request.nextUrl.pathname === "/" &&
+      request.headers.get("sec-fetch-mode") === "navigate" && request.headers.get("sec-fetch-dest") === "document";
+    if (
+      request.headers.get("host") !== authority ||
+      (origin && origin !== `http://${authority}`) ||
+      (!dashboardLink && !oauthCallback && !oauthReturn && request.headers.get("sec-fetch-site") === "cross-site")
+    ) {
+      return new NextResponse(null, { status: 403 });
+    }
+    return NextResponse.next();
+  }
+
   const passcode = process.env.DASHBOARD_PASSCODE?.trim();
   if (!passcode) return NextResponse.next();
 

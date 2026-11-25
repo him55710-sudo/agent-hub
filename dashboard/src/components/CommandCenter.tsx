@@ -7,6 +7,7 @@ import type {
   DispatchResponse,
   DispatchTarget,
   DispatchType,
+  LocalJobsResponse,
   RoundtableResponse,
   StatusResponse,
 } from "@/lib/types";
@@ -14,6 +15,7 @@ import AgentRoster from "./AgentRoster";
 import ApprovalQueue from "./ApprovalQueue";
 import CodexPanel, { CodexRunModal } from "./CodexPanel";
 import Composer from "./Composer";
+import LocalJobsPanel from "./LocalJobsPanel";
 import RoundtablePanel from "./RoundtablePanel";
 import TopBar from "./TopBar";
 import { cn, IconCheck, IconX } from "./ui";
@@ -62,7 +64,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<JsonResult
   }
 }
 
-export default function CommandCenter() {
+export default function CommandCenter({ localMode }: { localMode: boolean }) {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [roundtable, setRoundtable] = useState<RoundtableResponse | null>(null);
   const [rtError, setRtError] = useState<string | null>(null);
@@ -76,7 +78,9 @@ export default function CommandCenter() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [runnerOpen, setRunnerOpen] = useState(false);
+  const [localJobs, setLocalJobs] = useState<LocalJobsResponse | null>(null);
   const toastSeq = useRef(0);
+  const refreshSeq = useRef(0);
 
   const pushToast = useCallback((kind: Toast["kind"], title: string, detail?: string) => {
     toastSeq.current += 1;
@@ -93,12 +97,15 @@ export default function CommandCenter() {
   }, []);
 
   const refresh = useCallback(async (manual = false) => {
+    const sequence = ++refreshSeq.current;
     if (manual) setRefreshing(true);
     try {
-      const [rt, runList] = await Promise.all([
-        fetchJson<RoundtableResponse>("/api/roundtable?limit=120"),
-        fetchJson<CodexRunsResponse>("/api/codex-runs?limit=6"),
+      const [rt, runList, jobs] = await Promise.all([
+        fetchJson<RoundtableResponse>(localMode ? "/api/roundtable?limit=200" : "/api/roundtable?limit=120"),
+        localMode ? null : fetchJson<CodexRunsResponse>("/api/codex-runs?limit=6"),
+        localMode ? fetchJson<LocalJobsResponse>("/api/local-jobs") : null,
       ]);
+      if (sequence !== refreshSeq.current) return;
 
       if (rt.data && rt.data.ok) {
         setRoundtable(rt.data);
@@ -107,28 +114,34 @@ export default function CommandCenter() {
         setRtError(rt.error ?? "라운드테이블 응답을 읽지 못했습니다.");
       }
 
-      if (runList.data && runList.data.ok) setRuns(runList.data);
+      if (runList?.data?.ok) setRuns(runList.data);
+      if (jobs?.data?.ok) setLocalJobs(jobs.data);
       setLastUpdated(new Date());
     } finally {
-      setRefreshing(false);
-      setLoading(false);
+      if (sequence === refreshSeq.current) {
+        setRefreshing(false);
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [localMode]);
 
   /* 최초 로드 + 60초마다 통합 상태 갱신 */
   useEffect(() => {
     void loadStatus();
     void refresh();
+    if (localMode) return;
     const timer = setInterval(() => void loadStatus(), 60_000);
     return () => clearInterval(timer);
-  }, [loadStatus, refresh]);
+  }, [loadStatus, localMode, refresh]);
 
   /* 자동 새로고침 */
   useEffect(() => {
     if (!autoRefresh) return;
-    const timer = setInterval(() => void refresh(), pollMs);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, localMode ? 3000 : pollMs);
     return () => clearInterval(timer);
-  }, [autoRefresh, pollMs, refresh]);
+  }, [autoRefresh, localMode, pollMs, refresh]);
 
   /* 탭으로 돌아오면 즉시 한 번 갱신 */
   useEffect(() => {
@@ -165,12 +178,24 @@ export default function CommandCenter() {
     }): Promise<boolean> => {
       setSending(true);
       try {
+        if (localMode && payload.type === "Codex 실행") {
+          const result = await fetchJson<{ ok: boolean; rtId: string; count: number }>("/api/local-jobs", {
+            method: "POST", body: JSON.stringify(payload),
+          });
+          if (!result.data?.ok) {
+            pushToast("error", "Codex 작업을 맡기지 못했습니다", result.error ?? "연결 상태를 확인하세요.");
+            return false;
+          }
+          pushToast("ok", `${result.data.rtId} · ${result.data.count}개 역할에 작업을 맡겼습니다`);
+          await refresh();
+          return true;
+        }
         const result = await fetchJson<DispatchResponse>("/api/dispatch", {
           method: "POST",
           body: JSON.stringify(payload),
         });
 
-        if (result.data) {
+        if (Array.isArray(result.data?.results)) {
           const detail = result.data.results
             .map((channel) =>
               channel.status === "ok"
@@ -182,7 +207,7 @@ export default function CommandCenter() {
             .join(" · ");
           pushToast(result.data.ok ? "ok" : "error", result.data.message, detail);
         } else {
-          pushToast("error", "발송 실패", result.error ?? "응답이 없습니다.");
+          pushToast("error", localMode ? "저장 실패" : "발송 실패", result.error ?? "응답이 없습니다.");
         }
 
         await refresh();
@@ -191,7 +216,7 @@ export default function CommandCenter() {
         setSending(false);
       }
     },
-    [pushToast, refresh],
+    [localMode, pushToast, refresh],
   );
 
   const decide = useCallback(
@@ -238,7 +263,7 @@ export default function CommandCenter() {
           }),
         });
 
-        if (result.data) {
+        if (Array.isArray(result.data?.results)) {
           pushToast(result.data.ok ? "ok" : "error", result.data.message);
         } else {
           pushToast("error", "Codex 실행 요청 실패", result.error ?? "응답이 없습니다.");
@@ -262,6 +287,7 @@ export default function CommandCenter() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <TopBar
+        localMode={localMode}
         status={status}
         lastUpdated={lastUpdated}
         autoRefresh={autoRefresh}
@@ -276,7 +302,7 @@ export default function CommandCenter() {
         }}
       />
 
-      {status && !status.notion.configured ? (
+      {!localMode && status && !status.notion.configured ? (
         <div className="flex shrink-0 items-start gap-2 border-b border-amber-500/25 bg-amber-500/[0.07] px-4 py-1.5 text-[11px] text-amber-100">
           <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300" />
           <p className="leading-relaxed">
@@ -287,9 +313,12 @@ export default function CommandCenter() {
         </div>
       ) : null}
 
-      <main className="grid min-h-0 flex-1 gap-2.5 overflow-y-auto p-2.5 lg:grid-cols-[minmax(0,1fr)_380px] lg:overflow-hidden xl:grid-cols-[minmax(0,1fr)_420px]">
+      <main className={cn(
+        "grid min-h-0 flex-1 gap-2.5 overflow-y-auto p-2.5 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px]",
+        !localMode && "lg:overflow-hidden",
+      )}>
         <div className="flex min-h-0 flex-col gap-2.5">
-          <div className="flex min-h-[52vh] flex-col lg:min-h-0 lg:flex-1">
+          <div className={cn("flex min-h-[52vh] flex-col lg:flex-1", localMode ? "lg:min-h-[300px]" : "lg:min-h-0")}>
             <RoundtablePanel
               messages={roundtable?.messages ?? []}
               loading={loading}
@@ -298,25 +327,40 @@ export default function CommandCenter() {
               truncated={roundtable?.truncated ?? false}
               total={roundtable?.total ?? 0}
               autoRefresh={autoRefresh}
-              roundtableUrl={roundtableUrl}
+              roundtableUrl={localMode ? undefined : roundtableUrl}
+              onCopy={localMode ? async (body) => {
+                try {
+                  await navigator.clipboard.writeText(body);
+                  pushToast("ok", "클립보드에 복사했습니다");
+                } catch {
+                  pushToast("error", "복사 실패", "본문을 선택해 Ctrl+C로 복사하세요.");
+                }
+              } : undefined}
               onRetry={() => void refresh(true)}
             />
           </div>
           <div className="rounded-2xl border border-slate-800/80 bg-slate-900/50 backdrop-blur">
-            <Composer status={status} busy={sending} onSend={send} />
+            <Composer localMode={localMode} codexReady={localJobs?.connection.ready ?? false} status={status} busy={sending} onSend={send} />
           </div>
         </div>
 
         <div className="flex min-h-0 flex-col gap-2.5">
-          <AgentRoster status={status} className="shrink-0" />
+          {localMode ? <LocalJobsPanel data={localJobs} onJump={(rtId) => {
+            const card = document.getElementById(rtId);
+            if (card) {
+              card.scrollIntoView({ block: "nearest" });
+              card.focus({ preventScroll: true });
+            } else pushToast("info", `${rtId} · 전체 내용은 기록 백업에서 확인할 수 있습니다.`);
+          }} /> : <AgentRoster localMode={false} status={status} className="shrink-0" />}
           <ApprovalQueue
             items={pending}
+            localMode={localMode}
             decisions={decisions}
             busyRtId={decidingRtId}
             onDecide={decide}
-            className="min-h-[220px] lg:min-h-0 lg:flex-1"
+            className={cn("lg:flex-1", localMode ? "min-h-[190px]" : "min-h-[220px] lg:min-h-0")}
           />
-          <CodexPanel
+          {!localMode ? <CodexPanel
             configured={Boolean(runs?.configured)}
             runs={runs?.runs ?? []}
             message={runs?.message ?? null}
@@ -328,19 +372,19 @@ export default function CommandCenter() {
             }
             onOpenRunner={() => setRunnerOpen(true)}
             className="min-h-[220px] lg:min-h-0 lg:flex-1"
-          />
+          /> : null}
         </div>
       </main>
 
-      <CodexRunModal
+      {!localMode ? <CodexRunModal
         open={runnerOpen}
         busy={sending}
         defaultRepo={status?.github.repo ?? "him55710-sudo/agent-hub"}
         onClose={() => setRunnerOpen(false)}
         onRun={runCodex}
-      />
+      /> : null}
 
-      <div className="pointer-events-none fixed bottom-3 right-3 z-40 flex w-[min(360px,calc(100vw-24px))] flex-col gap-1.5">
+      <div aria-live="polite" className="pointer-events-none fixed bottom-3 right-3 z-40 flex w-[min(360px,calc(100vw-24px))] flex-col gap-1.5">
         {toasts.map((toast) => (
           <div
             key={toast.id}

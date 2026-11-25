@@ -2,7 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "agent-hub 관제 · 7-에이전트 커맨드 센터",
+  title: "autoss · 팀 워크스페이스",
+  icons: { icon: "/brand/autoss.webp" },
   description:
     "라운드테이블 실시간 관제, 통합 명령 발송, 오너 4게이트 승인 큐, Windows Codex 러너 모니터",
   robots: { index: false, follow: false },

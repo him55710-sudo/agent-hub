@@ -1,0 +1,243 @@
+.turn-map {
+  margin: 8px 0 12px;
+  font-size: 13px;
+}
+.turn-map summary {
+  cursor: pointer;
+}
+.assistant-band .coord-diagram {
+  color: #f6f6f7;
+}
+.assistant-band .coord-node,
+.assistant-band .coord-chain button {
+  background: #27272a;
+  color: #f6f6f7;
+}
+.coord-panel {
+  margin: 20px 0;
+  padding: clamp(15px, 3vw, 28px);
+  border: 1px solid var(--coord-line);
+  border-radius: 20px;
+}
+.coord-panel,
+.coord-diagram,
+.life-editor,
+.life-badges {
+  --coord-line: color-mix(in srgb, currentColor 19%, transparent);
+  --coord-muted: color-mix(in srgb, currentColor 72%, transparent);
+}
+.coord-heading,
+.coord-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.coord-heading {
+  margin-bottom: 20px;
+}
+.coord-heading h3,
+.coord-detail h4 {
+  margin: 0;
+  font-weight: 700;
+}
+.coord-heading p,
+.coord-detail p,
+.life-editor p {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.coord-heading select,
+.life-editor select,
+.life-filters select {
+  border: 1px solid var(--coord-line, #aaa);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font: inherit;
+  color: inherit;
+  background: Canvas;
+  max-width: 100%;
+}
+.coord-heading select {
+  max-width: min(100%, 260px);
+  font-size: 13px;
+}
+.coord-caption {
+  font-size: 13px;
+  margin: 8px 0;
+}
+.coord-caption small,
+.coord-detail small,
+.life-editor p {
+  color: var(--coord-muted);
+}
+.coord-canvas {
+  position: relative;
+  isolation: isolate;
+  height: clamp(290px, 37vw, 365px);
+  border: 1px solid var(--coord-line);
+  border-radius: 16px;
+  overflow: hidden;
+  background: radial-gradient(var(--coord-line) 0.7px, transparent 0.8px);
+  background-size: 13px 13px;
+}
+.coord-canvas svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.coord-canvas line {
+  stroke: currentColor;
+  opacity: 0.34;
+  stroke-width: 1.45;
+  vector-effect: non-scaling-stroke;
+}
+.coord-canvas line[data-done="true"] {
+  opacity: 0.75;
+}
+.coord-node,
+.coord-chain button {
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid var(--coord-line);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1.1;
+}
+.coord-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: clamp(64px, 12%, 90px);
+  min-height: 70px;
+  padding: 5px;
+}
+.coord-node img,
+.coord-chain img {
+  height: 30px;
+  width: 30px;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.coord-center img {
+  height: 37px;
+  width: 37px;
+}
+.coord-node strong,
+.coord-chain b {
+  margin: 3px 0;
+  font-size: 13px;
+}
+.coord-node small,
+.coord-chain small {
+  font-size: 10px;
+}
+.coord-node[aria-pressed="true"],
+.coord-chain button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.coord-node small[data-active="true"] {
+  font-weight: bold;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.coord-chain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 12px 4px;
+}
+.coord-chain button {
+  padding: 7px 10px;
+  position: relative;
+}
+.coord-chain i {
+  position: absolute;
+  right: -13px;
+}
+.coord-detail {
+  margin-top: 14px;
+  padding: 14px 18px;
+  border: 1px solid var(--coord-line);
+  border-radius: 12px;
+}
+.coord-detail h4 {
+  font-size: 16px;
+}
+.coord-detail small {
+  font-size: 12px;
+  margin-left: 6px;
+}
+.coord-detail > div {
+  padding-top: 8px;
+}
+.coord-detail b,
+.coord-detail a {
+  font-size: 12px;
+}
+.coord-detail a {
+  text-decoration: underline;
+}
+.life-badges,
+.life-filters,
+.life-editor > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.life-badges span {
+  border: 1px solid var(--coord-line);
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 550;
+}
+.life-badges [data-status] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.life-badges [data-status="active"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #309574;
+}
+.life-badges .life-overdue {
+  border-style: dashed;
+}
+.life-filters {
+  margin: 10px 0 14px;
+}
+.life-filters select,
+.life-editor label {
+  font-size: 13px;
+}
+.life-editor {
+  margin: 10px 0 17px;
+}
+.life-editor summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.life-editor label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.folder-card .life-badges {
+  margin: 7px 0;
+}

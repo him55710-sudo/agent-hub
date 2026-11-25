@@ -228,20 +228,17 @@ export function maxRtNumber(messages: RtMessage[]): string | null {
 }
 
 /** 오너 승인/반려 기록을 뽑아내고, 아직 결정되지 않은 승인 대기 항목을 계산합니다. */
-export function deriveApprovals(messages: RtMessage[]): {
+export function deriveApprovals(messages: RtMessage[], local = false): {
   pending: ApprovalItem[];
   decisions: Record<string, ApprovalDecision>;
 } {
   const decisions: Record<string, ApprovalDecision> = {};
 
   for (const message of messages) {
-    const marker = /\[OWNER:(APPROVED|REJECTED)\]/.exec(message.body);
-    if (!marker) continue;
-    const target = /RT-\d{4}/.exec(message.body.replace(/\[OWNER:[A-Z]+\]/, ""))?.[0];
-    if (!target) continue;
-    decisions[target] = {
-      decision: marker[1] as "APPROVED" | "REJECTED",
-      rtId: target,
+    const decision = local ? message.ownerDecision : parseNotionDecision(message.body);
+    if (!decision) continue;
+    decisions[decision.rtId] = {
+      ...decision,
       at: message.at,
       byRtId: message.rtId,
     };
@@ -280,4 +277,11 @@ export function deriveApprovals(messages: RtMessage[]): {
   }
 
   return { pending, decisions };
+}
+
+function parseNotionDecision(body: string): RtMessage["ownerDecision"] {
+  const marker = /\[OWNER:(APPROVED|REJECTED)\]/.exec(body);
+  if (!marker) return undefined;
+  const rtId = /RT-\d{4}/.exec(body.replace(/\[OWNER:[A-Z]+\]/, ""))?.[0];
+  return rtId ? { rtId, decision: marker[1] as ApprovalDecision["decision"] } : undefined;
 }

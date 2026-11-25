@@ -26,6 +26,8 @@ export type RtMessage = {
   thread: string | null;
   next: string | null;
   links: RtLink[];
+  projectId?: string;
+  ownerDecision?: Pick<ApprovalDecision, "rtId" | "decision">;
 };
 
 export type ApprovalGate =
@@ -71,6 +73,38 @@ export type CodexRun = {
 
 export type AgentKey = "Cue" | "Pickle" | "Dot" | "Vooy" | "Instinct" | "Muse" | "Poke";
 
+export type LocalJob = {
+  id: string;
+  role: AgentKey;
+  requestRtId: string;
+  status: "queued" | "running" | "completed" | "failed" | "blocked" | "interrupted";
+  createdAt: string;
+  updatedAt: string;
+  chatId?: string;
+  topic?: string;
+  projectStep?: boolean;
+  recoveries?: number;
+  resultRtId?: string;
+  detail?: string;
+};
+
+export type LocalJobsResponse = {
+  ok: true;
+  connection: { ready: boolean; detail: string };
+  jobs: LocalJob[];
+};
+
+export type TeamTask = { url: string; title: string; state: string; role: string; next: string; mailStage: string; deadline: string };
+export type TeamMail = { role?: AgentKey; threadId?: string; inboxAgent?: AgentKey; dotInbox?: boolean; sent?: boolean; id: string; subject: string; from: string; snippet: string; at: string; url: string };
+export type TeamFeed = {
+  document?: { fields?: string[][]; title: string; markdown: string; at: string; url: string };
+  notionAt: string | null;
+  mailAt: string | null;
+  messages: RtMessage[];
+  tasks: TeamTask[];
+  mail: TeamMail[];
+};
+
 export type AgentStatus = {
   key: AgentKey;
   online: boolean;
@@ -87,6 +121,7 @@ export type IntegrationFlag = {
 
 export type StatusResponse = {
   ok: true;
+  localMode?: boolean;
   checkedAt: string;
   notion: IntegrationFlag & { roundtableId: string; roundtableUrl: string };
   poke: IntegrationFlag;
@@ -138,6 +173,7 @@ export type DispatchTarget =
 export type DispatchType = "지시" | "토론" | "승인" | "Codex 실행";
 
 export type ChannelResult =
+  | { channel: "local"; status: "ok"; rtId: string }
   | { channel: "notion"; status: "ok"; rtId: string; url: string }
   | { channel: "notion"; status: "skipped"; reason: string }
   | { channel: "notion"; status: "error"; reason: string }

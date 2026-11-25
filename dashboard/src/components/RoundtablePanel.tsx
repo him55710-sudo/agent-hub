@@ -22,7 +22,8 @@ type Props = {
   truncated: boolean;
   total: number;
   autoRefresh: boolean;
-  roundtableUrl: string;
+  roundtableUrl?: string;
+  onCopy?: (body: string) => Promise<void>;
   onRetry: () => void;
 };
 
@@ -32,10 +33,12 @@ function MessageCard({
   message,
   expanded,
   onToggle,
+  onCopy,
 }: {
   message: RtMessage;
   expanded: boolean;
   onToggle: () => void;
+  onCopy?: () => void;
 }) {
   const isOwner = OWNER_NAMES.has(message.from);
   const isWaiting = message.statusKey === "오너승인대기";
@@ -43,8 +46,10 @@ function MessageCard({
 
   return (
     <article
+      id={message.rtId}
+      tabIndex={onCopy ? -1 : undefined}
       className={cn(
-        "group animate-fade-in rounded-xl border px-3 py-2.5 transition-colors",
+        "group animate-fade-in rounded-xl border px-3 py-2.5 transition-colors focus:outline focus:outline-2 focus:outline-sky-400",
         isOwner
           ? "border-emerald-500/25 bg-emerald-500/[0.05] hover:border-emerald-500/40"
           : "border-slate-800/70 bg-slate-900/40 hover:border-slate-700/90",
@@ -61,19 +66,28 @@ function MessageCard({
         {message.to.length > 4 ? (
           <span className="text-[11px] text-slate-500">+{message.to.length - 4}</span>
         ) : null}
-        <StatusPill status={message.status} statusKey={message.statusKey} />
+        <StatusPill
+          status={message.ownerDecision ? (message.ownerDecision.decision === "APPROVED" ? "승인됨" : "반려됨") : message.status}
+          statusKey={message.statusKey}
+        />
         {message.relayedBy ? (
           <Chip className="border-slate-700 bg-slate-800/60 text-slate-400">
             대행 {message.relayedBy}
           </Chip>
         ) : null}
         <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{message.at}</span>
+        {onCopy ? (
+          <button type="button" onClick={onCopy} className="focus-ring rounded px-1.5 py-0.5 text-[11px] text-sky-300 hover:bg-slate-800">
+            본문 복사
+          </button>
+        ) : null}
       </div>
 
       <RichText
         text={message.body}
         className={cn(
-          "mt-1.5 text-[12.5px] leading-relaxed text-slate-300",
+          "mt-1.5 leading-relaxed text-slate-300",
+          onCopy ? "text-sm" : "text-[12.5px]",
           longBody && !expanded && "line-clamp-4",
         )}
       />
@@ -129,11 +143,12 @@ export default function RoundtablePanel({
   total,
   autoRefresh,
   roundtableUrl,
+  onCopy,
   onRetry,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
-  const lastCount = useRef(0);
+  const lastMessage = messages.at(-1)?.rtId;
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const toggle = (rtId: string) =>
@@ -141,12 +156,8 @@ export default function RoundtablePanel({
 
   useEffect(() => {
     const node = scrollRef.current;
-    if (!node) return;
-    if (messages.length !== lastCount.current) {
-      if (stickToBottom.current) node.scrollTop = node.scrollHeight;
-      lastCount.current = messages.length;
-    }
-  }, [messages]);
+    if (node && stickToBottom.current) node.scrollTop = node.scrollHeight;
+  }, [lastMessage]);
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -169,13 +180,13 @@ export default function RoundtablePanel({
       className="min-h-0 flex-1"
       title={
         <span className="flex items-center gap-2">
-          라운드테이블
+          {roundtableUrl ? "라운드테이블" : "작업 기록"}
           <span className="font-mono text-[10px] font-normal text-slate-500">
             {maxRt ?? "—"} · {total}건
           </span>
         </span>
       }
-      subtitle="노션 「💬 에이전트 라운드테이블」 append-only 대화 로그"
+      subtitle={roundtableUrl ? "노션 「💬 에이전트 라운드테이블」 append-only 대화 로그" : "이 PC에 저장한 메모와 승인 이력"}
       actions={
         <>
           <span
@@ -194,7 +205,7 @@ export default function RoundtablePanel({
             />
             {autoRefresh ? "LIVE" : "정지"}
           </span>
-          <a
+          {roundtableUrl ? <a
             href={roundtableUrl}
             target="_blank"
             rel="noreferrer noopener"
@@ -202,7 +213,7 @@ export default function RoundtablePanel({
             title="노션에서 열기"
           >
             <IconExternal />
-          </a>
+          </a> : null}
         </>
       }
       bodyClassName="flex min-h-0 flex-col"
@@ -229,15 +240,15 @@ export default function RoundtablePanel({
             </div>
           ) : (
             <EmptyState
-              title="아직 메시지가 없습니다"
-              hint="아래 컴포저에서 첫 지시를 보내면 RT-0001 로 기록됩니다."
+              title={roundtableUrl ? "아직 메시지가 없습니다" : "아직 저장한 기록이 없습니다"}
+              hint={roundtableUrl ? "아래 컴포저에서 첫 지시를 보내면 RT-0001 로 기록됩니다." : "아래에 할 일을 적고 저장해 첫 기록을 만들어 보세요."}
             />
           )
         ) : null}
 
         {truncated ? (
           <p className="pb-1 text-center text-[10px] text-slate-600">
-            최근 {messages.length}건만 표시 중 · 전체 {total}건은 노션에서 확인
+            최근 {messages.length}건 표시 · 전체 {total}건은 {roundtableUrl ? "노션" : "기록 백업"}에서 확인
           </p>
         ) : null}
 
@@ -247,6 +258,7 @@ export default function RoundtablePanel({
             message={message}
             expanded={Boolean(expanded[message.rtId])}
             onToggle={() => toggle(message.rtId)}
+            onCopy={onCopy ? () => void onCopy(message.body) : undefined}
           />
         ))}
       </div>

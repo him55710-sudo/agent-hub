@@ -1,0 +1,442 @@
+.hub-shell {
+  --accent: #cc462d;
+  --soft: #f5f5f7;
+}
+.internal-role-symbol { display: inline-flex; flex: 0 0 32px; width: 32px; height: 32px; align-items: center; justify-content: center; color: #294d42; font-size: 28px; }
+.hub-side {
+  background: #171719;
+}
+.hub-avatar img,
+.thread-icon img,
+.choose-roles img,
+.room-transcript > li > img {
+  object-fit: cover;
+  object-position: center;
+}
+.cast-grid a {
+  background: #fafafa;
+}
+.cast-grid img {
+  object-fit: contain;
+  aspect-ratio: 1.45;
+  background: white;
+}
+.cast-grid a:has(img[src$="cue.jpg"]) img {
+  background: #143552;
+}
+.cast-grid a:has(img[src$="poke.jpg"]) img {
+  background: #284762;
+}
+.cast-grid a > div {
+  background: #fff;
+  padding: 9px 12px;
+}
+.room-compose,
+.room-head,
+.room-log,
+.room-index {
+  border: 1px solid #dedee2;
+  border-radius: 18px;
+  background: #fff;
+}
+.room-compose {
+  padding: 20px;
+  color: #171719;
+}
+.room-composer-title,
+.room-actions,
+.choose-roles,
+.room-head,
+.activity-filters,
+.source-actions,
+.speech header,
+.composer-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.room-composer-title,
+.room-head {
+  justify-content: space-between;
+}
+.room-composer-title h2 {
+  font-weight: 680;
+  font-size: 22px;
+  letter-spacing: -0.045em;
+}
+.choose-roles {
+  border: none;
+  padding: 0;
+  margin: 13px 0 11px;
+  gap: 6px;
+  min-width: 0;
+}
+.choose-roles button,
+.all-roles,
+.activity-filters button,
+.room-head button,
+.source-actions button,
+.speech article button {
+  border: 1px solid #d8d8dc;
+  background: #fafafa;
+  border-radius: 20px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.choose-roles button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding-left: 4px;
+  font-weight: 600;
+}
+.choose-roles img,
+.thread-icon img {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: #fff;
+}
+.choose-roles button[aria-pressed="true"],
+.all-roles[aria-pressed="true"],
+.activity-filters button[aria-pressed="true"] {
+  background: #242426;
+  color: white;
+  border-color: #242426;
+}
+.choose-roles button span {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.room-compose textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 76px;
+  padding: 12px 14px;
+  background: #fafafa;
+  border: 1px solid #d7d7da;
+  border-radius: 12px;
+  resize: vertical;
+  color: inherit;
+  line-height: 1.55;
+}
+.room-actions {
+  margin-top: 9px;
+}
+.room-actions small,
+.room-head small,
+.room-delivery,
+.recipient-info,
+.speech small,
+.room-log p,
+.room-status,
+.activity-pill {
+  font-size: 12px;
+}
+.room-actions select,
+.activity-filters select {
+  border: 1px solid #d9d9dc;
+  padding: 6px 9px;
+  border-radius: 9px;
+  font-size: 12px;
+  background: #fff;
+  max-width: 100%;
+}
+.room-actions select:first-child {
+  max-width: min(270px, 100%);
+}
+.room-send {
+  margin-left: auto;
+  border-radius: 24px;
+  background: #232325;
+  color: #fff;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.room-delivery {
+  display: block;
+  margin-top: 8px;
+  color: #68686d;
+}
+.recipient-info {
+  margin-top: 4px;
+  color: #68686d;
+}
+.recipient-info div {
+  padding: 3px;
+}
+.assistant-band .room-compose {
+  background: transparent;
+  color: #fff;
+  border: 0;
+  padding: 0;
+  max-width: 840px;
+  margin: auto;
+}
+.assistant-band .room-composer-title h2 {
+  font-size: clamp(23px, 2.3vw, 31px);
+}
+.assistant-band .choose-roles button,
+.assistant-band .all-roles,
+.assistant-band select {
+  background: #29292b;
+  color: #e9e9eb;
+  border-color: #505055;
+}
+.assistant-band .choose-roles button[aria-pressed="true"],
+.assistant-band .all-roles[aria-pressed="true"] {
+  border-color: #ef9d8b;
+  background: #482b26;
+  color: #ffdbd1;
+}
+.assistant-band .room-compose textarea {
+  background: #262628;
+  border: 1px solid #626266;
+  color: #fff;
+}
+.assistant-band .room-send {
+  background: #ff886b;
+  color: #26110a;
+}
+.assistant-band .room-delivery,
+.assistant-band .recipient-info {
+  color: #c7c7cd;
+}
+.composer-mode {
+  gap: 2px;
+  width: fit-content;
+  background: #28282a;
+  border-radius: 12px;
+  padding: 3px;
+  margin: 0 auto 18px;
+}
+.composer-mode button {
+  color: #bbbcc0;
+  font-size: 12px;
+  border-radius: 9px;
+  padding: 5px 14px;
+}
+.composer-mode button[aria-pressed="true"] {
+  background: #4b4b4e;
+  color: white;
+}
+.room-index {
+  overflow: hidden;
+}
+.room-index > a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #ececef;
+}
+.room-index > a:hover {
+  background: #f8f8fa;
+}
+.room-index > a:last-child {
+  border-bottom: 0;
+}
+.thread-icon img {
+  width: 37px;
+  height: 37px;
+}
+.room-index > a > div {
+  min-width: 0;
+  flex: 1;
+}
+.room-index b,
+.room-index small {
+  display: block;
+}
+.room-index b {
+  font-size: 15px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.room-index small {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-pill {
+  text-align: right;
+  font-weight: 620;
+}
+.activity-pill small {
+  font-weight: 450;
+}
+.activity-panel {
+  margin: 15px 0 20px;
+}
+.activity-panel .section-title {
+  margin: 12px 0;
+}
+.activity-filters button {
+  font-size: 12px;
+}
+.room-head {
+  padding: 14px 18px;
+}
+.room-head small,
+.speech small {
+  color: var(--muted);
+}
+.room-head h2 {
+  font-size: 20px;
+}
+.room-status {
+  padding: 9px 5px;
+  color: #5a5a60;
+}
+.discussion-turn {
+  padding: 8px 0;
+}
+.owner-bubble {
+  width: fit-content;
+  max-width: 88%;
+  margin: 3px 0 18px auto;
+  padding: 11px 15px;
+  background: #252529;
+  color: #fff;
+  border-radius: 17px 17px 4px 17px;
+}
+.owner-bubble small {
+  color: #cdced3;
+  font-size: 11px;
+}
+.owner-bubble p,
+.speech article p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.room-transcript {
+  list-style: none;
+  display: grid;
+  gap: 12px;
+  padding: 0;
+}
+.room-transcript > li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 9px;
+  align-items: start;
+}
+.room-transcript > li > img {
+  height: 36px;
+  width: 36px;
+  border-radius: 50%;
+  border: 1px solid #ddd;
+}
+.speech {
+  padding: 12px 15px;
+  border: 1px solid #e0e0e4;
+  border-radius: 4px 17px 17px 17px;
+  background: #fafafb;
+  min-width: 0;
+}
+.speech header b {
+  font-size: 15px;
+}
+.speech > p {
+  margin: 4px 0;
+  font-size: 14px;
+}
+.speech-result {
+  border-top: 1px solid #ddd;
+  margin-top: 10px;
+  padding-top: 5px;
+}
+.speech details,
+.speech .source-actions {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.speech details article {
+  padding: 10px;
+  border-radius: 8px;
+  background: #fff;
+  margin: 5px 0;
+}
+.speech details article p {
+  max-height: 18rem;
+  overflow: auto;
+}
+.speech .source-actions a,
+.usage-signals a {
+  color: #8b3c2c;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.selected-result .speech {
+  outline: 2px solid #ec815f;
+}
+.room-log {
+  padding: 12px 16px;
+  margin: 12px 0;
+}
+.room-log summary {
+  font-size: 14px;
+  font-weight: 620;
+}
+.room-log time {
+  color: var(--muted);
+  margin-right: 7px;
+}
+.usage-signals > div,
+.usage-warning {
+  background: #fff2de;
+  color: #6f3c06;
+  border: 1px solid #ebce9c;
+  border-radius: 10px;
+  padding: 9px 13px;
+  margin: 9px 0;
+  font-size: 13px;
+}
+.usage-signals > div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+@media (max-width: 780px) {
+  .room-compose {
+    padding: 14px;
+  }
+  .choose-roles {
+    gap: 5px;
+  }
+  .choose-roles button {
+    font-size: 12px;
+  }
+  .room-actions select:first-child {
+    max-width: 100%;
+  }
+  .room-index > a {
+    padding: 10px;
+  }
+  .room-index > a .activity-pill {
+    font-size: 11px;
+  }
+  .room-transcript > li {
+    grid-template-columns: 29px 1fr;
+  }
+  .room-transcript > li > img {
+    width: 29px;
+    height: 29px;
+  }
+  .speech {
+    padding: 10px;
+  }
+  .room-composer-title h2 {
+    font-size: 19px;
+  }
+  .cast-grid img {
+    aspect-ratio: 1.3;
+  }
+}

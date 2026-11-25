@@ -5,6 +5,7 @@ import type { StatusResponse } from "@/lib/types";
 import { cn, Dot, IconExternal, IconRefresh, IconSpinner, TimeAgo } from "./ui";
 
 type Props = {
+  localMode: boolean;
   status: StatusResponse | null;
   lastUpdated: Date | null;
   autoRefresh: boolean;
@@ -55,6 +56,7 @@ function IntegrationPill({
 }
 
 export default function TopBar({
+  localMode,
   status,
   lastUpdated,
   autoRefresh,
@@ -77,15 +79,18 @@ export default function TopBar({
         </div>
         <div className="min-w-0">
           <h1 className="truncate text-[15px] font-semibold tracking-tight text-slate-50">
-            agent-hub 관제
+            {localMode ? "Agent Hub" : "agent-hub 관제"}
           </h1>
           <p className="truncate text-[11px] text-slate-500">
-            7-에이전트 커맨드 센터 · 라운드테이블 · 승인 게이트 · Codex 러너
+            {localMode ? "업무 메모와 승인 기록" : "7-에이전트 커맨드 센터 · 라운드테이블 · 승인 게이트 · Codex 러너"}
           </p>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {localMode ? (
+          <IntegrationPill label="이 PC에 저장" configured detail="작성한 기록과 Codex 결과를 이 PC에 저장합니다" />
+        ) : <>
         <IntegrationPill
           label="Notion"
           configured={notionOn}
@@ -103,6 +108,7 @@ export default function TopBar({
           configured={pokeOn}
           detail={status?.poke.hint ?? "상태 확인 중"}
         />
+        </>}
         {pendingCount > 0 ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
             <span className="h-1.5 w-1.5 animate-pulse-soft rounded-full bg-amber-300" />
@@ -112,7 +118,7 @@ export default function TopBar({
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/70 p-0.5">
+        {!localMode ? <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/70 p-0.5">
           <button
             type="button"
             onClick={onToggleAuto}
@@ -140,11 +146,11 @@ export default function TopBar({
               {choice.label}
             </button>
           ))}
-        </div>
+        </div> : null}
 
-        <span className="hidden font-mono text-[10px] text-slate-500 sm:inline">
+        {!localMode ? <span className="hidden font-mono text-[10px] text-slate-500 sm:inline">
           {lastUpdated ? <TimeAgo iso={lastUpdated.toISOString()} /> : "—"}
-        </span>
+        </span> : null}
 
         <button
           type="button"
@@ -156,7 +162,20 @@ export default function TopBar({
           새로고침
         </button>
 
-        {status?.notion.roundtableUrl ? (
+        {localMode ? (
+          <>
+            <a href="/team" className="focus-ring rounded-lg px-2 py-1.5 text-xs font-medium text-sky-200 hover:bg-slate-800">
+              팀 메시지·현황
+            </a>
+            <a href="/api/roundtable/backup" download className="focus-ring rounded-lg px-2 py-1.5 text-xs font-medium text-sky-300 hover:bg-slate-800">
+              기록 백업
+            </a>
+            <a href="/guide" className="focus-ring rounded-lg px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800">
+              사용 안내
+            </a>
+          </>
+        ) : null}
+        {!localMode && status?.notion.roundtableUrl ? (
           <a
             href={status.notion.roundtableUrl}
             target="_blank"
@@ -167,7 +186,7 @@ export default function TopBar({
             <IconExternal />
           </a>
         ) : null}
-        {status?.github.repoUrl ? (
+        {!localMode && status?.github.repoUrl ? (
           <a
             href={status.github.repoUrl}
             target="_blank"

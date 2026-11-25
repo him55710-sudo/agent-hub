@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { MAX_ITEMS } from "@/lib/constants";
 import { getConfig } from "@/lib/env";
 import { jsonError, normalizeText } from "@/lib/http";
+import { appendLocalMessage } from "@/lib/local-roundtable";
 import { appendRoundtableMessage, IntegrationError } from "@/lib/notion";
 import { dispatchCodexRun, githubReady } from "@/lib/github";
 import { pokeReady, sendPokeMessage } from "@/lib/poke";
@@ -22,7 +23,6 @@ const TARGETS: DispatchTarget[] = [
   "Dot",
   "Vooy",
   "Instinct",
-  "Muse",
   "Poke",
   "Codex",
 ];
@@ -77,6 +77,27 @@ export async function POST(request: Request) {
   const priority = (PRIORITIES as readonly string[]).includes(priorityRaw) ? priorityRaw : null;
 
   const config = getConfig();
+  if (config.localDir) {
+    const body = priority && priority !== "보통" ? `${message}\n우선순위: ${priority}` : message;
+    try {
+      const { rtId } = appendLocalMessage(config.localDir, {
+        from: "오너",
+        to: target,
+        status: type === "승인" ? "오너승인대기" : STATUS_BY_TYPE[type],
+        body,
+      });
+      return NextResponse.json({
+        ok: true,
+        rtId,
+        results: [{ channel: "local", status: "ok", rtId }],
+        message: `${rtId} ${type === "승인" ? "승인 요청" : "메모"} 저장`,
+      } satisfies DispatchResponse);
+    } catch (error) {
+      if (error instanceof IntegrationError) return jsonError(error.code, error.message, error.status);
+      throw error;
+    }
+  }
+
   const results: ChannelResult[] = [];
   let rtId: string | null = null;
 
@@ -106,7 +127,7 @@ export async function POST(request: Request) {
     });
   }
 
-  /* 2) Poke Inbound API — 오너 아이메시지 즉시 깨우기 */
+  /* 2) Poke Inbound API — 계정에 설정된 메신저를 통해 요청 처리 */
   const wantsPoke = target === "Poke" || target === "ALL";
   if (!wantsPoke) {
     results.push({
@@ -160,7 +181,7 @@ export async function POST(request: Request) {
   const notionResult = results.find((r) => r.channel === "notion");
   if (notionResult?.status === "ok") summaryParts.push(`${notionResult.rtId} 기록`);
   const pokeResult = results.find((r) => r.channel === "poke");
-  if (pokeResult?.status === "ok") summaryParts.push("Poke 전송");
+  if (pokeResult?.status === "ok") summaryParts.push("Poke API 접수");
   if (pokeResult?.status === "error") summaryParts.push("Poke 실패");
   const codexResult = results.find((r) => r.channel === "codex");
   if (codexResult?.status === "ok") summaryParts.push("Codex 실행 요청");

@@ -15,14 +15,16 @@ export const DEFAULT_REPO = "him55710-sudo/agent-hub";
 export const DEFAULT_CODEX_WORKFLOW = "codex-runner.yml";
 
 export function getConfig() {
+  const localDir = clean(process.env.AGENT_HUB_LOCAL_DIR);
   return {
-    notionToken: clean(process.env.NOTION_TOKEN),
+    localDir,
+    notionToken: localDir ? undefined : clean(process.env.NOTION_TOKEN),
     roundtableId: clean(process.env.NOTION_ROUNDTABLE_ID) ?? DEFAULT_ROUNDTABLE_ID,
     pokeKey: clean(process.env.POKE_API_KEY),
-    githubToken: clean(process.env.GITHUB_TOKEN),
+    githubToken: localDir ? undefined : clean(process.env.GITHUB_TOKEN),
     githubRepo: clean(process.env.GITHUB_REPO) ?? DEFAULT_REPO,
     codexWorkflow: clean(process.env.GITHUB_CODEX_WORKFLOW) ?? DEFAULT_CODEX_WORKFLOW,
-    passcode: clean(process.env.DASHBOARD_PASSCODE),
+    passcode: localDir ? undefined : clean(process.env.DASHBOARD_PASSCODE),
   };
 }
 
@@ -45,7 +47,7 @@ export function kstStamp(date: Date = new Date()): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   }).formatToParts(date);
   const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;

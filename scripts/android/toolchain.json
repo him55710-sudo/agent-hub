@@ -1,0 +1,10 @@
+{
+  "jdkUrl": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+  "jdkSha256": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2",
+  "jdkFolder": "jdk-21.0.13.1+2",
+  "platformArchive": "platform-23_r03.zip",
+  "platformChecksum": "027fede3de6aa1649115bbd0bffff30ccd51c9a0",
+  "sdkFolder": "android-6.0",
+  "r8Url": "https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.5.33/r8-9.5.33.jar",
+  "r8Sha1": "746ec7e95900853c82ba8f8ea8c28c96fc5f4285"
+}
