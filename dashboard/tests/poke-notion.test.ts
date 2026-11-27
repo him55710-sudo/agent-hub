@@ -36,6 +36,8 @@ test("Telegram fallback cannot complete a newer Poke clarification with an old r
  const reply={id:"telegram-receipt",at,body};
  assert.equal(projectMessengerReply(step,[reply]),undefined);
  assert.ok(projectMessengerReply(step,[{...reply,body:body.replace("request_id: "+id,"request_id: "+requestId)}]));
+ assert.equal(projectMessengerReply({...step,pokeReplyChannel:"telegram"},[reply]),undefined);
+ assert.ok(projectMessengerReply({...step,pokeReplyChannel:"telegram"},[{...reply,body:body.replace("request_id: "+id,"request_id: "+requestId)}]));
  assert.ok(projectMessengerReply({...step,pokeReplyChannel:"mail"},[reply]));
 });
 test("Notion receipts preserve the actual document source and exclude owner summaries",()=>{

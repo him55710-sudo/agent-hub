@@ -3,6 +3,8 @@
 param(
     [ValidatePattern('^[a-fA-F0-9]{32}$')]
     [string]$UseBuiltRelease,
+    [ValidatePattern('^[a-fA-F0-9]{32}$')]
+    [string]$ExpectedActiveRelease,
     [ValidateRange(2, 15)]
     [int]$DrainTimeoutMinutes = 2,
     [switch]$Portable,
@@ -21,6 +23,14 @@ try {
 
 $sourceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $installRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Agent Hub'
+$activeRelease = Join-Path $installRoot 'active-release.txt'
+function Assert-ExpectedRelease {
+    if ($ExpectedActiveRelease -and ((-not (Test-Path -LiteralPath $activeRelease -PathType Leaf)) -or
+            (Get-Content -LiteralPath $activeRelease -Raw).Trim() -ne $ExpectedActiveRelease)) {
+        throw 'The running release changed before activation. The current release remains active.'
+    }
+}
+Assert-ExpectedRelease
 $releaseRoot = Join-Path $installRoot 'releases'
 $releaseId = if ($UseBuiltRelease) { $UseBuiltRelease.ToLowerInvariant() } else { [guid]::NewGuid().ToString('N') }
 $releasePath = Join-Path $releaseRoot $releaseId
@@ -127,6 +137,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The messenger reply reader build failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'The desktop launcher build failed.' }
 }
 
+$wasServing = $false
 if (Test-Path -LiteralPath $launcher) {
     $jobDeadline = [DateTime]::UtcNow.AddMinutes($DrainTimeoutMinutes)
     $waitingForJobs = $false
@@ -138,6 +149,7 @@ if (Test-Path -LiteralPath $launcher) {
             if (-not (Get-NetTCPConnection -LocalPort 39217 -State Listen -ErrorAction SilentlyContinue)) { break }
             throw
         }
+        $wasServing = $true
         $activeJobs = @($jobState.jobs | Where-Object { $_.status -in 'queued', 'running' })
         $activeLive = @()
         try {
@@ -148,7 +160,8 @@ if (Test-Path -LiteralPath $launcher) {
         }
         $activeAndroid = $false
         try {
-            $androidState = Invoke-RestMethod 'http://127.0.0.1:39217/api/android-bridge' -TimeoutSec 30
+            # Older releases answer this request with a series of ADB probes.
+            $androidState = Invoke-RestMethod 'http://127.0.0.1:39217/api/android-bridge?view=drain' -TimeoutSec 90
             if ($androidState.PSObject.Properties.Name -contains 'busy') { $activeAndroid = [bool]$androidState.busy }
             else { $activeAndroid = @($androidState.jobs | Where-Object { $_.state -eq 'sending' }).Count -gt 0 }
         } catch {
@@ -160,6 +173,7 @@ if (Test-Path -LiteralPath $launcher) {
         $waitingForJobs = $true
         Start-Sleep -Seconds 1
     }
+    Assert-ExpectedRelease
     $stopped = Start-Process -FilePath $launcher -ArgumentList '--stop' -Wait -PassThru -WindowStyle Hidden
     if ($stopped.ExitCode -ne 0) { throw 'Close Agent Hub before activating a new release.' }
 }
@@ -176,7 +190,6 @@ if (Test-Path -LiteralPath $browserExtension) {
     }
 }
 New-Item -ItemType Directory -Path (Join-Path $installRoot 'data') -Force | Out-Null
-$activeRelease = Join-Path $installRoot 'active-release.txt'
 $newPointer = Join-Path $installRoot "$releaseId.txt"
 [IO.File]::WriteAllText($newPointer, $releaseId)
 if (Test-Path -LiteralPath $activeRelease) {
@@ -209,6 +222,9 @@ $resume.WorkingDirectory = $installRoot
 $resume.Description = 'Resume authorized Agent Hub projects after Windows sign-in'
 $resume.Save()
 [IO.File]::WriteAllText($profileFile, ($profile | ConvertTo-Json -Compress))
+if ($wasServing) {
+    Start-Process -FilePath $launcher -ArgumentList '--background' -WorkingDirectory $installRoot -WindowStyle Hidden
+}
 try { & (Join-Path $PSScriptRoot 'Install-HubSupervision.ps1') }
 catch { Write-Warning ('Agent Hub is installed, but the watchdog could not be registered. ' + $_.Exception.Message) }
 Write-Output "Agent Hub installed. Desktop shortcut: $($shortcut.FullName)"

@@ -46,6 +46,18 @@ test("an expired daily scan cannot claim a new composer while its already prepar
   assert.equal(browserMaySend(dir,{...job,state:"prepared"}),true);
  } finally {cleanup(dir);}
 });
+test("a pause preserves a checked browser draft while still blocking the send",()=>{
+ const {dir,id,run}=fixture();
+ try {
+  const job=queueBrowserJob(dir,{id,role:"Dot",body:"Original draft",origin:{runId:run.id,stepId:id,title:run.title}});
+  claimBrowserJob(dir,id);
+  run.paused=true;writeTeamJson(dir,"projects.json",[run]);
+  browserPhase(dir,id,"prepared");
+  assert.equal(browserJobs(dir)[0].state,"prepared");
+  assert.throws(()=>browserPhase(dir,id,"sending"),/전송 근거/);
+  assert.equal(browserJobs(dir)[0].body,job.body);
+ } finally {cleanup(dir);}
+});
 test("Dot verifies observed link rewrites without accepting any changed URL or text",()=>{
  const {dir,id,run}=fixture();
  try {
@@ -65,6 +77,11 @@ test("Dot verifies observed link rewrites without accepting any changed URL or t
   }
   browserPhase(dir,id,"sent",{url:dotUrl,messageId:row.id,body:actual});
   assert.equal(browserJobs(dir)[0].outgoing?.body,actual);
+  browserPhase(dir,id,"uncertain",undefined,"Temporary read timeout");
+  const saved=browserJobs(dir)[0];
+  assert.equal(saved.state,"sent");
+  assert.equal(saved.outgoing?.body,actual);
+  assert.match(browserProjectStep(dir,run,0).detail!,/발신 원문 확인/);
  } finally {cleanup(dir);}
 });
 const escape=(s:string)=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll("\n","<br>");

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { writeTeamJson } from "./team-feed";
 import { readRuns } from "./project-store";
 import { activeSteps, type ProjectRun, type Step } from "./project-plan";
-import { councilResult, members } from "./kirio";
+import { councilResult, members, type Meeting } from "./kirio";
 import { seoulDay, offsetDay } from "./planner";
 import type { ActiveRole } from "./operating-guide";
 
@@ -12,16 +12,22 @@ export type Candidate = {
   title:string; url:string; deadline:string; hours:number; merit:number; reason:string;
 };
 type Opportunity = Candidate & { id:string; day:string; councilId?:string; approved?:string; submissionId?:string };
-type Scan = {day:string; id:string; sources:string[]; count:number; imported?:boolean; issue?:string};
-export type ContestState = {enabled:boolean; next:string; scans:Scan[]; opportunities:Opportunity[]; issue?:string; autoSubmit?:boolean; authorizedAt?:string};
-export type ContestJob = {kind:"scan"|"entry"|"submission"; key:string; deadline?:string; latestStart?:number; research?:string; focus?:{rank:number;until:string}};
+type ScanDiscovery = {sources:string[]; count:number};
+type Scan = ScanDiscovery & {day:string; id:string; imported?:boolean; issue?:string};
+type DiscoveryRetry = {day:string; attempts:number; nextAt:string};
+export type ContestState = {enabled:boolean; next:string; scans:Scan[]; opportunities:Opportunity[]; issue?:string; autoSubmit?:boolean; authorizedAt?:string; discoveryRetry?:DiscoveryRetry};
+export type ContestJob = {kind:"scan"|"entry"|"submission"; key:string; deadline?:string; latestStart?:number; research?:string; focus?:{rank:number;until:string}; discovery?:ScanDiscovery};
 export function contestDeadline(job?:ContestJob) {
   const explicit = Date.parse(job?.deadline ?? "");
   if (Number.isFinite(explicit)) return explicit;
   const noon = job?.kind === "scan" ? Date.parse(job.key + "T12:00:00+09:00") : NaN;
   return Number.isFinite(noon) ? noon + 86_400_000 : Infinity;
 }
-export const contestDispatchRank = (job:ContestJob) => job.kind === "submission" ? 0 : job.kind === "scan" ? 1 : 2;
+export function contestDispatchRank(job:ContestJob,round?:Meeting) {
+  if (job.kind === "submission") return 0;
+  if (job.kind === "scan") return 1;
+  return round?.production && ["revise","finalVote"].includes(round.agenda) ? 2 : 3;
+}
 export function contestRunPriority(run:ProjectRun,now:number) {
   const focus=run.contest?.focus;
   return focus && Date.parse(focus.until)>now ? focus.rank : Infinity;
@@ -36,10 +42,15 @@ export function nextNoon(now:Date) {
   const day=seoulDay(now);
   return new Date((now.getTime()<Date.parse(day+"T12:00:00+09:00")?day:offsetDay(day,1))+"T12:00:00+09:00").toISOString();
 }
+function latestNoonDay(now:Date) {
+  const day=seoulDay(now);
+  return +now < Date.parse(day+"T12:00:00+09:00") ? offsetDay(day,-1) : day;
+}
 export function readDesk(dir:string, now=new Date()):ContestState {
   try {return JSON.parse(readFileSync(join(dir,file),"utf8"));}
   catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
-  const state:ContestState={enabled:true,next:nextNoon(now),scans:[],opportunities:[]};
+  const day=seoulDay(now);
+  const state:ContestState={enabled:true,next:new Date(day+"T12:00:00+09:00").toISOString(),scans:[],opportunities:[]};
   writeTeamJson(dir,file,state);
   return state;
 }
@@ -84,16 +95,18 @@ export function approveSubmission(dir:string,id:string,now=new Date()) {
   const runs=readRuns(dir);
   return editDesk(dir,s=>{
     const o=s.opportunities.find(o=>o.id===id),r=runs.find(r=>r.id===o?.councilId);
+    if(r?.council?.internalDraft)throw Error("내부 검토만 진행한 프로젝트입니다. 제출 요건의 별도 검증이 필요합니다.");
     if(!o||!r||!councilResult(r)||Date.parse(o.deadline)<=+now)throw Error("마감 전 최종 검증을 마친 프로젝트를 선택하세요.");
     o.approved??=now.toISOString();
   });
 }
 type Lead={title:string;url:string};
+type SearchResult={leads:Lead[];sources:string[];availableSources?:number};
 async function source(url:string) {
   const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(12000)});
   if(!r.ok)throw Error("HTTP "+r.status);return r;
 }
-export async function discover() {
+export async function discover():Promise<SearchResult> {
   const feeds=[
     {name:"WEVITY",run:async(page:number)=>{
       const html=await (await source("https://www.wevity.com/?c=find&s=1&gp="+page)).text();
@@ -111,17 +124,18 @@ export async function discover() {
     }}
   ];
   const results=await Promise.all(feeds.map(async feed=>{
-    const unique=new Map<string,Lead>();let failures=0;
+    const unique=new Map<string,Lead>();let failures=0,pagesRead=0;
     for(const page of [1,2,3,4]){
       try {const before=unique.size;for(const lead of await feed.run(page))unique.set(lead.url,lead);
+        pagesRead++;
         if(before===unique.size)break;
       } catch {failures++;break;}
     }
-    return {leads:[...unique.values()],source:feed.name+" · "+unique.size+"건"+(failures?" (일부 조회 실패)":"")};
+    return {leads:[...unique.values()],available:pagesRead>0,source:feed.name+" · "+unique.size+"건"+(failures?" (일부 조회 실패)":"")};
   }));
   const sources=results.map(r=>r.source), lists=results.map(r=>r.leads);
   const leads=Array.from({length:Math.max(...lists.map(l=>l.length))},(_,i)=>lists.flatMap(l=>l[i]?[l[i]]:[])).flat();
-  return {leads,sources};
+  return {leads,sources,availableSources:results.filter(result=>result.available).length};
 }
 function scanBrief(day:string, leads:Lead[]){
   const listings=[];let remaining=30000;
@@ -135,24 +149,65 @@ function scanBrief(day:string, leads:Lead[]){
     '선정한 공고마다 한 줄로 ENTRY {"title":"공모명","url":"https://공식공고","deadline":"YYYY-MM-DDTHH:mm+09:00","eligible":true,"hours":4,"merit":4,"reason":"자격·AI 허용·심사 적합성·예상 난이도와 가치 근거"} 형식을 사용하세요. merit는 1~5, hours는 예상 총 작업시간입니다. 적합한 후보가 없으면 NO_MATCH 한 줄과 조사 근거를 적으세요.',
     "조사 출발점",...listings].join("\n");
 }
-export async function contestTick(dir:string,launch:Launch,now=new Date(),search=discover) {
+function restoreDispatchedScans(state:ContestState,runs:ProjectRun[]) {
+  const recorded=new Set(state.scans.map(scan=>scan.id));
+  const prior=runs.filter(run=>run.contest?.kind==="scan" &&
+    run.id===uuid("scan/"+run.contest.key) && !recorded.has(run.id));
+  for(const run of prior){
+    const {key,discovery}=run.contest!;
+    // Older runs may retain the original handoff but no feed counts.
+    const listed=run.brief.split(/\r?\n조사 출발점\s*\r?\n/)[1]?.split(/\r?\n/)
+      .filter(line=>/\shttps:\/\/\S+$/.test(line)).length ?? 0;
+    state.scans.push({day:key,id:run.id,...(discovery ?? {
+      count:listed,sources:["기존 요청에 포함된 조사 출발점 "+listed+"건 · 당시 전체 수집 수 미기록"],
+    })});
+  }
+  if(prior.length)state.scans.sort((a,b)=>a.day.localeCompare(b.day));
+  return prior.length>0;
+}
+
+async function dispatchDueScan(dir:string,launch:Launch,state:ContestState,now:Date,
+  search:()=>Promise<SearchResult>,clock:()=>Date) {
+  if(!state.enabled || Date.parse(state.next)>+now)return;
+  const day=latestNoonDay(now),id=uuid("scan/"+day);
+  if(state.scans.some(scan=>scan.id===id)){
+    state.next=nextNoon(now);delete state.discoveryRetry;writeTeamJson(dir,file,state);
+    return;
+  }
+  const retry=state.discoveryRetry?.day===day ? state.discoveryRetry : undefined;
+  if(retry && Date.parse(retry.nextAt)>+now)return;
+
+  const found=await search();
+  const readyAt=clock();
+  state=readDesk(dir,readyAt);
+  if(!state.enabled || Date.parse(state.next)>+readyAt || latestNoonDay(readyAt)!==day)return;
+  restoreDispatchedScans(state,readRuns(dir));
+  if(!state.scans.some(scan=>scan.id===id)){
+    const latestRetry=state.discoveryRetry?.day===day ? state.discoveryRetry : undefined;
+    if(latestRetry && Date.parse(latestRetry.nextAt)>+readyAt)return;
+    const attempts=latestRetry?.attempts ?? 0;
+    const retryAfter=[5,15][attempts];
+    if(found.availableSources===0 && retryAfter && +readyAt+retryAfter*60_000<Date.parse(nextNoon(readyAt))){
+      state.discoveryRetry={day,attempts:attempts+1,nextAt:new Date(+readyAt+retryAfter*60_000).toISOString()};
+      writeTeamJson(dir,file,state);
+      return;
+    }
+    const discovery={sources:found.availableSources===0 ? [...found.sources,"Instinct 직접 조사"] : found.sources,count:found.leads.length};
+    launch(id,"공모 탐색 · "+day,scanBrief(day,found.leads),["Instinct"],{kind:"scan",key:day,deadline:nextNoon(readyAt),discovery});
+    state.scans.push({day,id,...discovery});
+  }
+  state.next=nextNoon(readyAt);delete state.discoveryRetry;writeTeamJson(dir,file,state);
+}
+
+export async function contestTick(dir:string,launch:Launch,at?:Date,search=discover,clock=()=>at??new Date()) {
+  const now=clock();
   let state=readDesk(dir,now);
   let scanIssue="";
-  if(state.enabled && Date.parse(state.next)<=+now){
-    try {
-    const found=await search();
-    state=readDesk(dir);
-    if(!state.enabled || Date.parse(state.next)>+now)return;
-    const day=+now<Date.parse(seoulDay(now)+"T12:00:00+09:00")?offsetDay(seoulDay(now),-1):seoulDay(now);
-    const id=uuid("scan/"+day);
-    if(!state.scans.some(s=>s.id===id)){
-      if(!readRuns(dir).some(r=>r.id===id))launch(id,"공모 탐색 · "+day,scanBrief(day,found.leads),["Instinct"],{kind:"scan",key:day,deadline:nextNoon(now)});
-      state.scans.push({day,id,sources:found.sources,count:found.leads.length});
-    }
-    state.next=nextNoon(now);writeTeamJson(dir,file,state);
-    } catch(e){scanIssue=(e as Error).message;state=readDesk(dir);}
-  }
-  const runs=readRuns(dir);let dirty=false;
+  if(restoreDispatchedScans(state,readRuns(dir)))writeTeamJson(dir,file,state);
+  try {await dispatchDueScan(dir,launch,state,now,search,clock);}
+  catch(error){scanIssue=(error as Error).message;}
+  state=readDesk(dir,now);
+  const runs=readRuns(dir);let dirty=restoreDispatchedScans(state,runs);
   for(const scan of state.scans.filter(s=>!s.imported)){
     const step=runs.find(r=>r.id===scan.id)?.stages.findLast(s=>s.role==="Instinct"&&s.status==="done");if(!step)continue;
     try {
@@ -168,13 +223,15 @@ export async function contestTick(dir:string,launch:Launch,now=new Date(),search
   if(dirty)writeTeamJson(dir,file,state);
   for(const x of [...state.opportunities].sort(priority)){
     if(Date.parse(x.deadline)<=+now)continue;
-    const reviewed=runs.find(r=>r.id===x.councilId),verified=reviewed&&councilResult(reviewed);
+    const reviewed=runs.find(r=>r.id===x.councilId);
+    if(reviewed?.council?.internalDraft)continue;
+    const verified=reviewed&&councilResult(reviewed);
     if(state.autoSubmit&&state.authorizedAt&&!x.approved&&verified&&
       verified.contributions.every(c=>c.item?.trim())&&verified.votes.every(v=>v.choice==="YES")){
       x.approved=now.toISOString();dirty=true;
     }
     if(x.approved&&!x.submissionId){
-      const run=runs.find(r=>r.id===x.councilId);const final=run&&councilResult(run);
+      const run=reviewed, final=verified;
       if(!final)continue;
       const id=uuid("submit/"+x.id);
       if(!runs.some(r=>r.id===id))launch(id,x.title+" · 제출",[x.title,x.url,"마감 "+x.deadline,
@@ -211,9 +268,12 @@ export function contestCanStart(run:ProjectRun,step:Step,runs:ProjectRun[],claim
   const focus=runs.find(other=>other.contest?.kind==="entry" && !other.paused && !other.suspension && other.council?.state==="active" && (!other.contest.deadline || Date.parse(other.contest.deadline)>now));
   const round=focus?.council?.rounds.at(-1);
   const scanning = run.contest.kind === "scan";
+  const ownRound = run.council?.rounds.at(-1);
+  const revising = run.contest.kind === "entry" && step.role === "Dot" && ownRound?.production && ownRound.agenda === "revise";
   const allowsOverlap = (other:ProjectRun,s:Step) => (scanning || run.contest?.kind === "entry") &&
     (backgroundBrowserWork(other,s) || (other.contest?.kind === "scan" && s.role === "Instinct" &&
       s.transport === "browser" && s.status === "waiting" && !!s.started)) &&
+    (!revising || other.council?.rounds.at(-1)?.agenda !== "revise") &&
     now - Date.parse(s.started!) >= browserWorkWait;
   if(run.contest.kind==="entry" && focus?.id!==run.id && round && ["work","revise"].includes(round.agenda) && !["Vooy","Poke","Dot"].includes(step.role) && focus?.stages.some(s=>s.roundId===round.id && s.role===step.role && s.status!=="done"&&!allowsOverlap(focus,s)))return false;
   let backgroundJobs = 0;
@@ -221,7 +281,7 @@ export function contestCanStart(run:ProjectRun,step:Step,runs:ProjectRun[],claim
     if(other.id===run.id||other.paused||other.suspension||contestDeadline(other.contest)<=now)continue;
     for (const s of activeSteps(other)) {
       if(s.role!==step.role||(other.contest&&s.status==="pending"&&!s.started))continue;
-      if(!allowsOverlap(other,s)||(!scanning && ++backgroundJobs>=2))return false;
+      if(!allowsOverlap(other,s)||(!scanning && !revising && ++backgroundJobs>=2))return false;
     }
   }
   return true;

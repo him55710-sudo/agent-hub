@@ -51,7 +51,7 @@ test("Poke captures only its verified Telegram conversation and crops unrelated 
   let saved:any;const output:string[]=[];
   const chat={querySelector:(s:string)=>s===".chat-info"?{textContent:name}:s===".chat-info-container"?{getBoundingClientRect:()=>({x:400,y:10,width:680,right:1080})}:{getBoundingClientRect:()=>({x:396,width:688,right:1084,bottom:780})}};
   const document={querySelector:(s:string)=>s.includes("Go to latest")?null:s.endsWith(".chat-info")?{textContent:name}:chat};
-  const page={url:async()=>url,goto:async()=>{},waitForFunction:async()=>{},evaluate:async(fn:Function)=>runInNewContext('('+fn.toString()+')()',{document,location:{href:url},innerWidth:1200,innerHeight:800}),screenshot:async(options:any)=>{saved=options;}};
+  const page={url:async()=>url,goto:async()=>{},waitForFunction:async()=>{},evaluate:async(fn:Function,arg?:unknown)=>runInNewContext('('+fn.toString()+')(arg)',{arg,document,location:{href:url},innerWidth:1200,innerHeight:800}),screenshot:async(options:any)=>{saved=options;}};
   const task={pages:async()=>[page],tabs:async()=>[],newPage:async()=>page};
   const code=egoScript({spaceId:1,bindings:{},previewUrl:target,action:"preview",screenshotPath:"fixture.png"},"");
   await runInNewContext("(async()=>{"+code+"})()",{listTaskSpaces:async()=>[{id:1,ownership:"agent"}],taskSpace:async()=>task,process:{exitCode:0},console:{log:(line:string)=>output.push(line)}});

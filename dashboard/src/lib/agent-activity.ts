@@ -9,7 +9,7 @@ import { readRuns } from "./project-store";
 import { sealed, members } from "./kirio";
 import { writeTeamJson } from "./team-feed";
 import { callConnectedApp } from "./codex-apps";
-import { contextCheckpoints } from "./execution-context";
+import { contextCheckpointSummaries } from "./context-checkpoint-store";
 import { androidRecords } from "./bluestacks";
 import { browserObservations } from "./conversation-observations";
 import { messengerEntries } from "./messenger-replies";
@@ -424,7 +424,8 @@ export function activitySnapshot(dir: string) {
         runId: run.id,
         requestId: step.pokeRequestId || step.id,
         state: step.pokeDelivery,
-        channel: step.pokeReplyChannel === "notion" ? "Poke API · Notion 또는 Telegram" : "Poke API · Telegram 또는 메일",
+        channel: step.pokeReplyChannel === "telegram" ? "Poke API · 개인 Telegram" :
+          step.pokeReplyChannel === "notion" ? "Poke API · Notion 또는 Telegram" : "Poke API · Telegram 또는 메일",
         body: step.requestBody,
         at: step.started,
       }];
@@ -442,12 +443,7 @@ export function activitySnapshot(dir: string) {
     running,
     records: records.slice().sort((a, b) => b.at.localeCompare(a.at)),
     notes: activityNotes(dir),
-    checkpoints: contextCheckpoints(dir).map(({ run, ...record }) => ({
-      ...record,
-      runId: run.id,
-      title: run.brief,
-      steps: run.stages.length,
-    })),
+    checkpoints: contextCheckpointSummaries(dir),
     contexts: runs
       .filter((r) => r.mode === "connected")
       .map((r) => ({

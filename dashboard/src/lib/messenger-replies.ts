@@ -8,6 +8,7 @@ import { writeTeamJson } from "./team-feed";
 const run = promisify(execFile);
 export type MessengerRole = "Instinct" | "Poke";
 const roles: MessengerRole[] = ["Instinct", "Poke"];
+export const pokeTelegramWeb = "https://web.telegram.org/k/#@interaction_poke_bot";
 export const isMessengerRole = (role: unknown): role is MessengerRole => role === "Instinct" || role === "Poke";
 type Capture = { body: string; stamp: string };
 type Reply = Capture & { id: string; at: string };
@@ -94,7 +95,7 @@ export function messengerEntries(dir: string, role: MessengerRole) {
   return saved(dir,role).replies.slice().reverse().map(r => ({...r, role, title: channel + " 답장 · " + r.stamp}));
 }
 export function recordPokeWebReplies(dir:string,url:string,rows:{id:string;body:string;at:string}[]){
-  if(url!=="https://web.telegram.org/k/#@interaction_poke_bot")return;
+  if(url!==pokeTelegramWeb)return;
   const store=saved(dir,"Poke");if(!store.enabled)return;
   const ids=new Set(store.replies.map(r=>r.id));let changed=false;
   for(const row of rows){

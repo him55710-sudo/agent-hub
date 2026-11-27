@@ -71,7 +71,8 @@ export default function CompanyDesk({runs,photos,pokeConfigured,onRefresh}:{
     (!r.contest?.deadline || Date.parse(r.contest.deadline)>Date.now())&&
     (r.council?["active","hold"].includes(r.council.state):r.stages.some(s=>s.status!=="done")));
   const entries=[...(desk?.opportunities || [])].sort((a,b)=>(Date.parse(a.deadline)-a.hours*3600000)-(Date.parse(b.deadline)-b.hours*3600000)||b.merit-a.merit);
-  const choices=entries.filter(x=>!x.approved&&Date.parse(x.deadline)>Date.now()&&runs.some(r=>r.id===x.councilId&&councilResult(r)));
+  const choices=entries.filter(x=>!x.approved&&Date.parse(x.deadline)>Date.now()&&runs.some(r=>
+    r.id===x.councilId&&!r.council?.internalDraft&&councilResult(r)));
   const scan=desk?.scans.at(-1);
   return <div className="company-desk">
     <div className="company-top"><span>Kirio <i>/</i> 팀 작업실</span><a href="#archive/records">활동 기록 ↗</a></div>

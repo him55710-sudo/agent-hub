@@ -1,5 +1,24 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve,sep} from 'node:path';import {randomUUID} from 'node:crypto';import {runInNewContext} from 'node:vm';import {parseHTML} from 'linkedom';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve,sep} from 'node:path';import {randomUUID} from 'node:crypto';import {runInNewContext} from 'node:vm';import {parseHTML} from 'linkedom';
 import {bindEgoBrowser,queueBrowserJob,browserJobs,browserMaySend,configureBrowser,egoDraftMismatch} from '../src/lib/browser-bridge';import {advanceEgoJob,selectEgoJob} from '../src/lib/ego-bridge';import {egoScript} from '../src/lib/ego-script';import {writeTeamJson} from '../src/lib/team-feed';import {browserProjectStep} from '../src/lib/project-browser';import type {ProjectRun} from '../src/lib/project-plan';
+import {browserReceive,egoExistingDraft,egoDraftCleared} from '../src/lib/browser-bridge';
+import {openMeeting,recoverContestRound,transportTimeout} from '../src/lib/kirio';
+import {reconcileHeldContestReceipts} from '../src/lib/project-engine';
+import {pathToFileURL} from 'node:url';
+
+test('the ego filesystem return carries an entire long response past the CLI output limit', async () => {
+ const dir=mkdtempSync(join(tmpdir(),'agenthub-ego-test-return-'));
+ try {
+  const file=join(dir,'read.mjs'), result=join(dir,'result.json'), body='긴 실제 회신'.repeat(20000);
+  const fixture='const listTaskSpaces=async()=>[{id:2,name:"test",ownership:"agent"}];\n' +
+    'const page={url:async()=>"https://chatgpt.com/dots/test~actual",evaluate:async()=>({visibleMessages:[' +
+    JSON.stringify(body) + ']})};\nconst taskSpace=async()=>({pages:async()=>[page]});\n';
+  const code=egoScript({spaceId:2,action:'check',bindings:{Dot:{url,recipient:'Dot'}}},'',result);
+  writeFileSync(file,fixture + code);
+  await import(pathToFileURL(file).href);
+  const stored=JSON.parse(readFileSync(result,'utf8'));
+  assert.equal(stored.observations[0].rows[0],body);
+ } finally { clean(dir); }
+});
 
 test('a stale unconfirmed send cannot starve a current project or get sent a second time',()=>{
  const {dir,job}=fixture();
@@ -7,6 +26,8 @@ test('a stale unconfirmed send cannot starve a current project or get sent a sec
   const old={...job,id:'old',state:'sending' as const},jobs=[old,job],current=new Set([job.id]);
   assert.equal(selectEgoJob(jobs,'Dot',current,()=>true),job);
   assert.equal(selectEgoJob(jobs,'Dot',current,()=>false),old);
+  assert.equal(selectEgoJob(jobs,'Dot',current,()=>true,new Map(),false,new Set(),true),old);
+  assert.equal(selectEgoJob(jobs,'Dot',current,()=>true,new Map(),false,new Set([job.id]),true),job);
   assert.equal(selectEgoJob([{...old,state:'queued'}],'Dot',new Set(),()=>true),undefined);
  } finally {clean(dir);}
 });
@@ -65,12 +86,13 @@ test('ego expands only the correlated WhatsApp caption before proving the full o
  const output:string[]=[];await runInNewContext('(async()=>{'+egoScript({spaceId:2,action:'observe',role:'Instinct',job,bindings:{Instinct:{url:job.target,recipient:'Instinct'}}},readFileSync('../browser-extension/dom.js','utf8'))+'})()',{listTaskSpaces:async()=>[{id:2,ownership:'agent'}],taskSpace:async()=>({pages:async()=>[page]}),console:{log:(line:string)=>output.push(line)},process:{exitCode:0}});
  assert.equal(clicked.length,1);assert.equal(JSON.parse(output[0].slice(12)).outgoing.body,body);assert.ok(document.querySelector('[data-id="unrelated"] [data-testid="caption-read-more-button"]'));
 });
-test('ego reads a reply below an expanded request without sending or fabricating a message',async()=>{
- const id=randomUUID(),body=`Original request_id: ${id}`,target='https://web.whatsapp.com/',job:any={id,role:'Instinct',body,target,origin:{stepId:id}};
- const {document}=parseHTML(`<div id="main"><span data-testid="conversation-info-header-chat-title">Instinct</span><div data-testid="conversation-compose-box-input" contenteditable="true" aria-label="Instinct에 메시지를 입력하세요"></div><div data-id="owner"><div data-pre-plain-text="[time] Owner: ">${body}</div></div><button aria-label="맨 아래로 스크롤">latest</button></div>`);
+test('ego checks the latest Instinct messages when an in-flight request is below the viewport',async()=>{
+ const id=randomUUID(),body=`Original request_id: ${id}`,target='https://web.whatsapp.com/',job:any={id,role:'Instinct',state:'sending',body,target,origin:{stepId:id}};
+ const {document}=parseHTML(`<div id="main"><span data-testid="conversation-info-header-chat-title">Instinct</span><div data-testid="conversation-compose-box-input" contenteditable="true" aria-label="Instinct에 메시지를 입력하세요"></div><button aria-label="맨 아래로 스크롤">latest</button></div>`);
  const context:any={document,location:{href:target}},clicks:string[]=[];
  const page={url:async()=>target,evaluate:async(fn:any,arg:any)=>{context.argument=arg;return runInNewContext(typeof fn==='string'?fn:`(${fn.toString()})(argument)`,context);},click:async(selector:string)=>{
    clicks.push(selector);assert.match(selector,/맨 아래로 스크롤/);document.querySelector('button')!.remove();
+   const outgoing=document.createElement('div');outgoing.setAttribute('data-id','owner');outgoing.innerHTML=`<div data-pre-plain-text="[time] Owner: ">${body}</div>`;document.querySelector('#main')!.append(outgoing);
    const incoming=document.createElement('div');incoming.setAttribute('data-id','actual-reply');incoming.innerHTML=`<div data-pre-plain-text="[time] Instinct: ">[FROM:Instinct]<br>AH-DONE ${id} Instinct<br>request_id: ${id}<br>VOTE: NO<br>AH-END</div>`;document.querySelector('#main')!.append(incoming);
  },waitForFunction:async(fn:any,arg:any)=>{context.argument=arg;assert.ok(runInNewContext(`(${fn.toString()})(argument)`,context));}};
  const output:string[]=[];await runInNewContext('(async()=>{'+egoScript({spaceId:2,action:'observe',role:'Instinct',job,bindings:{Instinct:{url:target,recipient:'Instinct'}}},readFileSync('../browser-extension/dom.js','utf8'))+'})()',{listTaskSpaces:async()=>[{id:2,ownership:'agent'}],taskSpace:async()=>({pages:async()=>[page]}),console:{log:(line:string)=>output.push(line)},process:{exitCode:0}});
@@ -78,6 +100,58 @@ test('ego reads a reply below an expanded request without sending or fabricating
 });
 function fixture(){const dir=mkdtempSync(join(tmpdir(),'agenthub-ego-test-')),id=randomUUID(),run:ProjectRun={id:randomUUID(),title:'ego transport boundary',brief:'Synthetic test',context:'',project:'hub',at:new Date().toISOString(),mode:'connected',paused:false,stages:[{id,role:'Dot',work:'Test',status:'waiting',phase:'contribution'}]};writeTeamJson(dir,'projects.json',[run]);bindEgoBrowser(dir,2,{Dot:{url,recipient:'Dot'},Instinct:{url:'https://web.whatsapp.com/',recipient:'Instinct'}});const job=queueBrowserJob(dir,{id,role:'Dot',body:`Synthetic owner request\nrequest_id: ${id}`,origin:{runId:run.id,stepId:id,title:run.title}});return{dir,id,run,job};}
 function clean(dir:string){const target=resolve(dir);assert.ok(target.startsWith(resolve(tmpdir())+sep)&&target.split(sep).at(-1)?.startsWith('agenthub-ego-test-'));rmSync(target,{recursive:true,force:true});}
+test('ego binds a complete Dot receipt to the original send when the outgoing row is absent', async () => {
+ const {dir,id,run,job}=fixture();
+ try {
+  writeTeamJson(dir,'browser-jobs.json',[{...job,state:'sending'}]);
+  const receipt={role:'Dot',direction:'received',messageId:'service-completion',url,
+   body:`[FROM:Dot]\nAH-DONE ${id} Dot\nrequest_id: ${id}\nARTIFACT: 실제 확인 자료\nAH-END`};
+  assert.throws(()=>browserReceive(dir,id,receipt),/발신 원문/);
+  await advanceEgoJob(dir,id,async()=>({receipt:{...receipt,body:receipt.body.replace('ARTIFACT: 실제 확인 자료\n','')}}));
+  assert.equal(browserJobs(dir)[0].state,'sending');
+  await advanceEgoJob(dir,id,async()=>({receipt:{...receipt,body:receipt.body.replace('request_id: '+id,'request_id: '+randomUUID())}}));
+  assert.equal(browserJobs(dir)[0].state,'sending');
+  const actions:string[]=[];
+  await advanceEgoJob(dir,id,async(_dir,input)=>{actions.push(input.action);return {receipt};});
+  const stored=browserJobs(dir)[0];
+  assert.deepEqual(actions,['observe']);
+  assert.equal(stored.state,'reply');
+  assert.equal(stored.outgoing,undefined);
+  assert.equal(stored.reply?.messageId,receipt.messageId);
+  assert.match(browserProjectStep(dir,run,0).result!,/실제 확인 자료/);
+ } finally {clean(dir);}
+});
+test('a pre-send Dot draft conflict can resume a transport hold after the editor is empty', async () => {
+ const {dir,run}=fixture();
+ try {
+  const now=Date.now();
+  run.stages=[];
+  run.contest={kind:'entry',key:'draft-conflict',deadline:new Date(now+86400_000).toISOString()};
+  run.council={track:'contest',state:'active',rounds:[],continuous:false,allowCode:false,production:true};
+  openMeeting(run,'work','',1,undefined,now-3600_000);
+  const dot=run.stages.find(step=>step.role==='Dot')!;
+  const id=dot.id;
+  Object.assign(dot,{browserJobId:id,started:new Date(now-1800_000).toISOString(),status:'attention',detail:egoExistingDraft});
+  const job=queueBrowserJob(dir,{id,role:'Dot',body:`request_id: ${id}`,origin:{runId:run.id,stepId:id,title:run.title}});
+  writeTeamJson(dir,'browser-jobs.json',[{...job,state:'attention',detail:egoExistingDraft}]);
+  run.council.state='hold';
+  run.council.reason=transportTimeout;
+  writeTeamJson(dir,'projects.json',[run]);
+  assert.equal(recoverContestRound(run,now),false);
+  await advanceEgoJob(dir,id,async()=>({draft:'owner draft',sendReady:true}));
+  assert.equal(browserJobs(dir)[0].state,'attention');
+  await advanceEgoJob(dir,id,async(_dir,input)=>{assert.equal(input.action,'observe');return {draft:'',sendReady:false};});
+  const queued=browserJobs(dir)[0];
+  assert.equal(queued.state,'queued');
+  assert.equal(queued.detail,egoDraftCleared);
+  assert.equal(browserMaySend(dir,queued),false);
+  assert.equal(reconcileHeldContestReceipts(dir,[run],now).draftCleared,true);
+  assert.equal(recoverContestRound(run,now),true);
+  writeTeamJson(dir,'projects.json',[run]);
+  assert.equal(browserMaySend(dir,queued),true);
+  assert.equal(browserJobs(dir)[0].id,id);
+ } finally {clean(dir);}
+});
 test('ego resumes a Dot input interruption only after matching the existing unsent draft', async () => {
  const {dir,id,job} = fixture();
  try {

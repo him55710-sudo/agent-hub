@@ -1,17 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   interruptFor,
   contextMaySend,
+  contextMayUseAndroid,
   ContextSendDeferred,
-  contextCheckpoints,
   releaseCompletedContexts,
   saveTurnContext,
 } from "../src/lib/execution-context";
+import { contextCheckpointSummaries } from "../src/lib/context-checkpoint-store";
 import { writeTeamJson } from "../src/lib/team-feed";
 import { readRuns } from "../src/lib/project-store";
 import {
@@ -29,6 +30,7 @@ import { nativeContextParts } from "../src/lib/project-android";
 import { readableAndroidText } from "../src/lib/android-bridge";
 import { egoScript } from "../src/lib/ego-script";
 import { Script } from "node:vm";
+import { openMeeting } from "../src/lib/kirio";
 
 const make = (brief: string): ProjectRun => ({
   id: randomUUID(),
@@ -49,6 +51,33 @@ const make = (brief: string): ProjectRun => ({
       nativeReply: "받은 실제 회신 보존",
     },
   ],
+});
+
+test("Android yields an obsolete council round and only accepts the current job or its recorded parts",t=>{
+ const dir=mkdtempSync(join(tmpdir(),"android-round-scope-"));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const run=make("프로젝트 회차");
+ run.stages=[];
+ run.council={track:"contest",state:"active",rounds:[],continuous:false,allowCode:false,production:true};
+ openMeeting(run,"finalVote","검수 원문",1);
+ const step=run.stages.find(s=>s.role==="Cue")!;
+ step.androidJobId=randomUUID();
+ step.androidContextIds=[randomUUID()];
+ const save=()=>writeTeamJson(dir,"projects.json",[run]);
+ save();
+ assert.equal(contextMayUseAndroid(dir,run.id,step.androidJobId),true);
+ assert.equal(contextMayUseAndroid(dir,run.id,step.androidContextIds![0]),true);
+ assert.equal(contextMayUseAndroid(dir,run.id,randomUUID()),false);
+ run.council.state="hold";
+ save();
+ assert.equal(contextMayUseAndroid(dir,run.id,step.id),false);
+ assert.equal(contextMaySend(dir,run.id,step.id),true);
+ openMeeting(run,"finalVote","새 판본",2);
+ save();
+ const replacement=run.stages.findLast(s=>s.role==="Cue")!;
+ assert.equal(contextMayUseAndroid(dir,run.id,step.id),false);
+ assert.equal(contextMayUseAndroid(dir,run.id,replacement.id),true);
+ assert.equal(contextMayUseAndroid(dir),true);
 });
 test("resuming one contest preserves other contests for per-role scheduling", t => {
   const dir=mkdtempSync(join(tmpdir(),"autoss-contest-context-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -89,7 +118,7 @@ test("a new topic in the same chat stops queued older requests and returns to th
       [original.id],
     );
     assert.equal(restored.stages[0].nativeReply, "받은 실제 회신 보존");
-    assert.ok(contextCheckpoints(dir)[0].resumedAt);
+    assert.ok(contextCheckpointSummaries(dir)[0].resumedAt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -135,12 +164,46 @@ test("nested personal interruptions retain exact requests and resume in reverse 
     assert.equal(contextMaySend(dir, a.id), true);
     assert.deepEqual(runs.find((r) => r.id === a.id)!.stages, before);
     assert.equal(
-      contextCheckpoints(dir).filter((point) => point.resumedAt).length,
+      contextCheckpointSummaries(dir).filter((point) => point.resumedAt).length,
       2,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+test("old and new checkpoints both resume with their snapshots preserved", t => {
+  const dir = mkdtempSync(join(tmpdir(), "autoss-checkpoint-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const legacyRun = make("예전 작업");
+  const newRun = make("새 작업");
+  legacyRun.stages[0].turnId = "old-turn";
+  const original = structuredClone(newRun);
+  const legacyPath = join(dir, "context-checkpoints.json");
+  writeTeamJson(dir, "context-checkpoints.json", [{
+    id: "a1b2c3", at: legacyRun.at, reason: "예전 대화 저장", run: legacyRun, interruptedByTurn: "old-turn",
+  }]);
+  const legacyBytes = readFileSync(legacyPath);
+  saveTurnContext(dir, newRun, "new-turn");
+  const created = contextCheckpointSummaries(dir).find(point => point.runId === newRun.id)!;
+  const snapshotPath = join(dir, "context-checkpoints", created.id + ".json");
+  const snapshotBytes = readFileSync(snapshotPath);
+  assert.deepEqual(JSON.parse(snapshotBytes.toString()).run, original);
+
+  legacyRun.stages[0].status = "done";
+  const newStep = { ...newRun.stages[0], id: randomUUID(), turnId: "new-turn", status: "done" } as const;
+  newRun.stages.push(newStep);
+  writeTeamJson(dir, "projects.json", [legacyRun, newRun]);
+  releaseCompletedContexts(dir);
+  releaseCompletedContexts(dir);
+
+  const history = contextCheckpointSummaries(dir);
+  assert.deepEqual(history.map(point => point.id), ["a1b2c3", created.id]);
+  assert.ok(history.every(point => point.resumedAt));
+  const runs = readRuns(dir);
+  assert.deepEqual(runs.map(run => run.resumeFrom?.checkpointId), history.map(point => point.id));
+  assert.ok(runs.every(run => run.events?.length === 1));
+  assert.deepEqual(readFileSync(legacyPath), legacyBytes);
+  assert.deepEqual(readFileSync(snapshotPath), snapshotBytes);
 });
 test("a pre-send deferral saved during a context switch resumes the same request after the new chat ends", () => {
   const dir = mkdtempSync(join(tmpdir(), "autoss-deferred-send-"));

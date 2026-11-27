@@ -4,7 +4,8 @@ import {join} from "node:path";
 import {WebSocketServer,WebSocket} from "ws";
 import {writeTeamJson,readDotChatUrl} from "./team-feed";
 import {readRuns,runsFile} from "./project-store";
-import {activeSteps} from "./project-plan";
+import {activeSteps,completedPacket} from "./project-plan";
+import {roundSteps,transportHeldContestRound} from "./kirio";
 import {dotRenderedLinkPattern} from "./dot-outgoing";
 import {contestDeadline} from "./contest-desk";
 
@@ -81,26 +82,56 @@ function editableJob(dir:string,id:unknown,edit:(job:BrowserJob)=>void) {
 }
 export function browserMaySend(dir:string,job:BrowserJob) {
  const config=browserConfig(dir),run=readRuns(dir).find(r=>r.id===job.origin.runId);
- return !config.paused&&(job.driver||"extension")===(config.transport||"extension")&&config.bindings[job.role]?.url===job.target&&!!run&&!run.paused&&
-  (run.contest?.kind !== "scan" || job.state !== "queued" || contestDeadline(run.contest) > Date.now()) && activeSteps(run).some(s=>s.id===job.origin.stepId);
+ if(config.paused||(job.driver||"extension")!==(config.transport||"extension")||config.bindings[job.role]?.url!==job.target||!run||run.paused)return false;
+ const step=activeSteps(run).find(s=>s.id===job.origin.stepId);
+ if(!step)return false;
+ if(contestDeadline(run.contest)<=Date.now()) {
+   if(run.contest?.kind==="scan"&&job.state==="queued")return false;
+   if(run.contest?.kind==="entry"&&step.roundId!==run.council?.rounds.at(-1)?.id)return false;
+ }
+ return true;
 }
 export function claimBrowserJob(dir:string,id:string){return editableJob(dir,id,job=>{if(job.state!=="queued"||!browserMaySend(dir,job))throw Error("현재 요청의 실제 대화 전달이 보류됐습니다.");job.state="claimed";});}
 export const egoDraftMismatch = "입력한 원문을 대조하지 못했습니다. 자동 전송하지 않습니다.";
+export const browserPhaseMismatch = "실제 전송 근거 또는 현재 전송 단계를 확인하세요. 자동 재전송하지 않습니다.";
+export const egoExistingDraft = "기존 초안이 있어 전송을 보류했습니다. 초안을 덮어쓰지 않습니다.";
+export const egoDraftCleared = "기존 초안이 비워져 발송 전 요청을 다시 준비합니다.";
 export function canRecheckEgoDotDraft(job: BrowserJob) {
   return job.driver === "ego" && job.role === "Dot" && job.state === "attention" &&
-    job.detail === egoDraftMismatch && !job.outgoing && !job.reply;
+    (job.detail === egoDraftMismatch || job.detail === browserPhaseMismatch || job.detail === egoExistingDraft) &&
+    !job.outgoing && !job.reply;
 }
-export function prepareRecheckedEgoDotDraft(dir: string, id: string) {
+export function browserMayRecheckEgoDraft(dir: string, job: BrowserJob) {
+  if (!canRecheckEgoDotDraft(job)) return false;
+  if (job.detail !== egoExistingDraft) return browserMaySend(dir, job);
+  const config = browserConfig(dir);
+  if (config.paused || config.transport !== "ego" || config.bindings.Dot?.url !== job.target) return false;
+  const run = readRuns(dir).find(row => row.id === job.origin.runId);
+  const now = Date.now();
+  if (!run || run.paused || run.suspension || contestDeadline(run.contest) <= now) return false;
+  const current = activeSteps(run).find(step => step.id === job.origin.stepId && step.browserJobId === job.id);
+  if (current && !current.quota) return true;
+  const round = transportHeldContestRound(run, now);
+  return !!round && !round.transportGraceUsed && round.production === true && round.agenda === "work" &&
+    roundSteps(run, round).some(step => step.id === job.origin.stepId && step.browserJobId === job.id &&
+      step.role === "Dot" && step.status === "attention" && step.detail === egoExistingDraft && !step.quota);
+}
+export function prepareRecheckedEgoDotDraft(dir: string, id: string, empty: boolean) {
   return editableJob(dir, id, job => {
-    if (!canRecheckEgoDotDraft(job) || !browserMaySend(dir, job)) throw Error("현재 요청의 초안 재확인이 보류됐습니다.");
-    job.state = "prepared";
-    delete job.detail;
+    if (!browserMayRecheckEgoDraft(dir, job) || empty !== (job.detail === egoExistingDraft))
+      throw Error("현재 요청의 초안 재확인이 보류됐습니다.");
+    job.state = empty ? "queued" : "prepared";
+    job.detail = empty ? egoDraftCleared : undefined;
   });
 }
 export function browserPhase(dir:string,id:unknown,phase:unknown,proof?:{body?:unknown;messageId?:unknown;url?:unknown},detail?:unknown) {
  return editableJob(dir,id,job=>{
   if(job.state==="reply")return;
-  if(phase==="prepared"&&job.state==="claimed"&&browserMaySend(dir,job)){job.state="prepared";return;}
+  if(phase==="prepared"&&job.state==="claimed"){
+    // Preserve the known draft if the round closed while its text was being checked.
+    const config=browserConfig(dir);
+    if((job.driver||"extension")===(config.transport||"extension")&&config.bindings[job.role]?.url===job.target){job.state="prepared";return;}
+  }
   if(phase==="sending"&&job.state==="prepared"&&browserMaySend(dir,job)){job.state="sending";return;}
   if(phase==="sent"&&["sending","sent","uncertain","prepared"].includes(job.state)&&proof&&typeof proof.body==="string"&&proof.body.length<=50000&&typeof proof.messageId==="string"&&proof.messageId.length>0&&proof.messageId.length<=300&&proof.url===job.target){
     const wanted=norm(job.body), actual=norm(proof.body);
@@ -110,17 +141,42 @@ export function browserPhase(dir:string,id:unknown,phase:unknown,proof?:{body?:u
       job.state="sent";job.outgoing={body:proof.body,messageId:proof.messageId,url:proof.url as string,at:new Date().toISOString()};return;
     }
   }
-  if((phase==="attention"||phase==="uncertain")&&typeof detail==="string"){job.state=phase;job.detail=detail.slice(0,500);return;}
-  throw Error("실제 전송 근거 또는 현재 전송 단계를 확인하세요. 자동 재전송하지 않습니다.");
+  if((phase==="attention"||phase==="uncertain")&&typeof detail==="string"){
+    // A later read failure does not undo previously matched outgoing evidence.
+    job.state=phase==="uncertain"&&job.outgoing ? "sent" : phase;
+    job.detail=detail.slice(0,500);
+    return;
+  }
+  throw Error(browserPhaseMismatch);
  });
 }
 export function browserReceive(dir:string,id:unknown,receipt:unknown) {
+ return storeBrowserReceipt(dir,id,receipt,false);
+}
+export function browserReceiveEgoDotCompletion(dir:string,job:BrowserJob,receipt:unknown) {
+ const r=receipt as Partial<BrowserReceipt> | undefined;
+ if (typeof r?.body === "string" && matchesEgoDotCompletion(job,r.body))
+   return storeBrowserReceipt(dir,job.id,receipt,true);
+}
+function matchesEgoDotCompletion(job:BrowserJob,body:string) {
+ const result=completedPacket(body,job.origin.stepId,job.role,true);
+ const lines=result?.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+ const nonce="request_id: "+job.id;
+ return !!lines?.includes(nonce) && lines.some(line=>line!==nonce);
+}
+function storeBrowserReceipt(dir:string,id:unknown,receipt:unknown,allowEgoCompletion:boolean) {
  return editableJob(dir,id,job=>{
   if(!receipt||typeof receipt!=="object")throw Error("실제 서비스 회신이 필요합니다.");const r=receipt as BrowserReceipt;
   if(r.role!==job.role||r.direction!=="received"||r.url!==job.target||typeof r.body!=="string"||r.body.length>50000||typeof r.messageId!=="string"||!r.messageId||r.messageId.length>300||!new RegExp(`\\brequest_id\\s*:\\s*${job.id}\\b`).test(r.body))throw Error("현재 요청 번호·수신자·대화 원문이 일치하지 않습니다.");
   if(job.state==="reply") {if(job.reply?.messageId===r.messageId&&job.reply.body===r.body)return;throw Error("이미 보관한 실제 회신을 덮어쓸 수 없습니다.");}
-  if(!job.outgoing||!["sent","uncertain"].includes(job.state))throw Error("실제 발신 원문을 확인한 다음 회신을 보관합니다.");
-  job.reply={role:job.role,direction:"received",url:job.target,body:r.body,messageId:r.messageId,at:new Date().toISOString()};job.state="reply";job.detail="실제 브라우저 대화의 같은 요청 번호 회신 확인";
+  const sent = !!job.outgoing && ["sent","uncertain"].includes(job.state);
+  const config = allowEgoCompletion && !sent ? browserConfig(dir) : undefined;
+  const done = config?.transport === "ego" && config.bindings.Dot?.url === job.target &&
+    job.driver === "ego" && job.role === "Dot" && !job.outgoing && ["sending","uncertain"].includes(job.state)
+    && matchesEgoDotCompletion(job,r.body);
+  if(!sent&&!done)throw Error("실제 발신 원문을 확인한 다음 회신을 보관합니다.");
+  job.reply={role:job.role,direction:"received",url:job.target,body:r.body,messageId:r.messageId,at:new Date().toISOString()};job.state="reply";
+  job.detail=sent ? "실제 브라우저 대화의 같은 요청 번호 회신 확인" : "Dot 대화에서 기존 요청 번호와 완료 원문 확인 · 발신 원문은 미확인";
  });
 }
 export function browserStatus(dir:string) {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   advanceCouncil,
+  advanceTransportHeldContest,
   applySharedNotionProof,
   ballot,
   councilResult,
@@ -13,9 +14,11 @@ import {
   reopenMeeting,
   proposePlanAmendment,
   proposeRevisionWorkflow,
+  resumeContestCouncil,
   recoverPlanVoteWorkflow,
   reconcileBallotFormat,
   roundSteps,
+  selectPrivatePokeBallot,
   sealed,
   sharedProofWaiting,
   transportTimeout,
@@ -58,6 +61,95 @@ function make(agenda: Agenda = "roles", dependencies?: NonNullable<ProjectRun["c
   openMeeting(run, agenda);
   return run;
 }
+
+test("a held production project resumes from the saved six role proposals with private proof-gated ballots", () => {
+  const now = Date.now(), run = make(), council = run.council!;
+  run.contest = { kind: "entry", key: run.id, deadline: new Date(now + 86_400_000).toISOString() };
+  const proposals = council.rounds[0];
+  replies(run, members.map(role => "ARTIFACT: " + role + "의 역할\nVOTE: NO"));
+  proposals.closed = new Date(now).toISOString();
+  council.production = true;
+  council.allowCode = true;
+  openMeeting(run, "work");
+  const oldWork = council.rounds.at(-1)!;
+  const oldSteps = roundSteps(run, oldWork);
+  const done = oldSteps.find(step => step.role === "Vooy")!;
+  done.status = "done";
+  done.result = "ARTIFACT: 기존 근거표";
+  council.state = "hold";
+  council.reason = transportTimeout;
+  resumeContestCouncil(run, now);
+  resumeContestCouncil(run, now);
+
+  assert.equal(council.rounds.length, 3);
+  assert.equal(council.internalDraft, true);
+  assert.equal(council.production, undefined);
+  assert.equal(council.allowCode, false);
+  assert.deepEqual(roundSteps(run, oldWork), oldSteps);
+  assert.ok(oldWork.closed);
+  const vote = council.rounds.at(-1)!;
+  assert.equal(vote.agenda, "roleVote");
+  assert.deepEqual(roundSteps(run, vote).map(step => step.role), members);
+  assert.doesNotMatch(vote.material, /VOTE:/);
+  assert.match(vote.material, /Vooy의 역할/);
+  assert.equal(activeSteps(run).length, 0);
+  const report = members.map(role => role + " · 서비스 원문과 Notion 본문 일치 · actual").join("\n");
+  assert.equal(applySharedNotionProof(run, vote, report, now), true);
+  assert.equal(activeSteps(run).length, 5);
+  assert.ok(roundSteps(run, vote).every(step => councilHandoff(run, step).includes(report)));
+  replies(run, members.map(() => "VOTE: YES\n역할 검토"));
+  assert.equal(advanceCouncil(run, now), true);
+  assert.equal(council.rounds.at(-1)?.agenda, "plans");
+  assert.match(councilHandoff(run, activeSteps(run).find(step => step.role === "Vooy")!), /기존 근거표/);
+});
+test("a late real fifth vote reopens the existing ballot for the remaining private Poke request", () => {
+  const now = Date.now(), run = make("roleVote"), council = run.council!;
+  run.contest = { kind: "entry", key: run.id, deadline: new Date(now + 86_400_000).toISOString() };
+  council.internalDraft = true;
+  council.state = "hold";
+  council.reason = transportTimeout;
+  const round = council.rounds[0];
+  round.transportGraceUsed = true;
+  round.notionEvidence = members.map(role => role + " · 서비스 원문과 Notion 본문 일치 · archive").join("\n");
+  const steps = roundSteps(run, round), ids = steps.map(s => s.id);
+  for (const step of steps.filter(s => !["Poke", "Instinct"].includes(s.role))) {
+    step.status = "done";
+    step.result = "VOTE: YES";
+  }
+  assert.equal(advanceTransportHeldContest(run, now), false);
+  const instinct = steps.find(s => s.role === "Instinct")!;
+  instinct.status = "done";
+  instinct.result = "VOTE: NO";
+  assert.equal(advanceTransportHeldContest(run, now), true);
+  assert.equal(council.state, "active");
+  assert.deepEqual(roundSteps(run, round).map(s => s.id), ids);
+  assert.deepEqual(activeSteps(run).map(s => s.role), ["Poke"]);
+});
+
+test("a freshly verified private receiver releases Poke without exposing peers or changing a sent route", () => {
+  const run = make("roles"), council = run.council!;
+  const source = council.rounds[0];
+  source.closed = new Date().toISOString();
+  council.sharedEvidenceAfter = source.id;
+  openMeeting(run,"roleVote");
+  const vote = council.rounds.at(-1)!;
+  const poke = roundSteps(run,vote).find(step=>step.role==="Poke")!;
+  assert.equal(selectPrivatePokeBallot(run,true),true);
+  assert.equal(activeSteps(run).length,0);
+  const proof = members.map(role => role + " · 서비스 원문과 Notion 본문 일치 · archive").join("\n");
+  assert.equal(applySharedNotionProof(run,vote,proof,Date.now()),true);
+  assert.deepEqual(activeSteps(run).map(step=>step.role),members);
+  assert.equal(selectPrivatePokeBallot(run,false),true);
+  assert.equal(activeSteps(run).some(step=>step.role==="Poke"),false);
+  assert.equal(selectPrivatePokeBallot(run,true),true);
+  poke.status="waiting";
+  poke.started=new Date().toISOString();
+  poke.pokeDelivery="accepted";
+  assert.equal(selectPrivatePokeBallot(run,false),false);
+  assert.equal(poke.pokeReplyChannel,"telegram");
+  assert.equal(sealed(run,poke),true);
+});
+
 test("a late Notion read restores the same private ballot and gives every service the voting window", () => {
   const run = make();
   const council = run.council!;

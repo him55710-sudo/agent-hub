@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   agendaNames,
   ballot,
+  canResumeContestCouncil,
   councilResult,
   isWorking,
   trackProjects,
@@ -431,7 +432,14 @@ export default function KirioRoom({
                 ))}
               </details>
             ))}
-          {run && council?.state === "hold" && !round?.closed && (
+          {run && canResumeContestCouncil(run) ? (
+            <button
+              disabled={busy}
+              onClick={() => void post({ action: "resume-council", id: run.id })}
+            >
+              여섯 서비스의 역할 투표로 내부 초안 재개
+            </button>
+          ) : run && council?.state === "hold" && !round?.closed && (
             <button
               disabled={busy}
               onClick={() => void post({ action: "extend", id: run.id })}
@@ -496,7 +504,7 @@ export default function KirioRoom({
                 <summary>{entry.role} · {entry.item?.split("\n",1)[0] || "기여 원문"}</summary><pre>{entry.body}</pre>
               </details>)}
               <h3>최종 검증 · {result.vote.outcome}</h3>
-              {council?.archiveProof && <p>Notion 원본 대조 · 실제 회신 {council.archiveProof.matched}/{council.archiveProof.receipts} · 회의록 {council.archiveProof.minutes}/{council.archiveProof.rounds} · 최종본 {council.archiveProof.resultMatched ? "일치" : "확인 중"}</p>}
+              {council?.archiveProof && <p>Notion 원본 대조 · 실제 회신 {council.archiveProof.matched}/{council.archiveProof.receipts} · 회의록 {council.archiveProof.minutes}/{council.archiveProof.rounds} · 최종본 {council.archiveProof.resultMatched ? "일치" : "확인 중"}{council.archiveProof.legacyUnanswered ? ` · 이전 제작 경로 미수신 ${council.archiveProof.legacyUnanswered}건` : ""}</p>}
               {result.votes.map(entry => <details key={entry.id}><summary>{entry.role} · {entry.choice}</summary><pre>{entry.body}</pre></details>)}
             </section>}
           <h2>실행 비교</h2>

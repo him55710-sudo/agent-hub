@@ -29,6 +29,11 @@ export async function GET(req: Request) {
   if (!dir) return jsonError("local", "이 PC의 허브에서 열어주세요.", 404);
   try {
     const query = new URL(req.url).searchParams;
+    if (query.get("view") === "drain") {
+      return NextResponse.json({
+        busy: androidBusy() || androidJobs(dir).some(job => job.state === "sending"),
+      });
+    }
     const selected = query.get("role"), role = androidRole(selected);
     if (selected && !role) return jsonError("role","연결된 앱을 선택하세요.",400);
     if (query.has("screenshot"))

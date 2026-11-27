@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { readLocalJson } from "./local-json";
-import { join } from "node:path";
 import { readRuns, runsFile } from "./project-store";
 import { writeTeamJson } from "./team-feed";
-import type { ProjectRun } from "./project-plan";
+import { activeSteps, type ProjectRun } from "./project-plan";
+import {
+  contextCheckpointSummaries,
+  createContextCheckpoint,
+  markContextCheckpointsResumed,
+} from "./context-checkpoint-store";
 
 export const contextSendDeferredMessage =
   "대화 전환으로 다음 발송이 보관됐습니다. 원래 프로젝트에 복귀하면 이어집니다.";
@@ -16,58 +17,9 @@ export class ContextSendDeferred extends Error {
   }
 }
 
-export type ContextCheckpoint = {
-  id: string;
-  at: string;
-  reason: string;
-  resumedAt?: string;
-  interruptedByTurn?: string;
-  run: ProjectRun;
-};
-export function contextCheckpoints(dir: string): ContextCheckpoint[] {
-  try {
-    return readLocalJson<ContextCheckpoint[]>(join(dir,"context-checkpoints.json"),[]);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-}
-
-type PendingTurn = { checkpointId: string; runId: string; turnId: string };
-const pendingTurnIndexes = new Map<string, { stamp: string; turns: PendingTurn[] }>();
-
-function pendingTurns(dir: string) {
-  let stamp: string;
-  try {
-    const stat = statSync(join(dir,"context-checkpoints.json"), { bigint: true });
-    stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    pendingTurnIndexes.delete(dir);
-    return [];
-  }
-  const existing = pendingTurnIndexes.get(dir);
-  if (existing?.stamp === stamp) return existing.turns;
-
-  const turns = contextCheckpoints(dir).flatMap(saved => saved.interruptedByTurn && !saved.resumedAt
-    ? [{ checkpointId: saved.id, runId: saved.run.id, turnId: saved.interruptedByTurn }] : []);
-  pendingTurnIndexes.set(dir, { stamp, turns });
-  return turns;
-}
-function checkpoint(dir: string, run: ProjectRun, reason: string) {
-  const at = new Date().toISOString();
-  const id = createHash("sha256")
-    .update(JSON.stringify([run.id, at, reason]))
-    .digest("hex")
-    .slice(0, 24);
-  const records = contextCheckpoints(dir);
-  records.push({ id, at, reason, run: structuredClone(run) });
-  writeTeamJson(dir, "context-checkpoints.json", records);
-  return id;
-}
 export function pauseContext(dir: string, run: ProjectRun) {
   if (run.paused) return;
-  checkpoint(dir, run, "사용자가 자동 발송 일시정지");
+  createContextCheckpoint(dir, run, "사용자가 자동 발송 일시정지");
   run.pausedAt = new Date().toISOString();
 }
 export function resumePausedClock(run: ProjectRun) {
@@ -101,7 +53,7 @@ export function interruptFor(
     )
       continue;
     const at = new Date().toISOString();
-    const saved = checkpoint(dir, run, "다른 대화로 전환 · " + next.brief);
+    const saved = createContextCheckpoint(dir, run, "다른 대화로 전환 · " + next.brief);
     run.suspension = { by: next.id, at, checkpointId: saved };
     (run.events ??= []).push({
       at,
@@ -113,28 +65,24 @@ export function releaseCompletedContexts(dir: string) {
   const runs = readRuns(dir);
   const byId = new Map(runs.map(run => [run.id, run]));
   let changed = false;
-  const completed = new Map<string, ProjectRun>();
-  for (const turn of pendingTurns(dir)) {
-    const run = byId.get(turn.runId);
-    if (run && !run.paused && !run.suspension && !run.stages.some(step => step.turnId === turn.turnId && step.status !== "done")) {
-      completed.set(turn.checkpointId, run);
-    }
+  const resumed = new Map<string, string>();
+  for (const point of contextCheckpointSummaries(dir)) {
+    const turn = point.interruptedByTurn;
+    if (!turn || point.resumedAt) continue;
+    const run = byId.get(point.runId);
+    if (!run || run.paused || run.suspension ||
+        run.stages.some(step => step.turnId === turn && step.status !== "done")) continue;
+
+    const at = new Date().toISOString();
+    resumed.set(point.id, at);
+    run.resumeFrom = { checkpointId: point.id, at };
+    (run.events ??= []).push({
+      at,
+      text: "같은 대화의 이전 주제로 복귀 · 기존 요청과 실제 회신 유지",
+    });
+    changed = true;
   }
-  if (completed.size) {
-    const checkpoints = contextCheckpoints(dir);
-    for (const saved of checkpoints) {
-      const run = completed.get(saved.id);
-      if (!run || !saved.interruptedByTurn || saved.resumedAt) continue;
-      saved.resumedAt = new Date().toISOString();
-      run.resumeFrom = { checkpointId: saved.id, at: saved.resumedAt };
-      (run.events ??= []).push({
-        at: saved.resumedAt,
-        text: "같은 대화의 이전 주제로 복귀 · 기존 요청과 실제 회신 유지",
-      });
-      changed = true;
-    }
-    if (changed) writeTeamJson(dir, "context-checkpoints.json", checkpoints);
-  }
+  markContextCheckpointsResumed(dir, resumed);
   for (const run of runs) {
     if (!run.suspension) continue;
     const blocker = byId.get(run.suspension.by);
@@ -168,16 +116,10 @@ export function resumeContext(dir: string, run: ProjectRun) {
   const round = run.council?.rounds.at(-1);
   if (round && !round.closed) round.deadline += elapsed;
   if (run.pausedAt) run.pausedAt = new Date().toISOString();
-  const records = contextCheckpoints(dir);
-  const saved = records.find((record) => record.id === suspended.checkpointId);
-  if (saved) {
-    saved.resumedAt = new Date().toISOString();
-    writeTeamJson(dir, "context-checkpoints.json", records);
-  }
-  run.resumeFrom = {
-    checkpointId: suspended.checkpointId,
-    at: new Date().toISOString(),
-  };
+  const at = new Date().toISOString();
+  if (contextCheckpointSummaries(dir).some(point => point.id === suspended.checkpointId))
+    markContextCheckpointsResumed(dir, new Map([[suspended.checkpointId, at]]));
+  run.resumeFrom = { checkpointId: suspended.checkpointId, at };
   delete run.suspension;
   (run.events ??= []).push({
     at: new Date().toISOString(),
@@ -185,10 +127,7 @@ export function resumeContext(dir: string, run: ProjectRun) {
   });
 }
 export function saveTurnContext(dir: string, run: ProjectRun, turnId: string) {
-  const id = checkpoint(dir, run, "같은 대화의 새 주제 · " + turnId);
-  const saved = contextCheckpoints(dir);
-  saved.find((item) => item.id === id)!.interruptedByTurn = turnId;
-  writeTeamJson(dir, "context-checkpoints.json", saved);
+  createContextCheckpoint(dir, run, "같은 대화의 새 주제 · " + turnId, turnId);
   run.turnStack = [
     turnId,
     ...(
@@ -217,4 +156,12 @@ export function contextMaySend(dir: string, runId?: string, stepId?: string) {
         step.androidJobId === stepId ||
         step.androidContextIds?.includes(stepId)),
   );
+}
+
+export function contextMayUseAndroid(dir: string, runId?: string, stepId?: string) {
+  if (!runId) return true;
+  const run = readRuns(dir).find((row) => row.id === runId);
+  if (!run || run.paused || run.suspension) return false;
+  return !stepId || activeSteps(run).some(step =>
+    step.id===stepId || step.androidJobId===stepId || step.androidContextIds?.includes(stepId));
 }

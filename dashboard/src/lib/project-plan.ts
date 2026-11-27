@@ -8,7 +8,7 @@ import type { PlannedAssignment } from "./discussion";
 import type { TeamTask } from "./types";
 import { codexRoleLabel } from "./codex-roles";
 import type { CueReply } from "./cue-webhook";
-import { agendaNames, councilHandoff, roundSteps, phaseDependencies, sharedProofWaiting, type Council } from "./kirio";
+import { agendaNames, councilHandoff, roundSteps, phaseDependencies, pendingProductionRevision, sharedProofWaiting, type Council } from "./kirio";
 export type DiscussionTurn = {
   id: string;
   brief: string;
@@ -48,13 +48,14 @@ export type Step = PlannedAssignment & {
   cueWebhookReply?: CueReply;
   cueWebhookIncoming?: CueReply;
   browserJobId?: string;
+  browserSentAt?: string;
   previousBrowserJobs?: string[];
   browserReply?: {role:"Dot"|"Instinct";direction:"received";body:string;messageId:string;url:string;at:string};
   feedback?: string;
   nativeReply?: string;
   messengerReply?: {id:string;at:string;body:string;channel:"Telegram"|"WhatsApp"};
   pokeDelivery?: "sending" | "accepted" | "uncertain" | "rejected";
-  pokeReplyChannel?: "notion" | "mail";
+  pokeReplyChannel?: "notion" | "mail" | "telegram";
   pokeNotionPageId?: string;
   pokeRequestId?: string;
   pokeReplyHistory?: {requestId:string;started:string;reply:{pageId:string;body:string;at:string;pageEditedAt?:string}}[];
@@ -102,9 +103,12 @@ export function activeSteps(run: ProjectRun): Step[] {
       const research = run.stages.find(s => s.id === round.backgroundWorkStepId && s.role === "Instinct" && s.status !== "done");
       if (research) pending.push(research);
     }
-    // Poke writes its response to shared Notion. Release that request only once peers have committed private ballots.
+    const revision = pendingProductionRevision(run, round);
+    if (revision) pending.push(revision);
+    // Shared Notion replies wait until peers have committed their votes.
     const privateRound = round.agenda.endsWith("Vote") || round.agenda === "roles";
-    return privateRound && pending.some(s => s.role !== "Poke") ? pending.filter(s => s.role !== "Poke") : pending;
+    return privateRound && pending.some(s => s.role !== "Poke")
+      ? pending.filter(s => s.role !== "Poke" || s.pokeReplyChannel === "telegram") : pending;
   }
   const turn = run.turnStack?.find(id=>run.stages.some(step=>step.turnId===id&&step.status!=="done"));
   const eligible = turn ? run.stages.filter(step=>step.turnId===turn) : run.stages;

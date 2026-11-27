@@ -57,14 +57,17 @@ export type Meeting = {
   contestStrategy?: string;
   production?: true;
   backgroundWorkStepId?: string;
+  reviewedRevisionStepId?: string;
 };
 export type Council = {
   production?: true;
+  internalDraft?: true;
   // Existing in-flight requests keep their original wire text across restarts.
   sharedEvidenceAfter?: string;
   archiveProof?: {
     voteId: string; checked: string; complete: boolean;
     matched: number; receipts: number; minutes: number; rounds: number; resultMatched: boolean;
+    legacyUnanswered?: number;
   };
   dependencies?: Partial<Record<ActiveRole, ActiveRole[]>>;
   proposedRevisionDependencies?: Partial<Record<ActiveRole, ActiveRole[]>>;
@@ -120,6 +123,19 @@ export function sealed(run: ProjectRun, step: Step) {
     !round.closed &&
     (isBallot(round.agenda) || round.agenda === "roles")
   );
+}
+export function pendingPokeBallot(run: ProjectRun) {
+  const round = run.council?.rounds.at(-1);
+  if (run.mode !== "connected" || run.paused || run.suspension ||
+      run.council?.state !== "active" || !round || round.closed || round.production || !isBallot(round.agenda)) return;
+  return roundSteps(run, round).find(step => step.role === "Poke" && step.status === "pending" &&
+    !step.started && !step.pokeDelivery && (!step.pokeReplyChannel || step.pokeReplyChannel === "telegram"));
+}
+export function selectPrivatePokeBallot(run: ProjectRun, ready: boolean) {
+  const step = pendingPokeBallot(run);
+  if (!step || ready === (step.pokeReplyChannel === "telegram")) return false;
+  step.pokeReplyChannel = ready ? "telegram" : undefined;
+  return true;
 }
 export function ballot(text = "") {
   const lines = protocolLines(text).split("\n")
@@ -229,6 +245,26 @@ export function evidenceSource(run: ProjectRun, round: Meeting) {
   const rounds = run.council!.rounds;
   return rounds.slice(0, rounds.indexOf(round)).findLast(r => r.closed && r.agenda === target);
 }
+function productionRevisionStep(run: ProjectRun, final: Meeting) {
+  const rounds = run.council?.rounds;
+  const revision = rounds?.slice(0, rounds.indexOf(final)).findLast(r => r.production && r.agenda === "revise" && r.closed);
+  return revision && roundSteps(run, revision).find(s => s.role === "Dot");
+}
+
+export function pendingProductionRevision(run: ProjectRun, final: Meeting) {
+  if (!final.production || final.agenda !== "finalVote" || final.reviewedRevisionStepId || run.contest?.kind !== "entry") return;
+  const step = productionRevisionStep(run, final);
+  if (step?.browserJobId && step.transport === "browser" && !step.quota && step.status !== "done") return step;
+}
+
+function revisedArtifact(step?: Step) {
+  return step?.status === "done" && field(responseText(step),"ARTIFACT") ? step : undefined;
+}
+
+function includedInFinal(final: Meeting, revision: Step) {
+  return (!final.reviewedRevisionStepId || final.reviewedRevisionStepId === revision.id) && final.material.includes(responseText(revision));
+}
+
 export function councilResult(run: ProjectRun) {
   const council = run.council;
   const vote = council?.rounds.findLast(r => r.agenda === "finalVote" && r.closed && r.locked);
@@ -238,10 +274,9 @@ export function councilResult(run: ProjectRun) {
   const steps = roundSteps(run, revision);
   const decisions = roundSteps(run, vote);
   if (vote.production) {
-    const revisionRound = council.rounds.slice(0,council.rounds.indexOf(vote)).findLast(r => r.production && r.agenda === "revise" && r.closed);
-    const revised = revisionRound && roundSteps(run,revisionRound).find(s => s.role === "Dot" && s.status === "done" && field(responseText(s),"ARTIFACT"));
+    const revised = revisedArtifact(productionRevisionStep(run, vote));
     const artifacts = steps.filter(s => s.status === "done" && field(responseText(s), "ARTIFACT"))
-      .map(s => s.role === "Dot" && revised ? revised : s);
+      .map(s => s.role === "Dot" && revised && includedInFinal(vote, revised) ? revised : s);
     if (!artifacts.some(s => s.role === "Dot") || decisions.length !== 2 ||
         !["Cue", "Pickle"].every(role => decisions.some(s => s.role === role && s.status === "done" && ballot(responseText(s)) === "YES"))) return;
     return {
@@ -279,11 +314,23 @@ export function councilHandoff(run: ProjectRun, step: Step) {
     if (decision) material = ["확정된 본인 역할", own("roles"), "확정된 본인 계획", own("plans"),
       "계획 결정 " + decision.id + " · " + decision.outcome, c.code?.result].filter(Boolean).join("\n");
   }
+  if (c.internalDraft && ["plans", "work"].includes(round.agenda)) {
+    const past = c.rounds.filter(r => r.production && (r.agenda === "plans" || r.agenda === "work"));
+    const saved = past.flatMap(r => roundSteps(run, r))
+      .filter(s => s.role === step.role && s.status === "done" && s.result)
+      .map(s => responseText(s).slice(0, 2200));
+    if (saved.length) material += "\n\n이미 받은 본인 결과 · 지금 안건에 맞게 활용하세요.\n" + saved.join("\n\n");
+  }
   return [
     ...(step.messageVersion === 2 ? [
       "AUTOSS · " + step.role + " · " + agendaNames[round.agenda],
       "사용자 공동 목표\n" + run.brief,
       "이번 할 일\n" + (round.production ? step.work : instructions[round.agenda]),
+      c.internalDraft ? [
+        "공동 작업 범위 · 기존 공모전 아이디어의 내부 검토용 초안을 완성합니다. 역할과 업무는 각자 제안하고 여섯 서비스가 표결합니다.",
+        "실제 접수·서명·본인인증·외부 연락은 진행하지 않습니다. AI 작성 허용과 자격 등 접수 조건의 미확인은 별도로 기록하세요. 접수 조건과 내부 초안의 완료 여부를 독립적으로 판단하세요.",
+        ...(round.agenda === "finalVote" ? ["VERIFIED: 뒤에 실제 산출물의 확인한 부분과 그 근거를 한 줄 이상 쓰세요. 투표 범위는 내부 검토용 초안의 완성입니다."] : []),
+      ].join("\n") : "",
       round.contestStrategy && !isBallot(round.agenda) ? round.contestStrategy : "",
       round.production ? "Hub가 다른 담당자에게 공유합니다. 같은 조사를 반복하거나 내부 착수 승인 투표를 요청하지 마세요." :
         "여섯 서비스는 각각 한 표를 냅니다. 본인이 확인한 근거로 독립적으로 답해 주세요.",
@@ -368,7 +415,8 @@ export function openMeeting(
     agenda,
     attempt,
     ...(c.production ? {production: true as const} : {}),
-    ...(run.contest?.kind === "entry" ? {contestStrategy:
+    ...(run.contest?.kind === "entry" && c.internalDraft ? {contestStrategy: run.contest.research} :
+      run.contest?.kind === "entry" ? {contestStrategy:
       "Instinct는 공식 요강·공개 역대 수상작 비교, Vooy는 심사 기준별 근거와 검증, Poke는 자료·접수 체크리스트, Dot은 제작·발표·시연을 우선합니다. Cue는 핵심 범위 결정, Pickle은 최종 검수·접수에 집중하고 반복 조사와 정리를 맡기지 마세요. Kaggle 입상 사례처럼 기준안을 먼저 정하고, 독립 검증에서 개선이 확인된 안만 채택하세요. 사실·추정·미확인을 구분하고 공식 기준별로 검증 가능한 근거를 준비하세요." +
       (run.contest.research ? "\n" + run.contest.research : "")
     } : {}),
@@ -418,7 +466,7 @@ function productionTask(agenda: Agenda, role: ActiveRole) {
 
 export function startContestProduction(run: ProjectRun, now = Date.now()) {
   const c = run.council;
-  if (run.contest?.kind !== "entry" || !c || c.production || run.paused || run.suspension ||
+  if (run.contest?.kind !== "entry" || !c || c.production || c.internalDraft || run.paused || run.suspension ||
       !run.contest.deadline || Date.parse(run.contest.deadline) <= now ||
       (c.rounds.length > 0 && (c.state !== "hold" || c.rounds.some(r => r.agenda === "work" || r.agenda === "finalVote")))) return false;
   const saved = c.rounds.slice(-2).flatMap(r => roundSteps(run, r).filter(s => s.status === "done" && s.result)
@@ -428,13 +476,50 @@ export function startContestProduction(run: ProjectRun, now = Date.now()) {
   return true;
 }
 
+export function canResumeContestCouncil(run: ProjectRun, now = Date.now()) {
+  const council = run.council;
+  const proposals = council?.rounds.findLast(round => round.agenda === "roles" && round.closed);
+  const steps = proposals ? roundSteps(run, proposals) : [];
+  return transportHeldContestRound(run, now)?.production === true &&
+    council?.production === true && !council.internalDraft && !!proposals &&
+    !council.rounds.some(round => round.agenda === "finalVote" || (round.agenda === "roleVote" && round.locked)) &&
+    members.every(role => steps.some(step => step.role === role && step.status === "done" &&
+      !!field(responseText(step), "ARTIFACT")));
+}
+
+export function resumeContestCouncil(run: ProjectRun, now = Date.now()) {
+  if (run.council?.internalDraft) return;
+  if (!canResumeContestCouncil(run, now)) throw Error("여섯 역할 제안이 보관된 보류 공모전만 이 방식으로 재개할 수 있습니다.");
+  const council = run.council!;
+  const proposals = council.rounds.findLast(round => round.agenda === "roles" && round.closed)!;
+  const previous = council.rounds.at(-1)!;
+  previous.closed = new Date(now).toISOString();
+  previous.outcome = "기존 제작 회신을 보존하고 여섯 서비스의 역할 배정 표결로 재개";
+  delete council.production;
+  council.internalDraft = true;
+  council.sharedEvidenceAfter = proposals.id;
+  // This resume action is limited to preparing and reviewing the internal draft.
+  council.allowCode = false;
+  openMeeting(run, "roleVote",
+    roundSteps(run, proposals).map(step => step.role + " · " + field(responseText(step), "ARTIFACT")).join("\n"),
+    1, undefined, now);
+}
+
 function advanceContestProduction(run: ProjectRun, round: Meeting, steps: Step[], now: number) {
   const c = run.council!;
   const done = steps.filter(step => step.status === "done" && step.result?.trim());
+  const submissionDeadline = Date.parse(run.contest?.deadline ?? "") || Infinity;
+  const replyTime = 12 * 60_000;
+  const revision = round.agenda === "revise" ? steps.find(s => s.role === "Dot") : undefined;
+  if (now >= round.deadline && revision && revision.status !== "done" && revision.status !== "attention" && !revision.quota) {
+    const sentAt = Date.parse(revision.browserSentAt ?? "");
+    const limit = Math.min(submissionDeadline, Date.parse(round.opened) + replyTime * 2);
+    const until = Math.min(limit, Number.isFinite(sentAt) && sentAt <= now ? sentAt + replyTime : limit);
+    if (until > now) { round.deadline = until; return true; }
+  }
   const missingResearch = round.agenda === "work" && steps.find(s => s.role === "Instinct" && !done.includes(s));
   const canReviewNow = !!missingResearch && (["Dot", "Vooy", "Poke"] as const).every(role =>
     done.some(s => s.role === role && field(responseText(s), "ARTIFACT")));
-  if (done.length !== steps.length && now < round.deadline && !canReviewNow) return false;
   const close = (outcome: string) => {
     round.closed = new Date(now).toISOString();
     round.outcome = outcome;
@@ -444,6 +529,20 @@ function advanceContestProduction(run: ProjectRun, round: Meeting, steps: Step[]
     c.reason = reason;
     return true;
   };
+  if (round.agenda === "finalVote") {
+    const late = revisedArtifact(productionRevisionStep(run, round));
+    if (late && !includedInFinal(round, late) && now < submissionDeadline) {
+      close("Dot 수정본 수신 · 기존 판본의 검수를 닫고 수정본을 검수");
+      openMeeting(run, "finalVote", [round.material, "이번 검수 대상 · Dot의 최신 수정본", responseText(late)].join("\n\n"), round.attempt + 1, undefined, now);
+      c.rounds.at(-1)!.reviewedRevisionStepId = late.id;
+      return true;
+    }
+    const pending = pendingProductionRevision(run, round);
+    const sentAt = Date.parse(pending?.browserSentAt ?? "");
+    if (pending && pending.status !== "attention" && Number.isFinite(sentAt) &&
+      now < Math.min(round.deadline, submissionDeadline, sentAt + replyTime)) return false;
+  }
+  if (done.length !== steps.length && now < round.deadline && !canReviewNow) return false;
   const material = done.map(s => s.role + " · " + responseText(s)).join("\n");
   const research = round.backgroundWorkStepId ? run.stages.find(s => s.id === round.backgroundWorkStepId) : undefined;
   const lateResearch = research?.status === "done" && research.result?.trim()
@@ -467,10 +566,11 @@ function advanceContestProduction(run: ProjectRun, round: Meeting, steps: Step[]
     return true;
   }
   if (round.agenda === "revise") {
-    const revised = done.some(s => s.role === "Dot" && field(responseText(s),"ARTIFACT"));
+    const revised = revisedArtifact(revision);
     close(revised ? "Dot 수정본 수집 · 제출 요건 최종 검수" : "수정본 미수신 · 원안과 열린 검토 항목 최종 확인");
     const researchStatus = lateResearch || (research ? "Instinct의 심사 근거 회신 대기 중 · 공식 요강과 미확인 항목을 최종 검수에서 직접 대조하세요." : "");
     openMeeting(run, "finalVote", [round.material, "Dot의 검토 반영 답변", material || "회신 없음", researchStatus].filter(Boolean).join("\n"), 1, undefined, now);
+    if (revised) c.rounds.at(-1)!.reviewedRevisionStepId = revised.id;
     return true;
   }
   if (done.length !== steps.length) return hold(transportTimeout);
@@ -602,19 +702,56 @@ export function applySharedNotionProof(run: ProjectRun, round: Meeting, report: 
   return true;
 }
 
-export function recoverContestRound(run: ProjectRun, now = Date.now()) {
+export function transportHeldContestRound(run: ProjectRun, now: number) {
   const council = run.council;
   const round = council?.rounds.at(-1);
+  const deadline = Date.parse(run.contest?.deadline ?? "");
   if (run.contest?.kind !== "entry" || run.paused || run.suspension ||
       council?.state !== "hold" || council.reason !== transportTimeout || !round ||
-      round.closed || round.transportGraceUsed || Date.parse(run.contest.deadline || "") <= now ||
-      !run.contest.deadline) return false;
+      round.closed || !Number.isFinite(deadline) || deadline <= now) return;
+  return round;
+}
+
+export function advanceTransportHeldContest(run: ProjectRun, now: number) {
+  const round = transportHeldContestRound(run, now);
+  if (!round) return false;
+  const steps = roundSteps(run, round);
+  const council = run.council!;
+  const poke = steps.find(step => step.role === "Poke");
+  if (council.internalDraft && isBallot(round.agenda) && hasSharedNotionProof(round.notionEvidence) &&
+      poke?.status === "pending" && !poke.started && !poke.pokeDelivery && steps.length === members.length &&
+      members.filter(role => role !== "Poke").every(role =>
+        steps.some(step => step.role === role && step.status === "done" && step.result?.trim()))) {
+    extendMeeting(run, now);
+    round.deadline = Math.min(round.deadline, Date.parse(run.contest!.deadline!));
+    (run.events ??= []).push({at:new Date(now).toISOString(),text:"지연 회신을 기존 비공개 표결에 반영했습니다. 남은 Poke 요청을 전달합니다."});
+    return true;
+  }
+  const ready = round.production && round.agenda === "work"
+    ? steps.some(step => step.role === "Dot" && step.status === "done" &&
+      step.result?.trim() && field(responseText(step), "ARTIFACT"))
+    : steps.length > 0 && steps.every(step => step.status === "done" && step.result?.trim());
+  if (!ready) return false;
+  council.state = "active";
+  delete council.reason;
+  if (advanceCouncil(run, now)) {
+    (run.events ??= []).push({at:new Date(now).toISOString(),text:"보류 중 도착한 완료 회신을 기존 요청에 반영했습니다."});
+    return true;
+  }
+  council.state = "hold";
+  council.reason = transportTimeout;
+  return false;
+}
+
+export function recoverContestRound(run: ProjectRun, now = Date.now()) {
+  const round = transportHeldContestRound(run, now);
+  if (!round || round.transportGraceUsed) return false;
   const unfinished = roundSteps(run, round).filter(step => step.status !== "done");
   if (!unfinished.some(step => step.status === "waiting" && step.started) ||
       unfinished.some(step => step.quota || step.status === "attention")) return false;
 
   extendMeeting(run, now);
-  round.deadline = Math.min(Date.parse(run.contest.deadline), Math.max(round.deadline, now + 60 * 60_000));
+  round.deadline = Math.min(Date.parse(run.contest!.deadline!), Math.max(round.deadline, now + 60 * 60_000));
   round.transportGraceUsed = true;
   (run.events ??= []).push({at:new Date(now).toISOString(),text:"회신 지연으로 보류된 공모 회차를 같은 요청 번호로 재개했습니다."});
   return true;
@@ -888,6 +1025,8 @@ export function advanceCouncil(run: ProjectRun, now = Date.now()): boolean {
   if (isBallot(a)) {
     const count = countBallots(steps);
     if (!count) return repeat("표 형식 확인 필요");
+    if (a === "finalVote" && c.internalDraft && steps.some(s => !field(responseText(s), "VERIFIED")))
+      return repeat("최종 표결에 산출물 대조 근거 필요");
     if (count.yes < 4) return repeat(count.label + " · 재검토");
     close(count.label, true);
   } else close("여섯 회신 수집");
