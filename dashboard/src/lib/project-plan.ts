@@ -63,6 +63,7 @@ export type Step = PlannedAssignment & {
   notionReply?: {pageId:string;body:string;at:string;pageEditedAt?:string};
   quota?: boolean;
   threadId?: string;
+  mailReplyThreadId?: string;
   detail?: string;
   nextCheck?: number;
   started?: string;

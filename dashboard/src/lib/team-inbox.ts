@@ -20,10 +20,13 @@ export function deliveries(dir: string): Delivery[] {
 export function sealedMail(dir: string) {
   const steps = readRuns(dir).flatMap(run => run.stages.filter(step => step.instinctMailFallback && sealed(run, step)));
   const ids = new Set(steps.map(step => step.id));
-  const threads = new Set([...steps.map(step => step.threadId),
+  const threads = new Set([...steps.flatMap(step => [step.threadId, step.mailReplyThreadId]),
     ...deliveries(dir).filter(delivery => ids.has(delivery.id)).map(delivery => delivery.threadId)].filter(Boolean));
-  const hidden = (mail: Pick<TeamMail, "subject" | "threadId">) => threads.has(mail.threadId) ||
-    steps.some(step => mail.subject.includes(step.id));
+  const matchesRequest = (mail: Pick<TeamMail, "subject"> & Partial<Pick<TeamMail, "snippet">>) =>
+    steps.some(step => mail.subject.includes(step.id) || mail.snippet?.includes(step.id));
+  for (const mail of readTeamFeed(dir).mail) if (mail.threadId && matchesRequest(mail)) threads.add(mail.threadId);
+  const hidden = (mail: Pick<TeamMail, "subject" | "threadId"> & Partial<Pick<TeamMail, "snippet">>) =>
+    threads.has(mail.threadId) || matchesRequest(mail);
   return { ids, threads, hidden };
 }
 function save(dir: string, delivery: Delivery) {
@@ -116,6 +119,9 @@ export function knownThread(dir: string, id: string) {
 export async function readMailThread(dir: string, id: string) {
   if (!TEAM_GMAIL) throw new Error("이 장치의 팀 Gmail 계정을 설정하세요.");
   if (!knownThread(dir, id)) throw new Error("이 팀의 메일 대화에서 선택해 주세요.");
+  return readGmailThread(id);
+}
+async function readGmailThread(id: string) {
   const value = await callConnectedApp<{messages:{id:string;label_ids:string[];internal_date:string;snippet:string;payload:GmailPart}[]}>("gmail.read_email_thread", { thread_id: id, max_messages: 100 });
   return value.messages.map(m => {
     const body = gmailBody(m.payload);
@@ -125,6 +131,22 @@ export async function readMailThread(dir: string, id: string) {
       body: (body ?? m.snippet ?? "").slice(0, 50_000), bodyAvailable: body !== undefined };
   });
 }
+export async function readDetachedInstinctMail(delivery: Delivery) {
+  if (!INSTINCT_EMAIL || delivery.role !== "Instinct" || delivery.state !== "sent" ||
+      delivery.recipient !== INSTINCT_EMAIL || !delivery.messageId || !delivery.threadId ||
+      !/^[a-f\d-]{36}$/i.test(delivery.id)) return [];
+  const { emails } = await callConnectedApp<{emails:MailRow[]}>("gmail.search_emails", {
+    query: `from:${INSTINCT_EMAIL} "${delivery.id}"`, max_results: 8,
+  });
+  const threads = [...new Set((emails ?? []).filter(row =>
+    emailAddress(row.from_ || "") === INSTINCT_EMAIL && !row.labels?.includes("SENT") &&
+    row.thread_id !== delivery.threadId && /^[a-f\d]{16,32}$/i.test(row.thread_id) &&
+    (Number(row.email_ts) || Date.parse(row.email_ts)) > Date.parse(delivery.at),
+  ).map(row => row.thread_id))];
+  const resolved = await Promise.allSettled(threads.map(async threadId => ({ threadId, messages: await readGmailThread(threadId) })));
+  return resolved.flatMap(row => row.status === "fulfilled" ? [row.value] : []);
+}
+
 export async function deliver(dir: string, id: string, role: AgentKey, body: string, topic: string, threadId?: string, maySend?: () => boolean) {
   const prior = deliveries(dir).find(d => d.id === id);
   if (prior && prior.state !== "failed") return prior;

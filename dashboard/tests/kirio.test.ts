@@ -561,6 +561,9 @@ test("verified role proposals go to a new private ballot with their original aut
   assert.ok(roundSteps(run, vote).every(step => step.status === "pending"));
   assert.equal(ballot("- **VOTE:** NO"), "NO");
   assert.equal(ballot("VOTE: YES — 여섯 역할이 서로 보완됩니다."), "YES");
+  assert.equal(ballot("VOTE: YES 역할이 서로 보완되어 찬성합니다."), "YES");
+  assert.equal(ballot("VOTE: YES 근거가 부족해 반대합니다."), undefined);
+  assert.equal(ballot("VOTE: YES 근거는 충분하지만 NO입니다."), undefined);
   assert.equal(ballot("VOTE: NO — 현재 근거가 부족합니다."), "NO");
   assert.equal(ballot("VOTE: YES — or NO"), undefined);
   assert.equal(ballot("VOTE: YES\n- **VOTE:** NO"), undefined);

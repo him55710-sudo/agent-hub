@@ -142,13 +142,17 @@ export function ballot(text = "") {
     .map(line => line.replace(/^ARTIFACT\s*:\s*(?=VOTE\s*:)/i, ""))
     .filter(line => /^VOTE\s*:/i.test(line));
   if (lines.length !== 1) return;
-  const match = /^VOTE\s*:\s*(YES|NO|ABSTAIN)(?:\s*\(\s*(찬성|반대|기권)\s*\))?(?:(?:\s+[—–-]\s+|[.!。]\s+)(.+))?$/i.exec(lines[0]);
+  const match = /^VOTE\s*:\s*(YES|NO|ABSTAIN)(?:\s*\(\s*(찬성|반대|기권)\s*\))?(?:(?:\s+[—–-]\s+|[.!。]\s+|\s+(?=[가-힣]))(.+))?$/i.exec(lines[0]);
   if (!match) return;
   const choice = match[1].toUpperCase() as "YES" | "NO" | "ABSTAIN";
   const translation = { YES: "찬성", NO: "반대", ABSTAIN: "기권" }[choice];
   const reason = match[3]?.replace(/(?:이전|직전|지난 회차의)(?:\s+두)?\s+(?:YES|NO|ABSTAIN)(?=\s+(?:사유|이유))/gi, "");
   if ((match[2] && match[2] !== translation) ||
       (reason && /\b(?:YES|NO|ABSTAIN|VOTE)\b/i.test(reason))) return;
+  // A plain Korean reason can follow the explicit ballot. An opposing choice
+  // in that undelimited reason must still go back for independent clarification.
+  const plainReason = reason && /^VOTE\s*:\s*(?:YES|NO|ABSTAIN)(?:\s*\(\s*(?:찬성|반대|기권)\s*\))?\s+[가-힣]/i.test(lines[0]);
+  if (plainReason && [...reason.matchAll(/(?:^|[^가-힣])(찬성|반대|기권)/g)].some((label) => label[1] !== translation)) return;
   return choice;
 }
 function protocolLines(text: string) {

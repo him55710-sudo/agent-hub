@@ -34,3 +34,11 @@ export function projectMailReply(
   }
   return { sawReply, result: undefined };
 }
+
+export function detachedMailReply(step: Step, recipient: string,
+  threads: { threadId: string; messages: ThreadMessage[] }[]) {
+  return threads.flatMap(thread => {
+    const reply = projectMailReply(thread.messages, step, recipient);
+    return reply.result && reply.at ? [{ ...thread, reply }] : [];
+  }).sort((left, right) => Date.parse(left.reply.at!) - Date.parse(right.reply.at!))[0];
+}

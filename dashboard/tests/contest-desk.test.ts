@@ -7,12 +7,13 @@ import {nextNoon,contestTick,contestCanStart,contestDeadline,contestDispatchRank
 import {submissionReceipt} from "../src/lib/contest-status";
 import {writeTeamJson} from "../src/lib/team-feed";
 import {readRuns} from "../src/lib/project-store";
-import {reconcileHeldContestReceipts,resumeHeldInstinctVote} from "../src/lib/project-engine";
+import {canCarryInstinctMail,reconcileHeldContestReceipts,resumeHeldInstinctVote} from "../src/lib/project-engine";
 import {advanceCouncil,councilHandoff,councilResult,members,openMeeting,recoverContestRound,startContestProduction,transportTimeout} from "../src/lib/kirio";
 import {activeSteps,type ProjectRun,type Step} from "../src/lib/project-plan";
 import type {ActiveRole} from "../src/lib/operating-guide";
 import type {BrowserJob} from "../src/lib/browser-bridge";
 import {usesBrowserProjectStep} from "../src/lib/project-browser";
+import {detachedMailReply} from "../src/lib/project-mail";
 import {sealedMail} from "../src/lib/team-inbox";
 import {INSTINCT_EMAIL} from "../src/lib/team-channels";
 import {activityArchiveContent, collectActivity} from "../src/lib/agent-activity";
@@ -80,7 +81,7 @@ test("only the confirmed pending Instinct request can switch an open private bal
  const dir=mkdtempSync(join(tmpdir(),"held-contest-"));
  try {
   const r=run("contest",members,{kind:"entry",key:"contest",deadline:example.deadline});
-  const c=r.council={track:"contest",state:"active",rounds:[],continuous:false,allowCode:false};
+  const c:NonNullable<ProjectRun["council"]>=r.council={track:"contest",state:"active",rounds:[],continuous:false,allowCode:false};
   openMeeting(r,"roles","",1,undefined,+noon);
   const anchor=r.council.rounds[0];
   anchor.closed=noon.toISOString();r.council.sharedEvidenceAfter=anchor.id;
@@ -105,12 +106,23 @@ test("only the confirmed pending Instinct request can switch an open private bal
   assert.equal(resumeHeldInstinctVote(r,[job],now),false);
   const sentAt=new Date(now).toISOString(), replyAt=new Date(now+3000).toISOString();
   const incoming=`[FROM:Instinct]\nAH-DONE ${missed.id} Instinct\nVOTE: YES\nAH-END`;
-  Object.assign(missed,{started:sentAt,finished:replyAt,threadId:"mail-thread",result:"VOTE: YES",status:"done",replies:[{id:"response",at:replyAt,from:INSTINCT_EMAIL,sent:false,body:incoming}]});
+  const direct={id:"response",at:replyAt,from:INSTINCT_EMAIL,sent:false,body:incoming,bodyAvailable:true};
+  missed.started=sentAt;
+  const detached=detachedMailReply(missed,INSTINCT_EMAIL,[
+   {threadId:"wrong-sender",messages:[{...direct,from:"other@example.test"}]},
+   {threadId:"wrong-request",messages:[{...direct,body:incoming.replace(missed.id,"different-request")}]},
+   {threadId:"old-reply",messages:[{...direct,at:noon.toISOString()}]},
+   {threadId:"actual-detached-thread",messages:[direct]},
+  ]);
+  assert.equal(detached?.threadId,"actual-detached-thread");
+  Object.assign(missed,{finished:replyAt,threadId:"mail-thread",mailReplyThreadId:detached?.threadId,result:detached?.reply.result,status:"done",replies:[direct]});
   writeTeamJson(dir,"mail-deliveries.json",[{id:missed.id,role:"Instinct",state:"sent",recipient:INSTINCT_EMAIL,threadId:missed.threadId,messageId:"message",body:job.body,at:sentAt}]);
   writeTeamJson(dir,"projects.json",[r]);
   const reported=collectActivity(dir);
   assert.ok(!reported.some(row=>row.stepId===missed.id));
   assert.equal(sealedMail(dir).hidden({subject:"direct reply",threadId:missed.threadId}),true);
+  assert.equal(sealedMail(dir).hidden({subject:"alternate reply",threadId:missed.mailReplyThreadId}),true);
+  assert.equal(sealedMail(dir).hidden({subject:"unknown thread",snippet:incoming}),true);
   assert.equal(sealedMail(dir).hidden({subject:"original request "+missed.id}),true);
   assert.ok(advanceCouncil(r,now+3000));
   assert.equal(round.locked,true);
@@ -122,6 +134,11 @@ test("only the confirmed pending Instinct request can switch an open private bal
   assert.equal(missed.result,"VOTE: YES");
   assert.equal(activityReplyProof(activityArchiveContent(rows[0]),r,missed,missed.result!,rows)?.id,rows[0].id);
   assert.equal(sealedMail(dir).hidden({subject:"direct reply",threadId:missed.threadId}),false);
+  const next=r.stages.find(step=>step.roundId===c.rounds.at(-1)?.id && step.role==="Instinct")!;
+  assert.equal(canCarryInstinctMail(r,next),true);
+  r.paused=true;assert.equal(canCarryInstinctMail(r,next),false);r.paused=false;
+  missed.replies![0].from="other@example.test";
+  assert.equal(canCarryInstinctMail(r,next),false);
  } finally {rmSync(dir,{force:true,recursive:true});}
 });
 

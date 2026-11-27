@@ -24,6 +24,7 @@ import {
   deliveries,
   deferredMail,
   findPokeReply,
+  readDetachedInstinctMail,
   readMailThread,
   syncMailbox,
 } from "./team-inbox";
@@ -31,7 +32,7 @@ import { discussionPlan, telegramDiscussionPlan, selectParticipants, quotaNotice
 import type { ActiveRole } from "./operating-guide";
 import { emailAddress, teamMailRoute, INSTINCT_EMAIL, TEAM_GMAIL } from "./team-channels";
 import { pokeReady, sendPokeMessage } from "./poke";
-import { projectMailReply } from "./project-mail";
+import { detachedMailReply, projectMailReply } from "./project-mail";
 import {
   activeSteps,
   makeHandoff,
@@ -48,7 +49,7 @@ import { messengerEntries,startMessengerSync } from "./messenger-replies";
 import { projectMessengerReply } from "./project-messenger";
 import {getConfig} from "./env";
 import {pokeReplyChannel,readPokeNotionReply,pokeNotionInstructions,pokeClarification} from "./poke-notion";
-import {startBrowserBridge,browserConfig,browserJobs,egoDraftMismatch,browserPhaseMismatch,egoExistingDraft,egoDraftCleared,type BrowserJob} from "./browser-bridge";
+import {startBrowserBridge,browserConfig,browserJobs,browserStatus,egoDraftMismatch,browserPhaseMismatch,egoExistingDraft,egoDraftCleared,type BrowserJob} from "./browser-bridge";
 import {usesBrowserProjectStep,browserProjectStep,browserReplyPatch} from "./project-browser";
 import {egoPokePrivateReady,startEgoBridge} from "./ego-bridge";
 import {cueWebhookSelected,startCueWebhookBridge,cueWebhookJobs} from "./cue-webhook";
@@ -141,7 +142,7 @@ function instinctBrowserJob(run: ProjectRun, step: Step, jobs: BrowserJob[]) {
 export function resumeHeldInstinctVote(run: ProjectRun, jobs: BrowserJob[], now: number) {
   const round = transportHeldContestRound(run, now);
   const council = run.council;
-  if (!round || !council || round.production || !isBallot(round.agenda) ||
+  if (run.mode !== "connected" || !round || !council || round.production || !isBallot(round.agenda) ||
       !sharesNotionEvidence(council, round) || !round.notionEvidence || !allNotionBodiesMatch(round.notionEvidence)) return false;
   const steps = roundSteps(run, round);
   const waiting = steps.filter(step => step.status !== "done");
@@ -160,6 +161,18 @@ export function resumeHeldInstinctVote(run: ProjectRun, jobs: BrowserJob[], now:
   (run.events ??= []).push({at:new Date(now).toISOString(),stepId:step.id,role:step.role,text:step.detail});
   return true;
 }
+export function canCarryInstinctMail(run: ProjectRun, step: Step) {
+  if (!INSTINCT_EMAIL || !TEAM_GMAIL || run.mode !== "connected" || run.paused || run.suspension ||
+      run.council?.state !== "active" || !step.roundId || step.roundId !== run.council.rounds.at(-1)?.id ||
+      step.role !== "Instinct" || step.status !== "pending" || step.started || step.instinctMailFallback || step.browserJobId) return false;
+  return run.stages.some(previous => {
+    if (previous.role !== "Instinct" || previous.status !== "done" || !previous.instinctMailFallback ||
+        !previous.threadId || previous.browserReply || previous.messengerReply || !previous.result || !previous.replies?.length) return false;
+    const actual = projectMailReply(previous.replies.map(reply => ({ ...reply, bodyAvailable: true })), previous, INSTINCT_EMAIL);
+    return actual.result === previous.result;
+  });
+}
+
 export function createRun(
   dir: string,
   id: string,
@@ -702,7 +715,7 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
       "(검토한 결과와 근거)",
       "AH-END",
     ].join("\n");
-    if (s.instinctMailFallback && !browser) throw Error("원래 Instinct 요청을 확인할 수 없습니다.");
+    if (s.instinctMailFallback && s.browserJobId && !browser) throw Error("원래 Instinct 요청을 확인할 수 없습니다.");
     const body = delivery?.body ?? (browser ? [
       "WhatsApp 전송이 지연된 기존 비공개 요청의 대체 전달입니다. 두 경로에 같은 번호가 표시되더라도 이 안건에는 한 번만 투표합니다. 이미 답했다면 기존 판단 그대로 회신해 주세요.",
       browser.body,
@@ -715,12 +728,13 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
       body,
       run.title + " · " + s.role + " 인계",
       undefined,
-      browser ? () => {
+      s.instinctMailFallback ? () => {
         const current = readRuns(dir).find(item => item.id === run.id);
         const step = current?.stages.find(item => item.id === s.id);
         if (!current || current.paused || current.suspension || current.council?.state !== "active" ||
             current.council.rounds.at(-1)?.id !== s.roundId || !step?.instinctMailFallback || step.status === "done" ||
             contestDeadline(current.contest) <= Date.now() || browserConfig(dir).paused) return false;
+        if (!step.browserJobId) return canCarryInstinctMail(current,{ ...step, status:"pending", instinctMailFallback:false });
         const job = instinctBrowserJob(current, step, browserJobs(dir));
         return !!job?.providerPending && !job.outgoing && !job.reply;
       } : undefined,
@@ -760,7 +774,11 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
   const recipient = emailAddress(
     delivery?.recipient || teamMailRoute(s.role).recipient,
   );
-  const records = messages.filter((m) => m.bodyAvailable);
+  const sameThread = projectMailReply(messages, s, recipient, delivery?.messageId);
+  const detached = !sameThread.result && s.instinctMailFallback && delivery
+    ? detachedMailReply(s, recipient, await readDetachedInstinctMail(delivery).catch(() => []))
+    : undefined;
+  const records = [...messages, ...(detached?.messages ?? [])].filter((m) => m.bodyAvailable);
   const indexed = new Map((s.replies || []).map((m) => [m.id, m]));
   for (const m of records)
     indexed.set(m.id, {
@@ -771,17 +789,17 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
       body: m.body,
     });
   const replies = Array.from(indexed.values());
-  const reply = projectMailReply(messages, s, recipient, delivery?.messageId);
+  const reply = detached?.reply ?? sameThread;
   if (reply.result) {
     updateStep(dir, run.id, s.id, {
       replies,
+      mailReplyThreadId: detached?.threadId,
       quota: false,
       result: reply.result,
       status: "done",
       finished: reply.at,
-      detail: reply.shared
-        ? "팀 공유 계정의 완료 회신 확인"
-        : "Gmail 완료 회신 확인",
+      detail: detached ? "Instinct의 별도 Gmail 스레드에서 같은 요청 번호 완료 회신 확인"
+        : reply.shared ? "팀 공유 계정의 완료 회신 확인" : "Gmail 완료 회신 확인",
     });
     return;
   }
@@ -1035,6 +1053,13 @@ export function startProjectEngine(dir: string) {
         busy.add(s.id);
         void (async () => {
           try {
+            if (canCarryInstinctMail(run,s)) {
+              const status = browserStatus(dir);
+              if (!status.paused && (!status.connected || !status.roles.Instinct?.ready)) {
+                updateStep(dir,run.id,s.id,{instinctMailFallback:true});
+                s.instinctMailFallback = true;
+              }
+            }
             if (run.mode === "codex") localStep(dir, run, i);
             else if (usesCueWebhookStep(run,s))updateStep(dir,run.id,s.id,cueWebhookProjectStep(dir,run,i));
             else if(usesBrowserProjectStep(dir,run,s))updateStep(dir,run.id,s.id,browserProjectStep(dir,run,i));
