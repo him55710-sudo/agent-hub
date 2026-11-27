@@ -31,7 +31,7 @@ test("only an enabled project with an approved code proposal starts a Codex hand
     assert.equal(activeSteps(run).length,allowCode?0:6);
   }
 });
-function make(agenda: Agenda = "roles") {
+function make(agenda: Agenda = "roles", dependencies?: NonNullable<ProjectRun["council"]>["dependencies"]) {
   const run: ProjectRun = {
     id: crypto.randomUUID(),
     title: "test",
@@ -48,6 +48,7 @@ function make(agenda: Agenda = "roles") {
       continuous: false,
       allowCode: false,
       track: "operations",
+      dependencies,
     },
   };
   openMeeting(run, agenda);
@@ -237,8 +238,7 @@ test("unapproved plan changes reach independent voting without treating approval
   assert.notEqual(c.rounds.at(-1)!.agenda,"work");
 });
 test("revision handoff respects approved peer dependencies and supplies actual current results",()=>{
-  const run=make("revise"),c=run.council!;
-  c.dependencies={Pickle:["Cue"],Poke:["Pickle"]};
+  const run=make("revise",{Pickle:["Cue"],Poke:["Pickle"]}),c=run.council!;
   const round=c.rounds.at(-1)!,steps=roundSteps(run,round);
   assert.ok(!activeSteps(run).some(s=>s.role==="Pickle"||s.role==="Poke"));
   Object.assign(steps.find(s=>s.role==="Cue")!,{status:"done",result:"ARTIFACT: exact updated draft"});
@@ -367,8 +367,7 @@ test("an explicit empty risk is distinct from a minority objection on a second l
   }
 });
 test("an agent waits for its promised prerequisite and receives the real artifact", () => {
-  const run = make("work");
-  run.council!.dependencies = { Dot: ["Vooy"] };
+  const run = make("work", { Dot: ["Vooy"] });
   const dot = run.stages.find((s) => s.role === "Dot")!,
     vooy = run.stages.find((s) => s.role === "Vooy")!;
   assert.ok(!activeSteps(run).includes(dot));

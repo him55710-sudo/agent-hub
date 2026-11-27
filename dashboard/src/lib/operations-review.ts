@@ -7,6 +7,7 @@ import { readRuns } from "./project-store";
 import { readLocalJson } from "./local-json";
 import { writeTeamJson } from "./team-feed";
 import { join } from "node:path";
+import { isHandoffInterruption, reviewHandoffRounds, type HandoffTiming } from "./handoff-review";
 
 const minute = 60_000;
 const windowMs = 28 * 24 * 60 * minute;
@@ -16,7 +17,7 @@ const initial = () => ({ waitMinutes: initialWait, evaluated: 0 });
 
 type Trial = { before: number; candidate: number; baselineLoss: number; candidateLoss: number; holdout: number; accepted: boolean };
 type Policy = ReturnType<typeof initial> & { through?: string; throughAt?: number; trials?: Trial[] };
-type Sample = { role: ActiveRole; runId: string; stepId: string; at: number; duration: number; source: string };
+type Sample = HandoffTiming & { duration: number; interrupted: boolean };
 type Cycle = { sample: Sample[]; policy: Policy; split: number; trial?: Trial };
 type Ledger = Partial<Record<ActiveRole, Policy>>;
 const file = "operations-review.json";
@@ -78,7 +79,7 @@ function actualSamples(runs: ProjectRun[], journal: ActivityEntry[], now: number
   for (const row of journal) {
     if (!row.runId || !row.stepId || row.direction !== "incoming" || row.reference ||
         row.actor !== row.role + " 실제 서비스") continue;
-    const key = `${row.runId}/${row.stepId}/${row.role}`;
+    const key = `${row.runId}/${row.stepId}/${row.role}/${row.jobId || ""}`;
     const previous = receipts.get(key);
     if (!previous || row.at > previous.at) receipts.set(key, row);
   }
@@ -87,17 +88,19 @@ function actualSamples(runs: ProjectRun[], journal: ActivityEntry[], now: number
     if (run.mode !== "connected") continue;
     for (const step of run.stages) {
       if (step.status !== "done" || sealed(run, step) || !step.result || step.result.startsWith("오너가 확인한 인계문")) continue;
-      const receipt = receipts.get(`${run.id}/${step.id}/${step.role}`);
+      const key = `${run.id}/${step.id}/${step.role}/`;
+      const receipt = [step.androidJobId, step.browserJobId, step.cueWebhookJobId, step.pokeRequestId, step.id]
+        .filter(Boolean).map(jobId => receipts.get(key + jobId)).find(Boolean) || receipts.get(key);
       const at = Date.parse(step.finished || "");
       const start = Date.parse(step.started || "");
-      if (!receipt || (receipt.jobId && ![step.androidJobId, step.browserJobId, step.cueWebhookJobId, step.pokeRequestId, step.id].includes(receipt.jobId)) ||
-          !Number.isFinite(at) || !Number.isFinite(start) ||
+      if (!receipt || !Number.isFinite(at) || !Number.isFinite(start) ||
           at <= start || at > now || at < now - windowMs || at - start > 180 * minute) continue;
-      if (run.events?.some(event => {
+      const interrupted = Boolean(run.events?.some(event => {
         const when = Date.parse(event.at);
-        return when >= start && when <= at && /중지|일시정지|복귀/.test(event.text);
-      })) continue;
-      samples.push({ role: step.role, runId: run.id, stepId: step.id, at, duration: (at - start) / minute, source: receipt.channel });
+        return when >= start && when <= at && isHandoffInterruption(event.text);
+      }));
+      samples.push({ role: step.role, runId: run.id, stepId: step.id, at, started: start, duration: (at - start) / minute,
+        source: receipt.channel, interrupted });
     }
   }
   return samples.sort((a, b) => a.at - b.at || a.stepId.localeCompare(b.stepId));
@@ -120,7 +123,7 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
   const active = runs.filter(run => run.mode === "connected").flatMap(run => activeSteps(run).map(step => ({ run, step })));
   const next: Ledger = { ...ledger };
   const roles = members.map(role => {
-    const own = samples.filter(row => row.role === role);
+    const own = samples.filter(row => row.role === role && !row.interrupted);
     const prior = ledger[role] || initial();
     const actor = createActor(reviewMachine, { input: { sample: own, policy: prior, split: validationStart(own, prior) } }).start();
     const policy = actor.getSnapshot().context.policy;
@@ -163,7 +166,7 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
     });
     return blocked.length ? [{ runId: run.id, title: run.title, phase: agendaNames[round.agenda], blocked }] : [];
   });
-  return { report: { timezone, days: 28, roles, inbox, handoffs }, next };
+  return { report: { timezone, days: 28, roles, inbox, handoffs, handoffReview: reviewHandoffRounds(runs, samples) }, next };
 }
 
 export function operationsReview(dir: string, journal: ActivityEntry[], runs = readRuns(dir)) {

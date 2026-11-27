@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { members } from "@/lib/kirio";
+import { agendaNames, members } from "@/lib/kirio";
 import { portrait } from "@/lib/discussion";
 import HostedLinkSettings from "./HostedLinkSettings";
 import type { activitySnapshot, ActivityEntry } from "@/lib/agent-activity";
@@ -230,6 +230,35 @@ export default function ActivityDesk({
               ))}</ul>
             </details>
           ))}
+          {data.review.handoffReview && (
+            <div aria-label="완료 회차 인계 분석">
+              <h4>완료 회차 인계 분석</h4>
+              {data.review.handoffReview.repeated.map(item => (
+                <p className="activity-hint" key={item.role + "/" + item.source}>
+                  {item.role} · {item.source} · 선행 결과 도착 뒤 90초 이상 대기한 회차 {item.rounds}건 · 최대 {item.maxWait}초
+                </p>
+              ))}
+              {data.review.handoffReview.rounds.length === 0 && <p className="activity-hint">완료한 회차의 실제 요청과 회신을 수집 중입니다.</p>}
+              {data.review.handoffReview.rounds.map(phase => (
+                <details key={phase.id}>
+                  <summary>{agendaNames[phase.agenda]} · {stamp(phase.at)} · 대조 {phase.observed}/{phase.assigned}건 · 관측 구간 {phase.span}초</summary>
+                  <p className="activity-hint">{phase.graphVerified ? "당시 확정된 선행 작업을 기준으로 대기 시간을 계산했습니다." : "확정된 인계 순서를 확인할 수 없어, 관측된 요청·회신 시간을 표시합니다."}</p>
+                  {phase.interruptions > 0 && <p className="activity-hint">일시정지·복귀 기록 {phase.interruptions}건 · 회신 시간은 기록된 전체 경과 시간입니다.</p>}
+                  <table>
+                    <thead><tr><th>에이전트</th><th>선행 결과</th><th>준비 후 대기</th><th>요청부터 회신</th></tr></thead>
+                    <tbody>{phase.rows.map(item => (
+                      <tr key={item.stepId}>
+                        <td><a href={`#room/${phase.runId}/${item.stepId}`}>{item.role}</a></td>
+                        <td>{phase.graphVerified ? item.parents.join(", ") || "없음" : "미확인"}</td>
+                        <td>{item.wait === null ? "미확인" : item.wait + "초"}</td>
+                        <td>{item.response}초</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </details>
+              ))}
+            </div>
+          )}
           {data.review.roles.map(agent => {
             const trial = agent.policy.trials?.at(-1);
             const max = Math.max(1, ...agent.hours.map(item => item.requests + item.replies));

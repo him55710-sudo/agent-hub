@@ -47,6 +47,7 @@ export type Meeting = {
   pendingFindings?: Partial<Record<ActiveRole, string>>;
   remedyVote?: boolean;
   revisionDependencies?: Partial<Record<ActiveRole, ActiveRole[]>>;
+  dispatchDependencies?: Partial<Record<ActiveRole, ActiveRole[]>>;
   closed?: string;
   outcome?: string;
   locked?: boolean;
@@ -88,7 +89,8 @@ export const isWorking = (agenda: Agenda) =>
 export const isBallot = (agenda: Agenda) => agenda.endsWith("Vote");
 export const roundSteps = (run: ProjectRun, round: Meeting) =>
   run.stages.filter((s) => s.roundId === round.id);
-export const phaseDependencies=(c:Council,round:Meeting)=>round.agenda==="revise" ? c.revisionDependencies || c.dependencies : c.dependencies;
+export const phaseDependencies=(c:Council,round:Meeting)=>round.dispatchDependencies ??
+  (round.agenda==="revise" ? c.revisionDependencies || c.dependencies : c.dependencies);
 export function recoverPlanVoteWorkflow(run:ProjectRun){
   const c=run.council,round=c?.rounds.at(-1);if(!c||round?.agenda!=="planVote"||round.revisionDependencies)return false;
   const material=(r:Meeting)=>r.notionEvidence?r.material.replace("\n\n"+r.notionEvidence,""):r.material;
@@ -375,6 +377,7 @@ export function openMeeting(
     opened: new Date(now).toISOString(),
     deadline: now + (c.production ? ({plans:15,review:8,revise:12} as Partial<Record<Agenda,number>>)[agenda] ?? minutes(agenda) : minutes(agenda)) * 60000,
   };
+  if (isWorking(agenda)) round.dispatchDependencies = structuredClone(phaseDependencies(c, round) || {});
   c.rounds.push(round);
   c.state = "active";
   delete c.reason;
