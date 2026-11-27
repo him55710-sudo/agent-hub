@@ -261,6 +261,7 @@ export default function ActivityDesk({
           )}
           {data.review.roles.map(agent => {
             const trial = agent.policy.trials?.at(-1);
+            const compared = agent.periods?.filter(period=>period.p90!==null) || [];
             const max = Math.max(1, ...agent.hours.map(item => item.requests + item.replies));
             return (
               <details key={agent.role}>
@@ -273,8 +274,16 @@ export default function ActivityDesk({
                     </div>
                   ))}
                 </div>
-                <p className="activity-hint">{trial ? `최근 검증 ${trial.holdout}건 · ${trial.candidate}분 후보 ${trial.accepted ? "채택" : "기존 기준 유지"}` : "비교에 필요한 회신 표본을 모으는 중입니다."}</p>
+                {agent.followUp && <p className="activity-hint">적용 후 검증 · 새 업무 회신 {agent.followUp.count}/{agent.followUp.required}건</p>}
+                <p className="activity-hint">{!trial ? "비교에 필요한 회신 표본을 모으는 중입니다." :
+                  trial.mode === "after-activation"
+                    ? `적용 후 ${trial.holdout}건 검증 · ${trial.accepted ? `${trial.candidate}분 유지` : `${trial.before}분으로 복원`}`
+                    : `최근 검증 ${trial.holdout}건 · ${trial.candidate}분 후보 ${trial.accepted ? "채택" : "기존 기준 유지"}`}</p>
                 {agent.p90 !== null && <p className="activity-hint">표본의 90%가 {agent.p90}분 이내에 응답했습니다.</p>}
+                {compared.length > 0 && <p className="activity-hint">
+                  요청 시간대별 90% 회신 시간 · {compared.map(period=>
+                    `${period.startHour}~${period.startHour+6}시 ${period.p90}분(${period.count}건)`).join(" · ")}
+                </p>}
               </details>
             );
           })}

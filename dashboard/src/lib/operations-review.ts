@@ -13,19 +13,22 @@ const minute = 60_000;
 const windowMs = 28 * 24 * 60 * minute;
 const initialWait = 12;
 const minimumExamples = 12;
+const followUpMinimum = 8;
+const minimumGain = 1;
 const initial = () => ({ waitMinutes: initialWait, evaluated: 0 });
 
-type Trial = { before: number; candidate: number; baselineLoss: number; candidateLoss: number; holdout: number; accepted: boolean };
-type Policy = ReturnType<typeof initial> & { through?: string; throughAt?: number; trials?: Trial[] };
+type Trial = { before: number; candidate: number; baselineLoss: number; candidateLoss: number; holdout: number; accepted: boolean;
+  mode?: "after-activation"; checkedAt?: number };
+type FollowUp = { previous: number; since: number };
+type Policy = ReturnType<typeof initial> & { through?: string; throughAt?: number; trials?: Trial[]; followUp?: FollowUp };
 type Sample = HandoffTiming & { duration: number; interrupted: boolean };
-type Cycle = { sample: Sample[]; policy: Policy; split: number; trial?: Trial };
+type Cycle = { sample: Sample[]; newer: Sample[]; policy: Policy; split: number; now: number; trial?: Trial };
 type Ledger = Partial<Record<ActiveRole, Policy>>;
 const file = "operations-review.json";
 
-function pickWait(sample: Sample[]) {
+function percentile90(sample: Sample[]) {
   const ordered = sample.map(row => row.duration).sort((a, b) => a - b);
-  const p90 = ordered[Math.ceil(ordered.length * 0.9) - 1];
-  return Math.max(3, Math.min(30, Math.ceil(p90)));
+  return Math.ceil(ordered[Math.ceil(ordered.length * 0.9) - 1]);
 }
 
 function loss(sample: Sample[], threshold: number) {
@@ -40,6 +43,8 @@ const reviewMachine = createMachine({
   initial: "checking",
   states: {
     checking: { always: [
+      { guard: ({ context }) => !!context.policy.followUp && context.newer.length >= followUpMinimum, target: "rechecking" },
+      { guard: ({ context }) => !!context.policy.followUp, target: "done" },
       { guard: ({ context }) => context.split >= 8 && context.sample.length - context.split >= 4, target: "evaluating" },
       { target: "done" },
     ] },
@@ -47,13 +52,24 @@ const reviewMachine = createMachine({
       entry: assign(({ context }) => {
         const split = context.split;
         const baseline = context.policy.waitMinutes;
-        const candidate = pickWait(context.sample.slice(0, split));
+        const candidate = Math.max(3, Math.min(30, percentile90(context.sample.slice(0, split))));
         const holdout = context.sample.slice(split);
         // A recurring cycle only adopts a better candidate. It can never trigger a resend.
         const baselineLoss = loss(holdout, baseline);
         const candidateLoss = loss(holdout, candidate);
         return { trial: { before: baseline, candidate, baselineLoss, candidateLoss, holdout: holdout.length,
-          accepted: candidate !== baseline && candidateLoss + 1 <= baselineLoss } };
+          accepted: candidate !== baseline && candidateLoss + minimumGain <= baselineLoss, checkedAt: context.now } };
+      }),
+      always: "recording",
+    },
+    rechecking: {
+      entry: assign(({ context }) => {
+        const before = context.policy.followUp!.previous;
+        const candidate = context.policy.waitMinutes;
+        const baselineLoss = loss(context.newer, before);
+        const candidateLoss = loss(context.newer, candidate);
+        return { trial: { mode: "after-activation" as const, before, candidate, baselineLoss, candidateLoss,
+          holdout: context.newer.length, accepted: candidateLoss < baselineLoss + minimumGain, checkedAt: context.now } };
       }),
       always: "recording",
     },
@@ -61,11 +77,12 @@ const reviewMachine = createMachine({
       entry: assign(({ context }) => {
         const trial = context.trial!;
         return { policy: {
-          waitMinutes: trial.accepted ? trial.candidate : context.policy.waitMinutes,
+          waitMinutes: trial.accepted ? trial.candidate : trial.before,
           through: context.sample.at(-1)!.stepId,
           throughAt: context.sample.at(-1)!.at,
           evaluated: context.sample.length,
           trials: [...(context.policy.trials || []), trial].slice(-12),
+          ...(trial.accepted && !trial.mode ? {followUp:{previous:trial.before,since:context.now}} : {}),
         } };
       }),
       always: "done",
@@ -93,7 +110,8 @@ function actualSamples(runs: ProjectRun[], journal: ActivityEntry[], now: number
         .filter(Boolean).map(jobId => receipts.get(key + jobId)).find(Boolean) || receipts.get(key);
       const at = Date.parse(step.finished || "");
       const start = Date.parse(step.started || "");
-      if (!receipt || !Number.isFinite(at) || !Number.isFinite(start) ||
+      const received = Date.parse(receipt?.at || "");
+      if (!receipt || !(received <= now) || !Number.isFinite(at) || !Number.isFinite(start) ||
           at <= start || at > now || at < now - windowMs || at - start > 180 * minute) continue;
       const interrupted = Boolean(run.events?.some(event => {
         const when = Date.parse(event.at);
@@ -117,6 +135,15 @@ function validationStart(sample: Sample[], previous: Policy) {
   return Math.floor(sample.length * 2 / 3);
 }
 
+function seedFollowUp(policy: Policy, now: number): Policy {
+  if (policy.followUp || policy.trials?.some(trial => trial.mode === "after-activation")) return policy;
+  // Historical trials did not store when the revised threshold entered use.
+  // Observe only new work after this installation starts checking it.
+  const adoption = policy.trials?.findLast(trial => trial.accepted);
+  return adoption && adoption.candidate === policy.waitMinutes && adoption.before !== adoption.candidate
+    ? {...policy,followUp:{previous:adoption.before,since:now}} : policy;
+}
+
 export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[], ledger: Ledger, now = Date.now(), timezone = "Asia/Seoul") {
   const samples = actualSamples(runs, journal, now);
   const formatHour = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hourCycle: "h23", hour: "2-digit" });
@@ -124,8 +151,10 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
   const next: Ledger = { ...ledger };
   const roles = members.map(role => {
     const own = samples.filter(row => row.role === role && !row.interrupted);
-    const prior = ledger[role] || initial();
-    const actor = createActor(reviewMachine, { input: { sample: own, policy: prior, split: validationStart(own, prior) } }).start();
+    const prior = seedFollowUp(ledger[role] || initial(), now);
+    const followUp = prior.followUp;
+    const newer = followUp ? own.filter(row => row.started >= followUp.since) : [];
+    const actor = createActor(reviewMachine, { input: { sample: own, newer, policy: prior, split: validationStart(own, prior), now } }).start();
     const policy = actor.getSnapshot().context.policy;
     actor.stop();
     next[role] = policy;
@@ -142,9 +171,13 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
     }
     const sources: Record<string, number> = {};
     for (const sample of own) sources[sample.source] = (sources[sample.source] || 0) + 1;
+    const samplesByPeriod: Sample[][] = [[],[],[],[]];
+    for (const sample of own) samplesByPeriod[Math.floor(Number(formatHour.format(sample.started))/6)].push(sample);
+    const periods = samplesByPeriod.map((sample, index) => ({ startHour: index * 6, count: sample.length,
+      p90: sample.length >= followUpMinimum ? percentile90(sample) : null }));
     return { role, hours, policy, sampleSize: own.length,
-      sources,
-      p90: own.length ? Math.ceil(own.map(row => row.duration).sort((a, b) => a - b)[Math.ceil(own.length * 0.9) - 1]) : null };
+      sources, periods, followUp: policy.followUp ? {count:newer.length, required:followUpMinimum} : undefined,
+      p90: own.length ? percentile90(own) : null };
   });
   const inbox = active.flatMap(({ run, step }) => {
     const waiting = (now - Date.parse(step.started || "")) / minute;
