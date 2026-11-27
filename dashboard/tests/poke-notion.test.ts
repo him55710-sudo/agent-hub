@@ -19,6 +19,13 @@ test("quoted examples, stale pages and bare acknowledgements cannot complete a P
  assert.equal(pokeNotionReply(packet,id,page,started,at,"2026-11-24T21:34:00Z"),undefined);
  assert.equal(pokeNotionReply("Received "+id,id,page,started,at,edited),undefined);
 });
+test("separate Notion paragraphs preserve a real packet while quoted copies remain excluded",()=>{
+ const plain=`[FROM:Poke]\n\nAH-DONE ${id} Poke\n\nrequest_id: ${id}\n\nVOTE: YES\n\nactual independent reason\n\nAH-END`;
+ assert.match(pokeNotionReply(plain,id,page,started,at,edited)!.result,/VOTE: YES/);
+ assert.equal(pokeNotionReply('```txt\n'+plain+'\n```',id,page,started,at,edited),undefined);
+ assert.equal(pokeNotionReply(plain.replace('[FROM:Poke]','[FROM:Cue]'),id,page,started,at,edited),undefined);
+ assert.equal(pokeNotionReply(plain.replace('request_id: '+id,'request_id: another'),id,page,started,at,edited),undefined);
+});
 test("existing email deliveries keep their route while new Poke work selects Notion",()=>{
  assert.equal(pokeReplyChannel({}),"notion");assert.equal(pokeReplyChannel({started}),"mail");assert.equal(pokeReplyChannel({started,pokeReplyChannel:"notion"}),"notion");
 });

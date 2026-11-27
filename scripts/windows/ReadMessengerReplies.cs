@@ -42,12 +42,19 @@ internal static class ReadMessengerReplies
         return title.ToString().Trim('\u200e','\u200f',' ');
     }
     private static readonly List<object> Rows = new List<object>();
+    internal static bool IsTelegramTitle(string title, string agent)
+    {
+        // Telegram adds unread/account counts around the selected chat title.
+        // Keep the chat name exact; do not match another chat mentioning it.
+        return Regex.IsMatch(title.Trim('\u200e','\u200f',' '),
+            @"^(?:\(\d+\)\s*)?[\u200e\u200f]*" + Regex.Escape(agent) + @"(?:\s*[-–]\s*\(\d+\))?$");
+    }
     private static void Add(string body, string stamp)
     {
         if (String.IsNullOrWhiteSpace(body) || body.Length > 32000 || String.IsNullOrWhiteSpace(stamp)) return;
         Rows.Add(new { body = body.Trim(), stamp = stamp.Trim() });
     }
-    private static bool Poke(AutomationElement root)
+    private static bool Telegram(AutomationElement root, string senderName, string requestId)
     {
         var list = root.FindFirst(TreeScope.Descendants, new AndCondition(Kind(ControlType.List), Named("메시지","Messages")));
         if (list == null) return false;
@@ -61,8 +68,10 @@ internal static class ReadMessengerReplies
             }
             var sender = Field(row, "보낸 사람", "Sender", "From");
             var direction = Field(row, "전송 상태", "Status", "Delivery status");
-            if (sender != "Poke 🌴" || (direction != "받음" && direction != "Received")) continue;
-            Add(Field(row, "메시지", "Message"), date + " " + Field(row, "시간", "Time"));
+            if (sender != senderName || (direction != "받음" && direction != "Received")) continue;
+            var message = Field(row, "메시지", "Message");
+            if (requestId != null && message.IndexOf(requestId, StringComparison.OrdinalIgnoreCase) < 0) continue;
+            Add(message, date + " " + Field(row, "시간", "Time"));
         }
         return true;
     }
@@ -122,19 +131,25 @@ internal static class ReadMessengerReplies
     private static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
-        if (args.Length != 1 || (args[0] != "Poke" && args[0] != "Instinct")) return 2;
+        bool cue = args.Length == 2 && args[0] == "Cue" && (args[1]=="status" || Regex.IsMatch(args[1], @"^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$"));
+        if (!cue && (args.Length != 1 || (args[0] != "Poke" && args[0] != "Instinct"))) return 2;
         bool poke = args[0] == "Poke", matched = false;
         EnumWindows(delegate(IntPtr hwnd, IntPtr unused) {
             try {
                 var title = Title(hwnd);
-                if (!IsWindowVisible(hwnd) || (poke ? title != "Poke 🌴" : !Regex.IsMatch(title, @"^(?:\(\d+\)\s*)?WhatsApp(?:\s*[-–].*)?$"))) return true;
+                if (!IsWindowVisible(hwnd) || (cue ? !IsTelegramTitle(title,"Cue") : poke ? !IsTelegramTitle(title,"Poke 🌴") : !Regex.IsMatch(title, @"^(?:\(\d+\)\s*)?WhatsApp(?:\s*[-–].*)?$"))) return true;
                 int pid; GetWindowThreadProcessId(hwnd, out pid);
                 string app;
                 using (var process = Process.GetProcessById(pid)) app = process.ProcessName;
-                if (poke ? app != "Telegram" : (app != "chrome" && app != "msedge")) return true;
+                if ((cue || poke) ? app != "Telegram" : (app != "chrome" && app != "msedge")) return true;
                 Rows.Clear();
                 var root = AutomationElement.FromHandle(hwnd);
-                matched = (poke ? Poke(root) : Instinct(root)) && Title(hwnd) == title;
+                if (cue) {
+                    var profile = new AndCondition(Kind(ControlType.Text), Named("@manus_ai_agent_bot"));
+                    matched = root.FindFirst(TreeScope.Descendants, profile) != null
+                        && (args[1]=="status" || Telegram(root,"Cue",args[1]))
+                        && Title(hwnd)==title && root.FindFirst(TreeScope.Descendants, profile)!=null;
+                } else matched = (poke ? Telegram(root,"Poke 🌴",null) : Instinct(root)) && Title(hwnd) == title;
                 if (!matched) Rows.Clear();
             } catch (Exception) { Rows.Clear(); matched = false; }
             return !matched;

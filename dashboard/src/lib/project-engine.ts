@@ -1,5 +1,20 @@
+import {startTelegramHub} from "./telegram-hub";
+import { contestTick, contestCanStart, contestDeadline, contestDispatchRank, contestRunPriority, editDesk, type ContestJob } from "./contest-desk";
 import { readFolders } from "./project-folders";
+import { startAndroidSync } from "./bluestacks";
+import { contextMaySend, ContextSendDeferred, saveTurnContext } from "./execution-context";
+import { collectActivity, syncActivityNotes } from "./agent-activity";
+import { operationsReview } from "./operations-review";
+import { syncHostedSnapshot } from "./hosted-link";
+import { interruptFor, releaseCompletedContexts, resumeContext, pauseContext, resumePausedClock } from "./execution-context";
+import { develop } from "./kirio-development";
+import { allNotionBodiesMatch, notionRoundEvidence,notionMeetingEvidence, verifyCouncilArchive } from "./kirio-notion-proof";
+import { syncAndroidNotes } from "./android-notion";
+import { checkCodex } from "./local-codex";
+import { advanceCouncil, ballotFormatRecoveryTarget, extendMeeting, isBallot, openMeeting, recoverContestRound, reopenMeeting, proposePlanAmendment, proposeRevisionWorkflow, reconcileBallotFormat, members, sharesNotionEvidence, startContestProduction, type Council, type Meeting } from "./kirio";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { readLocalJson } from "./local-json";
 
 import { readTeamFeed, writeTeamJson } from "./team-feed";
 import { queueLocalJobs, readLocalRoundtable } from "./local-roundtable";
@@ -11,7 +26,7 @@ import {
   readMailThread,
   syncMailbox,
 } from "./team-inbox";
-import { discussionPlan, selectParticipants, quotaNotice } from "./discussion";
+import { discussionPlan, telegramDiscussionPlan, selectParticipants, quotaNotice } from "./discussion";
 import type { ActiveRole } from "./operating-guide";
 import { emailAddress, teamMailRoute, TEAM_GMAIL } from "./team-channels";
 import { pokeReady, sendPokeMessage } from "./poke";
@@ -25,24 +40,24 @@ import {
 } from "./project-plan";
 
 import { readRuns, runsFile as file } from "./project-store";
-import { androidProjectStep, usesNativeProjectStep, nativeAwaitingReply } from "./project-android";
-import { androidJobs } from "./android-bridge";
+import { androidProjectStep, usesNativeProjectStep, nativeCanContinue, recoverableAndroidForeground } from "./project-android";
+import { androidBusy, androidForegroundChanged, androidJobs } from "./android-bridge";
 import { syncProjectServiceNotes } from "./project-notion";
 import { messengerEntries,startMessengerSync } from "./messenger-replies";
 import { projectMessengerReply } from "./project-messenger";
 import {getConfig} from "./env";
 import {pokeReplyChannel,readPokeNotionReply,pokeNotionInstructions,pokeClarification} from "./poke-notion";
-import {startBrowserBridge,browserJobs} from "./browser-bridge";
+import {startBrowserBridge,browserJobs,egoDraftMismatch} from "./browser-bridge";
 import {usesBrowserProjectStep,browserProjectStep} from "./project-browser";
 import {startEgoBridge} from "./ego-bridge";
 import {cueWebhookSelected,startCueWebhookBridge,cueWebhookJobs} from "./cue-webhook";
 import {usesCueWebhookStep,cueWebhookProjectStep,retryCueWebhook} from "./project-cue";
 export { readRuns } from "./project-store";
-function change(dir: string, id: string, edit: (run: ProjectRun) => void) {
+function change(dir: string, id: string, edit: (run: ProjectRun, runs: ProjectRun[]) => void) {
   const all = readRuns(dir),
     run = all.find((r) => r.id === id);
   if (!run) throw new Error("프로젝트 실행을 찾지 못했습니다.");
-  edit(run);
+  edit(run, all);
   writeTeamJson(dir, file, all);
 }
 function updateStep(
@@ -84,6 +99,10 @@ export function createRun(
   brief: string,
   mode: ProjectRun["mode"],
   roles?: ActiveRole[],
+  council?: Pick<Council,"track"|"continuous"|"allowCode">,
+  contextKind?: ProjectRun["contextKind"],
+  contest?: {title:string; job:ContestJob},
+  telegramTeam = false,
 ) {
   const all = readRuns(dir);
   const prior = all.find((r) => r.id === id);
@@ -92,6 +111,9 @@ export function createRun(
       prior.project !== projectId ||
       prior.brief !== brief ||
       prior.mode !== mode ||
+      (contextKind!==undefined && prior.contextKind!==contextKind) ||
+      !!prior.council !== !!council ||
+      (council && (prior.council?.track !== council.track || prior.council.continuous !== council.continuous || prior.council.allowCode !== council.allowCode)) ||
       JSON.stringify(prior.turns?.find((t) => t.id === prior.id)?.roles) !==
         JSON.stringify(roles)
     )
@@ -99,7 +121,7 @@ export function createRun(
     return prior;
   }
   if (
-    all.filter((r) => !r.paused && r.stages.some((s) => s.status !== "done"))
+    all.filter((r) => !r.paused && !(r.contest?.kind==="entry" && r.council?.state==="hold") && (!r.contest?.deadline || Date.parse(r.contest.deadline)>Date.now()) && r.stages.some((s) => s.status !== "done"))
       .length >= 8
   )
     throw new Error("현재 실행 중인 프로젝트를 완료하거나 일시정지해 주세요.");
@@ -128,28 +150,42 @@ export function createRun(
   const run: ProjectRun = {
     id,
     project: project.id,
-    title: project.title,
+    title: contest?.title ?? project.title,
+    ...(contest ? {contest:contest.job} : {}),
     brief,
+    ...(telegramTeam ? {telegramTeam:true} : {}),
     context,
     mode,
     at: new Date().toISOString(),
     paused: false,
+    contextKind: contextKind || (roles?.length === 1 ? "personal" : "project"),
     turns: roles
       ? [{ id, brief, roles, at: new Date().toISOString() }]
       : undefined,
     events: [{ at: new Date().toISOString(), text: "프로젝트 대화 시작" }],
-    stages: discussionPlan(
+    stages: (telegramTeam ? telegramDiscussionPlan(roles!) : discussionPlan(
       roles ?? project.stages.map((s) => s.role),
-      roles?.length === 1 ? [] : project.stages,
+      roles?.length === 1 || telegramTeam ? [] : project.stages,
       mode === "codex" ? "codex" : "service",
-    ).map((s) => ({
+    )).map((s) => ({
       turnId: id,
       ...s,
       id: randomUUID(),
+      messageVersion: 2,
       status: "pending",
       ...(mode === "connected" && s.role === "Cue" ? { transport: cueWebhookSelected(dir) ? "cue-webhook" as const : "android" as const } : {}),
     })),
   };
+  if (council) {
+    if (mode !== "connected" || members.some(role => !roles?.includes(role))) throw Error("여섯 실제 서비스를 선택하세요.");
+    run.stages = [];
+    run.council = {...council, state:"active", rounds:[]};
+    if (!startContestProduction(run)) {
+      openMeeting(run,"roles");
+      run.council.sharedEvidenceAfter = run.council.rounds[0].id;
+    }
+  }
+  if(!contest)interruptFor(dir, all, run);
   all.push(run);
   writeTeamJson(dir, file, all);
   startProjectEngine(dir);
@@ -164,6 +200,7 @@ export function addTurn(
 ) {
   const roles = selectParticipants(input);
   change(dir, runId, (run) => {
+    if(run.council)throw Error("Kirio 프로젝트의 안건은 회의실에서 관리합니다.");
     const prior = run.turns?.find((t) => t.id === turnId);
     if (prior) {
       if (
@@ -184,6 +221,7 @@ export function addTurn(
     if (run.mode === "connected" && roles.includes("Poke") && !pokeReady())
       throw new Error("연동 화면에서 Poke V2 키를 확인하세요.");
     const at = new Date().toISOString();
+    saveTurnContext(dir,run,turnId);
     (run.turns ??= []).push({ id: turnId, brief, roles, at });
     const assignments =
       roles.length === 1
@@ -195,6 +233,7 @@ export function addTurn(
       ...discussionPlan(roles, assignments, run.mode === "codex" ? "codex" : "service").map((s) => ({
         ...s,
         id: randomUUID(),
+        messageVersion: 2 as const,
         turnId,
         status: "pending" as const,
         ...(run.mode === "connected" && s.role === "Cue" ? { transport: cueWebhookSelected(dir) ? "cue-webhook" as const : "android" as const } : {}),
@@ -214,8 +253,39 @@ export function controlRun(
   stepId?: string,
   answer?: string,
 ) {
-  change(dir, id, (r) => {
+  change(dir, id, (r, all) => {
+    if(r.council && action==="propose-workflow"){
+      proposeRevisionWorkflow(r,JSON.parse(answer||"null"));return;
+    }
+    if (r.council && action === "propose-plan-change") {
+      proposePlanAmendment(r, answer || "");
+      interruptFor(dir, all, r);
+      resumePausedClock(r);
+      resumeContext(dir,r);
+      r.paused = false;
+      return;
+    }
+    if (r.council && action === "share-notion-evidence") {
+      if (!r.council.sharedEvidenceAfter) {
+        const anchor = r.council.rounds.find(round => round.id === stepId);
+        if (!anchor || anchor !== r.council.rounds.at(-1)) throw Error("현재 회차를 기준으로 이후 투표에 적용할 수 있습니다.");
+        r.council.sharedEvidenceAfter = anchor.id;
+        (r.events ??= []).push({ at: new Date().toISOString(), text: "이후 투표는 Hub의 Notion 원문 대조를 공동 증거로 사용합니다." });
+      }
+      return;
+    }
+    if(action==="retry-code"){
+      if(!r.council?.allowCode || r.council.code?.state!=="attention")throw Error("중단된 개발 작업만 다시 실행할 수 있습니다.");
+      (r.events??=[]).push({at:new Date().toISOString(),text:"로컬 개발 재시도 · 이전 작업 "+r.council.code.id});
+      r.council.code={id:randomUUID(),state:"queued"};return;
+    }
+    if(r.council && action==="accept")throw Error("서비스의 실제 회신만 집계합니다.");
+    if(r.council && action==="extend"){extendMeeting(r);interruptFor(dir,all,r);return;}
+    if(r.council && action==="evidence" && answer?.trim()){
+      reopenMeeting(r,answer,stepId);interruptFor(dir,all,r);return;
+    }
     if (action === "pause") {
+      pauseContext(dir,r);
       if (!r.paused)
         (r.events ??= []).push({
           at: new Date().toISOString(),
@@ -225,12 +295,30 @@ export function controlRun(
       return;
     }
     if (action === "resume") {
-      if (r.paused)
+      interruptFor(dir, all, r);
+      resumePausedClock(r);
+      resumeContext(dir, r);
+      const wasPaused = r.paused;
+      r.paused = false;
+      if (wasPaused) {
         (r.events ??= []).push({
           at: new Date().toISOString(),
           text: "오너가 재개",
         });
-      r.paused = false;
+        const drafts = androidJobs(dir).filter(job =>
+          job.state === "prepared" && job.origin?.runId === r.id);
+        for (const step of activeSteps(r)) {
+          if (step.status !== "attention") continue;
+          const draft = drafts.find(job =>
+            job.origin?.stepId === step.id && job.role === step.role &&
+            (job.id === step.androidJobId || step.androidContextIds?.includes(job.id)));
+          if (draft) {
+            step.status = "waiting";
+            step.nextCheck = 0;
+            step.detail = "저장된 실제 앱 초안에서 이어갑니다.";
+          }
+        }
+      }
       return;
     }
     const s = activeSteps(r).find((s) => s.id === stepId);
@@ -322,8 +410,26 @@ export function controlRun(
   startProjectEngine(dir);
 }
 const runtime = globalThis as typeof globalThis & {
-  hubProjectEngine?: { timer: NodeJS.Timeout; busy: Set<string> };
+  hubProjectEngine?: {
+    timer: NodeJS.Timeout;
+    busy: Set<string>;
+    startedAt: number;
+    lastSuccessfulTick?: number;
+    failedTicks: number;
+  };
 };
+export function projectEngineHealth(now = Date.now()) {
+  const engine = runtime.hubProjectEngine;
+  if (!engine) return { state: "stopped" };
+  const tick = engine.lastSuccessfulTick;
+  return {
+    state: tick && now - tick < 30000 ? "running" : "stale",
+    startedAt: new Date(engine.startedAt).toISOString(),
+    lastSuccessfulTick: tick ? new Date(tick).toISOString() : null,
+    failedTicks: engine.failedTicks,
+    busyJobs: engine.busy.size,
+  };
+}
 function localStep(dir: string, run: ProjectRun, i: number) {
   const s = run.stages[i],
     log = readLocalRoundtable(dir);
@@ -375,7 +481,13 @@ function localStep(dir: string, run: ProjectRun, i: number) {
 async function pokeStep(dir: string, run: ProjectRun, index: number) {
   const step = run.stages[index];
   const subject = "[autoss][FROM:Poke] " + step.id;
-  const replyChannel=pokeReplyChannel(step),pageId=step.pokeNotionPageId||getConfig().roundtableId;
+  const replyChannel = pokeReplyChannel(step);
+  const pageId = step.pokeNotionPageId || getConfig().roundtableId ||
+    readLocalJson<{ pageId?: string }>(join(dir, "service-control.json"), {}).pageId || "";
+  if (replyChannel === "notion" && !pageId) {
+    updateStep(dir, run.id, step.id, { status: "attention", detail: "이 장치의 Notion 결과 페이지를 먼저 연결하세요." });
+    return;
+  }
   if (!step.pokeDelivery) {
     const started = new Date().toISOString();
     // Persist the attempt first. A lost acknowledgement must not repeat the external action.
@@ -390,21 +502,27 @@ async function pokeStep(dir: string, run: ProjectRun, index: number) {
     });
     const instructions = [
       "autoss 팀 대화의 Poke 발언 요청입니다.",
+      run.council?.sharedEvidenceAfter ? "회신을 쓸 라운드테이블과 Hub가 회신을 보관하는 지정 운영 페이지는 용도가 다릅니다. 운영 페이지 주소와 대조 결과는 공동 증거에 있습니다. 아래 회의 자료는 Hub가 실제로 수신한 본문입니다. 회신용 라운드테이블 검색만으로 동료의 수신 여부를 판단하지 마세요." : "",
       makeHandoff(run, index),
       step.feedback?"Owner explanation for this same project step:\n"+step.feedback:"",
-      ...(replyChannel==="notion" ? pokeNotionInstructions(step,run.project,pageId) : ["결과를 Telegram에 남겨 주세요. 연결된 팀 Gmail을 사용할 수 있으면 같은 결과를 팀 계정 " +
-        TEAM_GMAIL +
-        "에서 그 계정 자신에게 아래 제목과 본문 형식으로도 보내 주세요.",
-      "제목 " + subject,
+      ...(replyChannel==="notion" ? pokeNotionInstructions(step,run.project,pageId) : ["결과를 Telegram에 남겨 주세요.",
+      ...(TEAM_GMAIL ? ["연결된 팀 Gmail을 사용할 수 있으면 같은 결과를 팀 계정 " +
+        TEAM_GMAIL + "에서 그 계정 자신에게 아래 제목과 본문 형식으로도 보내 주세요.", "제목 " + subject] : []),
       "[FROM:Poke]\nAH-DONE " + step.id + " Poke\n(실제 발언과 근거)\nAH-END"]),
     ];
-    const response = await sendPokeMessage(instructions.join("\n\n"));
+    const requestBody=instructions.join("\n\n");
+    updateStep(dir,run.id,step.id,{requestBody});
+    const response = await sendPokeMessage(requestBody,()=>contextMaySend(dir,run.id,step.id));
+    if(!contextMaySend(dir,run.id,step.id)&&!response.ok&&response.status===409){
+      updateStep(dir,run.id,step.id,{status:"pending",pokeDelivery:undefined,nextCheck:0,detail:"대화 전환으로 발송 보관"});
+      return;
+    }
     if (response.ok) {
       updateStep(dir, run.id, step.id, {
         status: "waiting",
         pokeDelivery: "accepted",
         detail: replyChannel==="notion"?"Poke API 접수 · Notion 결과 또는 Telegram 완료 회신 대기":"Poke API 접수 · Telegram 또는 팀 메일 답장 대기",
-        nextCheck: Date.now() + (replyChannel==="notion"?10000:30000),
+        nextCheck: Date.now() + (replyChannel==="notion"?4000:30000),
       });
     } else {
       const uncertain =
@@ -433,7 +551,7 @@ async function pokeStep(dir: string, run: ProjectRun, index: number) {
         if(quotaNotice(reply.result)){updateStep(dir,run.id,step.id,{status:"attention",quota:true,notionReply:reply.notionReply,nativeReply:reply.notionReply.body,detail:"실제 Poke Notion 회신에서 사용량 제한을 확인했습니다."});return;}
         updateStep(dir,run.id,step.id,{...reply,status:"done",quota:false,finished:reply.notionReply.at,detail:"Poke API 요청과 일치하는 Notion 완료 기록 확인"});return;
       }
-      updateStep(dir,run.id,step.id,{status:"waiting",detail:"Poke API 접수 · 같은 요청 ID의 Notion 완료 기록 대기",nextCheck:Date.now()+10000});
+      updateStep(dir,run.id,step.id,{status:"waiting",detail:"Poke API 접수 · 같은 요청 ID의 Notion 완료 기록 대기",nextCheck:Date.now()+4000});
     }catch(error){updateStep(dir,run.id,step.id,{status:"waiting",detail:"Notion 결과 확인 재시도 · "+(error as Error).message.slice(0,180),nextCheck:Date.now()+30000});}
     return;
   }
@@ -594,42 +712,211 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
 export function startProjectEngine(dir: string) {
   if (runtime.hubProjectEngine) return;
   startBrowserBridge(dir);
+  startAndroidSync(dir);
   startEgoBridge(dir);
   startCueWebhookBridge(dir);
   startMessengerSync(dir);
   const busy = new Set<string>();
+  const codeChecks=new Map<string,number>();
+  const proofChecks = new Map<string,number>();
   let nextNotes=0;
+  let nextActivity=0;
+  let nextContextCheck=0;
+  let nextContestCheck=0, checkingContests=false;
+  const evidenceDispatchExists = (run: ProjectRun, round?: Meeting) => {
+    if (!round) return false;
+    const steps = new Set(run.stages.filter(step => step.roundId === round.id).map(step => step.id));
+    return androidJobs(dir).some(job => job.origin?.runId === run.id && !!job.origin.stepId && steps.has(job.origin.stepId)) ||
+      browserJobs(dir).some(job => job.origin.runId === run.id && steps.has(job.origin.stepId));
+  };
   function tick() {
-    if(Date.now()>=nextNotes){nextNotes=Date.now()+60000;void syncProjectServiceNotes(dir).catch(()=>{});}
-    let runs: ProjectRun[];
-    try {
-      runs = readRuns(dir);
-    } catch {
-      return;
+    if(!checkingContests && Date.now()>=nextContestCheck) {
+      checkingContests=true;
+      nextContestCheck=Date.now()+60000;
+      void contestTick(dir,(id,title,brief,roles,job)=>{
+        createRun(dir,id,"kirio-contest",brief,"connected",roles,job.kind==="entry"?{track:"contest",continuous:false,allowCode:true}:undefined,"project",{title,job});
+      }).catch(e=>editDesk(dir,s=>{s.issue=(e as Error).message;})).finally(()=>{checkingContests=false;});
     }
-    for (const run of runs) {
-      if (run.paused) continue;
+    if(Date.now()>=nextContextCheck){nextContextCheck=Date.now()+3000;releaseCompletedContexts(dir);}
+    if(Date.now()>=nextActivity){
+      nextActivity=Date.now()+15000;
+      void syncActivityNotes(dir);
+    }
+    if(Date.now()>=nextNotes){
+      nextNotes=Date.now()+60000;
+      const report = operationsReview(dir, collectActivity(dir));
+      void syncHostedSnapshot(dir, report).catch(() => {});
+      void Promise.allSettled([syncProjectServiceNotes(dir), syncAndroidNotes(dir), syncActivityNotes(dir)]);
+    }
+    const runs = readRuns(dir);
+    const claimed = new Set<string>();
+    const now = Date.now();
+    const initialSlots = 3 - runs.filter(run => run.contest?.kind === "entry" && !run.paused && !run.suspension &&
+      run.council?.state === "active" && Date.parse(run.contest.deadline || "") > now).length;
+    let slots = initialSlots;
+    for (const run of [...runs].sort((a,b) =>
+      contestRunPriority(a,now)-contestRunPriority(b,now) ||
+      (a.contest?.latestStart ?? Infinity)-(b.contest?.latestStart ?? Infinity))) {
+      if (slots <= 0) break;
+      if (startContestProduction(run, now)) slots--;
+    }
+    // Recover before scheduling so all roles see the same active contest order.
+    const recovered = runs.map(run => recoverContestRound(run, now)).some(Boolean);
+    if (slots !== initialSlots || recovered) writeTeamJson(dir, file, runs);
+    const ordered = [...runs].sort((a,b)=>Number(!!a.contest)-Number(!!b.contest) ||
+      (a.contest && b.contest ? contestDispatchRank(a.contest)-contestDispatchRank(b.contest) ||
+        contestRunPriority(a,now)-contestRunPriority(b,now) ||
+        (a.contest.latestStart ?? Date.parse(a.contest.deadline||a.at))-(b.contest.latestStart ?? Date.parse(b.contest.deadline||b.at)) : 0));
+    for (const run of ordered) {
+      if (run.paused || run.suspension || (contestDeadline(run.contest)<=now && !run.stages.some(s=>s.started&&["waiting","working"].includes(s.status)))) continue;
+      if (run.council?.state === "complete" && run.council.sharedEvidenceAfter) {
+        const finalId = run.council.rounds.at(-1)!.id;
+        const key = "archive:" + finalId;
+        if ((run.council.archiveProof?.voteId !== finalId || !run.council.archiveProof.complete) &&
+            !busy.has(key) && (proofChecks.get(key) || 0) <= Date.now()) {
+          busy.add(key);
+          proofChecks.set(key, Date.now() + 60000);
+          void verifyCouncilArchive(dir, run).then(proof => {
+            if (proof) change(dir, run.id, r => {
+              if (r.council?.state === "complete" && r.council.rounds.at(-1)?.id === finalId) r.council.archiveProof = proof;
+            });
+            if (proof?.complete) proofChecks.delete(key);
+          }).catch(() => {}).finally(() => busy.delete(key));
+        }
+        continue;
+      }
+      if (run.council?.code && run.council.code.state!=="done"){
+        const job=run.council.code;
+        if(busy.has(job.id))continue;
+        if(job.state==="running"){change(dir,run.id,r=>{r.council!.code!.state="attention";r.council!.code!.result="중단된 로컬 개발 · 작업 폴더 확인 필요";});continue;}
+        if(job.state==="attention" || (codeChecks.get(job.id)||0)>Date.now())continue;
+        busy.add(job.id);
+        void (async()=>{
+          const connection=await checkCodex();
+          if(!connection.ready||!connection.executable){codeChecks.set(job.id,connection.retryAt||Date.now()+300000);change(dir,run.id,r=>{r.council!.code!.result=connection.detail;});return;}
+          const current=readRuns(dir).find(r=>r.id===run.id);
+          if(!current || current.paused || current.council?.code?.id!==job.id)return;
+          change(dir,run.id,r=>{r.council!.code!.state="running";});
+          const {result,files}=await develop(connection.executable,dir,run,job.id,run.council!.rounds.at(-1)!.material);
+          change(dir,run.id,r=>{r.council!.code={...job,state:"done",result,files};r.council!.rounds.at(-1)!.material+="\nCodex 개발 결과\n"+result;});
+        })().catch(e=>change(dir,run.id,r=>{r.council!.code={...job,state:"attention",result:String(e.message).slice(0,300)};})).finally(()=>busy.delete(job.id));
+        continue;
+      }
+      const pendingRound=run.council?.rounds.at(-1);
+      // A competing project may briefly need the same agent. The production
+      // rounds still have to advance on time using the replies received.
+      const waitingForRole=run.contest?.kind==="entry" && pendingRound && !pendingRound.production && run.council?.state==="active" && pendingRound.deadline<=Date.now() && Date.parse(run.contest.deadline!)>Date.now() && activeSteps(run).some(s=>!contestCanStart(run,s,ordered,claimed));
+      if(waitingForRole)pendingRound.deadline=Math.min(Date.parse(run.contest!.deadline!),Date.now()+60000);
+      if (run.council && (advanceCouncil(run) || waitingForRole)) {
+        const current=readRuns(dir), index=current.findIndex(r=>r.id===run.id);
+        if(index>=0){current[index]=run;writeTeamJson(dir,file,current);}
+      }
+      const review=run.council?.rounds.at(-1);
+      const formatRecovery = ballotFormatRecoveryTarget(run);
+      if (formatRecovery && !evidenceDispatchExists(run, formatRecovery.unstartedEvidence)) {
+        const key="ballot-format:"+formatRecovery.round.id;
+        if(!busy.has(key)&&(proofChecks.get(key)||0)<=Date.now()){
+          busy.add(key);proofChecks.set(key,Date.now()+30000);
+          void (async()=>{await syncActivityNotes(dir);const report=await notionMeetingEvidence(dir,run,formatRecovery.round);
+            if(allNotionBodiesMatch(report))change(dir,run.id,r=>{
+              const current = ballotFormatRecoveryTarget(r);
+              if (!r.paused && !r.suspension && current?.round.id === formatRecovery.round.id &&
+                  r.council?.rounds.at(-1)?.id === review?.id &&
+                  !evidenceDispatchExists(r, current.unstartedEvidence)) reconcileBallotFormat(r, report);
+            });
+          })().catch(()=>{}).finally(()=>busy.delete(key));
+        }
+        continue;
+      }
+      if (run.council?.state === "hold" && run.council.sharedEvidenceAfter && review?.closed &&
+          review.agenda === "evidence" && review.notionEvidence && !allNotionBodiesMatch(review.notionEvidence)) {
+        const key = "new-proof:" + review.id;
+        if (!busy.has(key) && (proofChecks.get(key) || 0) <= Date.now()) {
+          busy.add(key);
+          proofChecks.set(key, Date.now() + 60000);
+          void (async () => {
+            await Promise.allSettled([syncProjectServiceNotes(dir), syncAndroidNotes(dir)]);
+            const report = await notionRoundEvidence(dir, run, review);
+            if (!allNotionBodiesMatch(report)) return;
+            change(dir, run.id, r => {
+              if (r.paused || r.council?.state !== "hold" || r.council.rounds.at(-1)?.id !== review.id) return;
+              reopenMeeting(r, "기존 검토 때 저장을 확인하지 못한 실제 회신 6건을 Hub가 지정 Notion 원본에서 다시 대조했습니다. 아래 신규 조회를 공동 증거로 사용하고, 이번 회차의 보류 사유가 해소됐는지 독립적으로 VERIFIED: 뒤에 답하세요. 각자의 로그인은 요구하지 않습니다. 대상 회차 " + review.id, review.id);
+              const next = r.council.rounds.at(-1)!;
+              next.notionEvidence = report;
+              next.material += "\n\n" + report;
+            });
+            proofChecks.delete(key);
+          })().catch(() => {}).finally(() => busy.delete(key));
+        }
+        continue;
+      }
+      const needsBallotProof = !!(review && run.council && isBallot(review.agenda) && sharesNotionEvidence(run.council, review));
+      const waitForRecords = needsBallotProof || !!(review?.agenda === "evidence" && run.council && sharesNotionEvidence(run.council, review));
+      if(run.council?.state==="active" && review && (review.agenda==="evidence" || needsBallotProof) && !review.notionEvidence && run.stages.filter(s=>s.roundId===review.id).every(s=>s.status==="pending")){
+        if(!busy.has(review.id) && (proofChecks.get(review.id) || 0) <= Date.now()){
+          busy.add(review.id);
+          void (async () => {
+            if (waitForRecords) await Promise.allSettled([syncAndroidNotes(dir), syncProjectServiceNotes(dir)]);
+            return notionRoundEvidence(dir,run,review);
+          })()
+            .catch(()=>"현재 Notion 원본을 읽을 수 없어 이 회차의 기록 검증은 미확인입니다.")
+            .then(report=>change(dir,run.id,r=>{
+              const open=r.council?.rounds.at(-1);
+              if(open?.id!==review.id || open.closed)return;
+              if(waitForRecords && !allNotionBodiesMatch(report)) {
+                open.evidenceCheck=report;
+                proofChecks.set(review.id, Date.now()+30000);
+                return;
+              }
+              proofChecks.delete(review.id);
+              delete open.evidenceCheck;
+              open.notionEvidence=report;
+              open.material+="\n\n"+report;
+            }))
+            .catch(()=>{}).finally(()=>busy.delete(review.id));
+        }
+        continue;
+      }
       for (const s of activeSteps(run)) {
-        if (busy.has(s.id)) continue;
+        if (!contestCanStart(run,s,ordered,claimed)) continue;
+        if (busy.has(s.id)) {claimed.add(s.role); continue;}
+        if ((s.nextCheck ?? 0) > Date.now()) continue;
         const i = run.stages.indexOf(s);
-        if (s.status === "attention" || (s.nextCheck ?? 0) > Date.now())
-          continue;
+        const draftRecovered = s.status === "attention" && s.role === "Dot" && s.detail === egoDraftMismatch &&
+          !!s.browserJobId && browserJobs(dir).some(job => job.id === s.browserJobId && job.driver === "ego" && job.state !== "attention");
+        const native = usesNativeProjectStep(run,s);
+        const canRecoverNative = s.status === "attention" && native && s.detail?.endsWith(androidForegroundChanged) &&
+          recoverableAndroidForeground(run,s,androidJobs(dir));
+        if (s.status === "attention" && !draftRecovered && !canRecoverNative) continue;
+        // The shared emulator is serial. Wait outside its queue so a stale
+        // history scan cannot put several projects ahead of the next tick.
+        if (native && androidBusy()) continue;
+        claimed.add(s.role);
         busy.add(s.id);
         void (async () => {
           try {
             if (run.mode === "codex") localStep(dir, run, i);
             else if (usesCueWebhookStep(run,s))updateStep(dir,run.id,s.id,cueWebhookProjectStep(dir,run,i));
             else if(usesBrowserProjectStep(dir,run,s))updateStep(dir,run.id,s.id,browserProjectStep(dir,run,i));
-            else if (usesNativeProjectStep(run, s))
+            else if (native)
               updateStep(dir, run.id, s.id, await androidProjectStep(dir, run, i));
             else if (run.mode === "connected" && s.role === "Poke")
               await pokeStep(dir, run, i);
             else await mailStep(dir, run, i);
           } catch (e) {
             const detail = e instanceof Error ? e.message : "연결 확인 필요";
-            if (usesNativeProjectStep(run, s)) {
+            if (e instanceof ContextSendDeferred) {
+              updateStep(dir, run.id, s.id, {
+                detail,
+                status: "waiting",
+                nextCheck: Date.now() + 3000,
+              });
+              return;
+            }
+            if (native) {
               const jobs=androidJobs(dir), job = jobs.find(j => j.id === (s.androidJobId || s.id)) || jobs.filter(j=>s.androidContextIds?.includes(j.id)).at(-1);
-              updateStep(dir, run.id, s.id, { detail, status: job && nativeAwaitingReply(job) ? "waiting" : "attention", nextCheck: Date.now() + 15000 });
+              const delay = canRecoverNative ? 60_000 : 15_000;
+              updateStep(dir, run.id, s.id, { transport: "android", detail, status: job && nativeCanContinue(job) ? "waiting" : "attention", nextCheck: Date.now() + delay });
               return;
             }
             updateStep(dir, run.id, s.id, {
@@ -643,8 +930,28 @@ export function startProjectEngine(dir: string) {
       }
     }
   }
-  const timer = setInterval(tick, 3000);
+  const engine = { startedAt: Date.now(), failedTicks: 0, busy, lastSuccessfulTick: undefined as number | undefined };
+  function runTick() {
+    try {
+      tick();
+      engineState.lastSuccessfulTick = Date.now();
+      engineState.failedTicks = 0;
+    } catch {
+      engineState.failedTicks++;
+    }
+  }
+  const timer = setInterval(runTick, 1000);
   timer.unref();
-  runtime.hubProjectEngine = { timer, busy };
-  tick();
+  const engineState = { ...engine, timer };
+  runtime.hubProjectEngine = engineState;
+  startTelegramHub(dir,(id,role,brief)=>{
+    createRun(dir,id,"hub",brief,"connected",role==="Team"?members:[role],undefined,role==="Team"?"project":"personal",undefined,role==="Team");
+  },(id,action,answer,stepId)=>{
+    if(action==="followup"){
+      const run=readRuns(dir).find(r=>r.id===id);
+      if(!run?.contest||!stepId)throw Error("공모전 후속 요청을 확인하세요.");
+      addTurn(dir,id,stepId,run.brief+"\n\n사용자의 추가 결정\n"+answer+"\n이전 접수 이력을 먼저 확인하고 같은 제출을 중복 실행하지 마세요.",run.contest.kind==="submission"?["Pickle"]:["Instinct"]);
+    }else controlRun(dir,id,action,stepId,answer);
+  });
+  runTick();
 }

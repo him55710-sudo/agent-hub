@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { androidProjectStep, usesNativeProjectStep, nativeContextParts } from "../src/lib/project-android";
-import { androidWireText } from "../src/lib/android-bridge";
+import { androidProjectStep, usesNativeProjectStep, nativeContextParts, referenceDeliveredToApp, recoverableAndroidForeground } from "../src/lib/project-android";
+import { androidForegroundChanged, androidWireText } from "../src/lib/android-bridge";
 import type { AndroidJob } from "../src/lib/android-bridge";
 import type { ProjectRun } from "../src/lib/project-plan";
 import { nativeJobQuestions } from "../src/lib/android-questions";
@@ -10,6 +10,42 @@ const transport = (job?: AndroidJob) => {
  let sends=0, reads=0, text="";
  return { configured:()=>true,find:()=>job,send:async(_dir:string,id:string,role:AndroidJob["role"],body:string)=>{sends++;text=body;return {id,role,body,wireText:"",state:"submitted" as const,at:"now"};},reply:async()=>{reads++;return job!;},lock:async<T>(action:()=>Promise<T>)=>action(),stats:()=>({sends,reads,text}) };
 };
+test("reference delivery to a verified app is distinct from a real completed task or an uncertain send",()=>{
+ const r=run(),step=r.stages[0],j={id:"reference",role:step.role,origin:{runId:r.id,stepId:step.id,title:r.title,from:"team"},state:"submitted",wireFormat:"readable",device:{runtime:"desktop",serial:"127.0.0.1:6610",package:"com.pickle.client"},detail:"실제 앱의 입력·전송 확인 · 서비스 답변 대기"} as AndroidJob;
+ assert.equal(referenceDeliveredToApp(j,r,step),true);assert.equal(j.reply,undefined);
+ for(const patch of [{state:"uncertain"},{state:"prepared"},{device:undefined},{wireFormat:undefined},{detail:"send clicked"},{origin:{...j.origin!,runId:"other"}},{reply:"usage limit reached"},{reply:"AUTOSS-ASK | approval"}])assert.equal(referenceDeliveredToApp({...j,...patch} as AndroidJob,r,step),false);
+});
+test("a foreground switch resumes a native request when its earlier reference is verified",()=>{
+ const r=run(),step=r.stages[0];
+ Object.assign(step,{status:"attention",transport:"android",androidContextIds:["part-1","part-2"],detail:`원문 자료 1/2 전달 · ${androidForegroundChanged}`});
+ const first:AndroidJob={id:"part-1",role:step.role,body:"reference",wireText:"reference",at:"now",origin:{runId:r.id,stepId:step.id,title:r.title,from:"team"},state:"reply",reply:"AH-CONTEXT-OK part-1"};
+ const unknown:AndroidJob={...first,id:"part-2",state:"uncertain",reply:undefined,detail:"Result unknown"};
+ assert.equal(recoverableAndroidForeground(r,step,[first]),true);
+ assert.equal(recoverableAndroidForeground(r,step,[first,unknown]),false);
+ assert.equal(recoverableAndroidForeground(r,{...step,quota:true},[first]),false);
+ assert.equal(recoverableAndroidForeground(r,{...step,detail:"Sign in"},[first]),false);
+ assert.equal(recoverableAndroidForeground(r,step,[{...first,origin:{...first.origin!,runId:"other"}}]),false);
+});
+test("verified reference delivery starts the same task once when the last acknowledgement is unavailable",async()=>{
+ const r=run();r.brief="실제 참고 문장입니다.\n".repeat(600);Object.assign(r.stages[0],{role:"Cue",messageVersion:2});
+ const jobs=new Map<string,AndroidJob>(),sent:string[]=[],read:string[]=[];
+ const t={configured:()=>true,find:(_d:string,id:string)=>jobs.get(id),lock:async<T>(f:()=>Promise<T>)=>f(),
+  send:async(_d:string,id:string,role:AndroidJob["role"],body:string,origin?:AndroidJob["origin"])=>{const j={id,role,body,origin,wireText:body,wireFormat:"readable",device:{runtime:"desktop",serial:"127.0.0.1:6610",package:"ai.manus.agents"},state:"submitted",at:new Date().toISOString(),detail:"실제 앱의 입력·전송 확인 · 서비스 답변 대기"} as AndroidJob;jobs.set(id,j);sent.push(id);return j;},
+  reply:async(_d:string,id:string)=>{read.push(id);return jobs.get(id)!;}};
+ let result;
+ for(let i=0;i<20;i++){result=await androidProjectStep("unused",r,0,t);if(read.length)break;}
+ assert.ok(sent.length>1);assert.ok(!sent.includes(r.stages[0].id));assert.deepEqual([...new Set(read)],[sent.at(-1)]);assert.equal(result!.status,"waiting");
+ const last=jobs.get(sent.at(-1)!)!;
+ last.at=new Date(Date.now()-6*60_000).toISOString();
+ last.state="uncertain";
+ await androidProjectStep("unused",r,0,t);assert.equal(sent.includes(r.stages[0].id),false);
+ last.state="submitted";
+ result=await androidProjectStep("unused",r,0,t);assert.equal(sent.at(-1),r.stages[0].id);assert.equal(result.status,"waiting");
+ assert.equal(last.reply,undefined);
+ await androidProjectStep("unused",r,0,t);assert.equal(sent.filter(id=>id===r.stages[0].id).length,1);
+ const root=jobs.get(r.stages[0].id)!;root.state="reply";root.reply=`AH-DONE ${root.id} Cue\nactual work result\nAH-END`;
+ result=await androidProjectStep("unused",r,0,t);assert.equal(result.status,"done");assert.equal(result.result,"actual work result");
+});
 test("Cue's input limit preserves all Unicode context and acknowledges every part before execution",async()=>{
  const body=("긴 자료 😊 \"quoted\"\n").repeat(700),id="12345678-1234-1234-1234-123456789abc",parts=nativeContextParts(id,body);
  assert.ok(parts.length>1);assert.deepEqual(parts,nativeContextParts(id,body));
@@ -30,10 +66,64 @@ test("Cue's input limit preserves all Unicode context and acknowledges every par
  assert.equal(sent.at(-1),"step-id");assert.equal(new Set(sent).size,sent.length);assert.equal(result.status,"waiting");
  assert.match(jobs.get("step-id")!.body,/now perform that original project request/);
 });
+test("a complete parent result on the final delivered context does not send the task a second time",async()=>{
+ const r=run(),root="12345678-1234-1234-1234-123456789abc";
+ r.brief="긴 실제 자료\n".repeat(700);
+ Object.assign(r.stages[0],{id:root,role:"Cue",messageVersion:2});
+ const jobs=new Map<string,AndroidJob>(),sent:string[]=[];
+ const t={configured:()=>true,find:(_dir:string,id:string)=>jobs.get(id),
+ send:async(_dir:string,id:string,role:AndroidJob["role"],body:string,origin?:AndroidJob["origin"])=>{
+   const job={id,role,body,origin,state:"submitted" as const,at:"now",wireText:"",wireFormat:"readable" as const};jobs.set(id,job);sent.push(id);return job;
+ },reply:async(_dir:string,id:string)=>{
+   const j=jobs.get(id)!;j.state="reply";j.replyAt="later";
+   j.reply=j.body.includes(`최종 회신은 첫 줄 AH-DONE ${root} Cue,`)?`AH-DONE ${root} Cue\nrequest_id: ${root}\n실제 제안\nAH-END`:`AH-CONTEXT-OK ${id}`;
+   return j;
+ },lock:async<T>(action:()=>Promise<T>)=>action()};
+ let result;
+ for(let i=0;i<20;i++){
+   result=await androidProjectStep("unused",r,0,t);
+   if(result.status==="done")break;
+ }
+ assert.equal(result?.status,"done");
+ assert.match(result!.result!,/실제 제안/);
+ assert.equal(sent.includes(root),false);
+ assert.ok(sent.length>1);
+ assert.equal(result?.androidJobId,sent.at(-1));
+});
 test("existing mail conversations never switch transport or duplicate delivery",()=>{
  const r=run();assert.equal(usesNativeProjectStep(r,r.stages[0]),true);
  r.stages[0].threadId="already-sent";assert.equal(usesNativeProjectStep(r,r.stages[0]),false);
  r.mode="mail";delete r.stages[0].threadId;assert.equal(usesNativeProjectStep(r,r.stages[0]),false);
+});
+test("a paused native reference resumes the same verified draft once", async () => {
+ const r=run();
+ r.brief="긴 실제 대조 자료입니다.\n".repeat(780);
+ const step=r.stages[0];
+ Object.assign(step,{role:"Vooy",messageVersion:2});
+ const jobs=new Map<string,AndroidJob>();
+ const writes:string[]=[];
+ const submits:string[]=[];
+ const transport={
+   configured:()=>true,find:(_dir:string,id:string)=>jobs.get(id),
+   lock:async<T>(action:()=>Promise<T>)=>action(),
+   send:async(_dir:string,id:string,role:AndroidJob["role"],body:string,origin?:AndroidJob["origin"])=>{
+     const job:AndroidJob={id,role,body,origin,wireText:body,state:"prepared",at:"now"};
+     jobs.set(id,job);writes.push(id);return job;
+   },
+   submit:async(_dir:string,id:string)=>{
+     const job=jobs.get(id)!;
+     submits.push(id);
+     job.state="submitted";
+     return job;
+   },
+   reply:async(_dir:string,id:string)=>jobs.get(id)!,
+ };
+ assert.equal((await androidProjectStep("unused",r,0,transport)).status,"waiting");
+ assert.equal((await androidProjectStep("unused",r,0,transport)).status,"waiting");
+ await androidProjectStep("unused",r,0,transport);
+ assert.equal(writes.length,1);
+ assert.deepEqual(submits,writes);
+ assert.notEqual(writes[0],step.id);
 });
 test("Cue's actual plan is included in the peer native request",async()=>{
  const r=run();r.stages.unshift({id:"plan",role:"Cue",phase:"plan",work:"배정",status:"done",result:"REAL_CUE_PLAN: evidence first"});
@@ -42,6 +132,17 @@ test("Cue's actual plan is included in the peer native request",async()=>{
  assert.equal(result.status,"waiting");assert.equal(result.transport,"android");assert.equal(t.stats().sends,1);
  assert.match(t.stats().text,/REAL_CUE_PLAN: evidence first/);assert.match(t.stats().text,/AH-DONE step-id Pickle/);
  assert.match(t.stats().text,/Do not look them up in your provider's agent list/);
+});
+test("an unwrapped Cue plan requires every actual recipient on the same project and request",async()=>{
+ const r=run(), peers=["Pickle","Vooy","Dot","Instinct","Poke"] as const;
+ r.stages=[{id:"plan-id",turnId:"t",role:"Cue",phase:"plan",work:"배정",status:"waiting"}, ...peers.map(role=>({id:role,turnId:"t",role,phase:"contribution" as const,work:"review",status:"pending" as const}))];
+ const lines=peers.map(role=>"[TO:"+role+"] Review one criterion independently.");
+ const job:AndroidJob={id:"plan-id",role:"Cue",body:"업무 배정",wireText:"",at:"now",state:"reply",origin:{runId:r.id,from:"owner",title:r.title}};
+ const check=(rows:string[],nonce="plan-id",origin=job.origin)=>androidProjectStep("unused",r,0,transport({...job,origin,reply:[...rows,"request_id: "+nonce].join("\n")}));
+ assert.equal((await check(lines)).status,"done");
+ assert.equal((await check([...lines.slice(0,-1),lines[0]])).status,"attention");
+ assert.equal((await check(lines,"another-request")).status,"attention");
+ assert.equal((await check(lines,"plan-id",{...job.origin!,runId:"other"})).status,"attention");
 });
 test("a native receipt alone cannot complete a project or resend an uncertain action",async()=>{
  const r=run(),job={id:"step-id",role:"Pickle",body:"",wireText:"",at:"now",state:"uncertain"} as AndroidJob;

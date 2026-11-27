@@ -1,7 +1,8 @@
-import { androidConfig, androidJobs, androidLock, androidWireText, readAndroidReply, sendAndroidMessage, type AndroidJob } from "./android-bridge";
-import { createHash } from "node:crypto";
+import { androidConfig, androidForegroundChanged, androidJobs, androidLock, androidWireText, readableAndroidText, readAndroidReply, releaseOversizedDraft, sendAndroidMessage, submitAndroidMessage,verifyJobDevice,contextAcknowledged, type AndroidJob } from "./android-bridge";
+import { createHash, randomUUID } from "node:crypto";
 import { completedPacket, makeHandoff, type ProjectRun, type Step } from "./project-plan";
 import { quotaNotice } from "./discussion";
+import { contextMaySend } from "./execution-context";
 import { syncAndroidNotes } from "./android-notion";
 
 export const nativeProjectRole = (role: string) => role === "Cue" || role === "Pickle" || role === "Vooy";
@@ -9,28 +10,31 @@ type Transport = {
   configured: (dir: string, role: Step["role"]) => boolean;
   find: (dir: string, id: string) => AndroidJob | undefined;
   send: typeof sendAndroidMessage;
+  submit?: typeof submitAndroidMessage;
   reply: typeof readAndroidReply;
   lock: typeof androidLock;
 };
 const actual: Transport = {
   configured: (dir, role) => { const app = androidConfig(dir).apps[role]; return !!(app?.input && app.send && app.response); },
   find: (dir, id) => androidJobs(dir).find(job => job.id === id),
-  send: sendAndroidMessage, reply: readAndroidReply, lock: androidLock,
+  send: sendAndroidMessage, submit: submitAndroidMessage,
+  reply: (dir, id, interactivePoll) => readAndroidReply(dir, id, interactivePoll, true), lock: androidLock,
 };
 export function usesNativeProjectStep(run: ProjectRun, step: Step) {
   return run.mode === "connected" && nativeProjectRole(step.role) && !step.threadId && step.transport !== "cue-webhook" && !step.cueWebhookJobId;
 }
-export function nativeContextParts(id: string, body: string, maxChars = 3000) {
-  if(androidWireText(id,body,true).length<=maxChars)return [];
+export function nativeContextParts(id: string, body: string, maxChars = 3000, readable = false) {
+  const wire = readable ? readableAndroidText : (id:string,body:string)=>androidWireText(id,body,true);
+  if(wire(id,body).length<=maxChars)return [];
   const parts: {id:string;body:string}[]=[];
   const digest=createHash("sha256").update(body).digest("hex");
   let offset=0;
   while(offset<body.length) {
-    const hash=createHash("sha256").update(`native-context-v2:${id}:${digest}:${parts.length}`).digest("hex").slice(0,32);
+    const hash=createHash("sha256").update(`native-context-${readable?"v3":"v2"}:${id}:${digest}:${parts.length}`).digest("hex").slice(0,32);
     const partId=`${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20)}`;
-    const prefix=`Context part ${parts.length+1} for project request ${id}. Store as reference until the final request arrives. Do not perform tasks or contact anyone yet. Reply only AH-CONTEXT-OK followed by this message's own request_id. Reference text follows:\n`;
-    let length=Math.min(2200,body.length-offset);
-    while(length>0 && androidWireText(partId,prefix+body.slice(offset,offset+length),true).length>maxChars)length-=50;
+    const prefix=readable ? `참고 자료 ${parts.length+1} · 업무 번호 ${id}\n앱의 글자 제한 때문에 자료를 나눠 보냅니다. 마지막 업무 요청이 올 때까지 이 자료만 보관해 주세요.\n이번에는 AH-CONTEXT-OK 다음에 아래 연결 확인 번호만 답해 주세요.\n\n` : `Context part ${parts.length+1} for project request ${id}. Store as reference until the final request arrives. Do not perform tasks or contact anyone yet. Reply only AH-CONTEXT-OK followed by this message's own request_id. Reference text follows:\n`;
+    let length=Math.min(maxChars<=3000 ? 2200 : maxChars-900,body.length-offset);
+    while(length>0 && wire(partId,prefix+body.slice(offset,offset+length)).length>maxChars)length-=50;
     if(offset+length<body.length) {
       const newline=body.lastIndexOf("\n",offset+length-1);
       if(newline>=offset+400)length=newline+1-offset;
@@ -46,41 +50,84 @@ export function nativeContextParts(id: string, body: string, maxChars = 3000) {
   }
   return parts;
 }
-export function nativeAwaitingReply(job: AndroidJob) {
-  return job.state==="submitted" || (job.state==="uncertain" && job.detail==="입력칸은 비었지만 실제 대화의 전송 원문을 확인하지 못했습니다. 자동 재전송하지 않습니다.");
+export function nativeCanContinue(job: AndroidJob) {
+  return job.state==="prepared" || job.state==="submitted" || (job.state==="uncertain" && job.detail==="입력칸은 비었지만 실제 대화의 전송 원문을 확인하지 못했습니다. 자동 재전송하지 않습니다.");
+}
+export function referenceDeliveredToApp(job:AndroidJob,run:ProjectRun,step:Step){
+  if(job.origin?.runId!==run.id||job.origin.stepId!==step.id||job.role!==step.role||quotaNotice(job.reply||"")||job.reply?.includes("AUTOSS-ASK"))return false;
+  // submitted is persisted only after the bound chat shows the full outgoing
+  // original and its composer has cleared. It is delivery to the app, not an AI
+  // acknowledgement or completed work. Genuine unsolicited reference replies
+  // remain references; the final request still needs its own correlated reply.
+  return job.state==="reply"&&!!job.reply || job.state==="submitted"&&job.wireFormat==="readable"&&!!job.device&&job.detail==="실제 앱의 입력·전송 확인 · 서비스 답변 대기";
+}
+export function recoverableAndroidForeground(run:ProjectRun,step:Step,jobs:AndroidJob[]) {
+  if (step.status !== "attention" || step.quota || step.transport !== "android" ||
+    !step.detail?.endsWith(androidForegroundChanged)) return false;
+  const linked = jobs.filter(job => job.id === (step.androidJobId || step.id) || step.androidContextIds?.includes(job.id));
+  // Existing portions retain their IDs. A possibly sent portion must first be
+  // resolved by observing the original conversation.
+  return linked.every(job => job.origin?.runId === run.id && job.origin.stepId === step.id && job.role === step.role &&
+    (nativeCanContinue(job) || referenceDeliveredToApp(job,run,step)));
 }
 export async function androidProjectStep(dir: string, run: ProjectRun, index: number, transport: Transport = actual): Promise<Partial<Step>> {
   const step = run.stages[index], id = step.androidJobId || step.id;
   const link = { androidJobId: id, transport: "android" as const };
   if (!transport.configured(dir, step.role)) return { ...link, status: "attention", detail: "실제 앱의 입력·전송·답변 연결을 먼저 확인하세요. 메일로 자동 우회하지 않습니다." };
   return transport.lock(async () => {
+    if (transport === actual && !contextMaySend(dir,run.id,step.id)) return { ...link, status:"waiting", detail:"다른 대화 종료 후 저장한 위치에서 복귀합니다.", nextCheck:Date.now()+3000 };
     let job = transport.find(dir, id);
+    if(job?.state==="prepared" && transport.submit)job=await transport.submit(dir,id);
+    if (job && transport===actual && await releaseOversizedDraft(dir,job))
+      return {previousAndroidJobs:[...(step.previousAndroidJobs||[]),id],androidJobId:randomUUID(),status:"pending",nextCheck:0,detail:"전송 전 입력 제한 확인 · 같은 업무의 원문을 분할 전달합니다."};
     if (!job) {
       const routing = "Agent Hub transport: Cue, Pickle, Vooy, Dot, Instinct and Poke are separate real services. Agent Hub delivers this chat to the named service and forwards the actual replies. Do not look them up in your provider's agent list or ask for canonical agent IDs. For Cue's planning phase, only WRITE the assignments in this chat; Agent Hub sends them to the peers. For synthesis, use only the peer replies supplied below. Do not contact the peers yourself.";
       const packet = `최종 회신은 첫 줄 AH-DONE ${step.id} ${step.role}, 다음 줄부터 실제 결과, 마지막 줄 AH-END 형식으로 작성하세요. request_id ${id}도 실제 결과 안에 포함하세요. 단순 수신 확인은 완료가 아닙니다.`;
-      const body=[routing, makeHandoff(run, index), step.feedback ? "Owner clarification for this same project step:\n" + step.feedback : "", packet].filter(Boolean).join("\n\n");
-      const origin: AndroidJob["origin"]={ runId: run.id, title: run.title, from: step.phase === "contribution" ? "Cue" : step.phase === "synthesis" ? "team" : "owner" };
-      const limit=androidConfig(dir).apps[step.role]?.maxInputChars ?? (step.role==="Cue"?3000:undefined);
-      const parts=limit?nativeContextParts(id,body,limit):[];
+      const readable=step.messageVersion===2;
+      const body=[readable ? "AUTOSS Hub가 "+step.role+"에게 전달하는 요청입니다." : run.council ? "Kirio forwards this private request directly to you." : routing, makeHandoff(run, index), step.feedback ? "같은 업무의 추가 설명\n" + step.feedback : "", packet].filter(Boolean).join("\n\n");
+      const origin: AndroidJob["origin"]={ runId: run.id, stepId:step.id, title: run.title, from: run.council ? "team" : step.phase === "contribution" ? "Cue" : step.phase === "synthesis" ? "team" : "owner" };
+      const limit=androidConfig(dir).apps[step.role]?.maxInputChars ?? (step.role==="Cue"?3000:8000);
+      const parts=limit?nativeContextParts(id,body,limit,readable):[];
       const contextLink=parts.length?{androidContextIds:parts.map(part=>part.id)}:{};
       for(const [partIndex,part] of parts.entries()) {
         let context=transport.find(dir,part.id);
         if(!context) {
-          context=await transport.send(dir,part.id,step.role,part.body,origin);
-          return {...link,...contextLink,started:context.at,status:nativeAwaitingReply(context)?"waiting":"attention",detail:`원문 자료 ${partIndex+1}/${parts.length} 전달 · ${context.detail||context.state}`,nextCheck:Date.now()+12000};
+          context=await transport.send(dir,part.id,step.role,part.body,origin,readable);
+          return {...link,...contextLink,started:context.at,status:nativeCanContinue(context)?"waiting":"attention",detail:`원문 자료 ${partIndex+1}/${parts.length} 전달 · ${context.detail||context.state}`,nextCheck:Date.now()+12000};
         }
         if(context.role!==step.role || context.body!==part.body)throw Error("원문 자료 요청의 수신자나 내용이 다릅니다.");
-        if(context.state!=="reply")context=await transport.reply(dir,part.id);
-        if(context.state==="reply" && context.reply?.includes(`AH-CONTEXT-OK ${part.id}`))continue;
-        return {...link,...contextLink,status:nativeAwaitingReply(context)?"waiting":"attention",detail:`원문 자료 ${partIndex+1}/${parts.length} 수신 확인 대기 · ${context.detail||context.state}`,nextCheck:Date.now()+12000};
+        if(transport===actual)verifyJobDevice(context,androidConfig(dir));
+        if(context.state==="prepared" && transport.submit) {
+          context=await transport.submit(dir,part.id);
+          return {...link,...contextLink,status:nativeCanContinue(context)?"waiting":"attention",detail:`원문 자료 ${partIndex+1}/${parts.length} · ${context.detail||context.state}`,nextCheck:Date.now()+12000};
+        }
+        if(partIndex<parts.length-1&&referenceDeliveredToApp(context,run,step))continue;
+        if(context.state!=="reply")context=await transport.reply(dir,part.id,!!run.contest);
+        if(quotaNotice(context.reply||""))return {...link,...contextLink,nativeReply:context.reply,quota:true,status:"attention",detail:"실제 앱의 참고자료 회신에서 사용량 제한을 확인했습니다."};
+        const earlyResult=partIndex===parts.length-1 && context.origin?.runId===run.id && context.origin.stepId===step.id && context.reply && completedPacket(context.reply,step.id,step.role);
+        if(context.state==="reply" && earlyResult)return {...link,...contextLink,androidJobId:context.id,status:"done",quota:false,result:earlyResult,finished:context.replyAt,detail:"마지막 자료에 대한 실제 완료 회신 확인 · 업무를 다시 전송하지 않았습니다."};
+        if(context.state==="reply" && contextAcknowledged(context.reply||"",part.id))continue;
+        // An app can hide a reference acknowledgement as its conversation scrolls.
+        // Once full delivery is verified, send the separate start request once if
+        // no completed result was found. The reference alone never completes work.
+        if(context.state==="submitted" && !context.reply && referenceDeliveredToApp(context,run,step) &&
+           Date.now()-Date.parse(context.at)>=5*60_000)continue;
+        return {...link,...contextLink,status:nativeCanContinue(context)?"waiting":"attention",detail:`원문 자료 ${partIndex+1}/${parts.length} 수신 확인 대기 · ${context.detail||context.state}`,nextCheck:Date.now()+12000};
       }
-      job = await transport.send(dir, id, step.role, parts.length ? `All ${parts.length} context parts for ${id} were acknowledged in this same chat. Assemble their reference text in order and now perform that original project request. Use only the supplied actual peer replies and distinguish unverified items.\n${packet}` : body, origin);
-      return { ...link,...contextLink, started: job.at, status: nativeAwaitingReply(job) ? "waiting" : "attention", detail: job.detail || "실제 앱 전송 상태 확인", nextCheck: Date.now() + 12000 };
+      const assembled = readable ? `업무 시작 · ${step.role}\n위 참고 자료 ${parts.length}개를 이 대화에 전달했습니다. 업무 번호 ${id}의 자료를 순서대로 이어서 원래 요청을 수행해 주세요.\n${packet}` : `All ${parts.length} context parts for ${id} were delivered in this same chat. Assemble their reference text in order and now perform that original project request. Use only the supplied actual peer replies and distinguish unverified items.\n${packet}`;
+      job = await transport.send(dir, id, step.role, parts.length ? assembled : body, origin,readable);
+      return { ...link,...contextLink, started: job.at, status: nativeCanContinue(job) ? "waiting" : "attention", detail: job.detail || "실제 앱 전송 상태 확인", nextCheck: Date.now() + 3000 };
     }
     if (job.role !== step.role) throw Error("프로젝트 요청과 실제 앱의 수신자가 다릅니다.");
-    if (job.state !== "reply") job = await transport.reply(dir, id);
+    if (job.state !== "reply") job = await transport.reply(dir, id, !!run.contest);
     if (job.state === "reply" && job.reply) {
-      const result = completedPacket(job.reply, step.id, step.role);
+      let result = completedPacket(job.reply, step.id, step.role);
+      if (!result && !run.council && step.phase === "plan" && step.role === "Cue" && job.origin?.runId === run.id && job.reply.endsWith("request_id: " + id)) {
+        const assignments = job.reply.split("\n").slice(0,-1);
+        const peers = run.stages.filter(s=>s.turnId===step.turnId && s.phase==="contribution").map(s=>s.role);
+        const addressed = assignments.map(line=>line.match(/^\[TO:(\w+)\]\s+\S.{8,}$/)?.[1]);
+        if (peers.length && addressed.length===peers.length && peers.every(role=>addressed.includes(role))) result=job.reply;
+      }
       if (quotaNotice(job.reply)) return { ...link, nativeReply: job.reply, quota: true, status: "attention", detail: "실제 앱 답변에서 사용량 제한을 확인했습니다. 한도 복구 후 재시도할 수 있습니다." };
       if (result) {
         if (transport === actual) void syncAndroidNotes(dir).catch(() => {});
@@ -88,7 +135,7 @@ export async function androidProjectStep(dir: string, run: ProjectRun, index: nu
       }
       return { ...link, nativeReply: job.reply, status: "attention", detail: "실제 앱 회신을 받았지만 완료 형식이 없습니다. 확인 요청에 답하거나 원문을 검토하세요." };
     }
-    if (!nativeAwaitingReply(job)) return { ...link, status: "attention", detail: job.detail || "앱 초안·전송 결과 확인 필요 · 자동 재전송하지 않습니다." };
-    return { ...link, status: "waiting", detail: job.state==="uncertain" ? "전송 원문 확인 보류 · 자동 재전송 없이 실제 답변 대기" : "실제 앱 전송 확인 · 같은 요청 ID의 완료 답변 대기", nextCheck: Date.now() + 12000 };
+    if (!nativeCanContinue(job)) return { ...link, status: "attention", detail: job.detail || "앱 초안·전송 결과 확인 필요 · 자동 재전송하지 않습니다." };
+    return { ...link, status: "waiting", detail: job.state==="uncertain" ? "전송 원문 확인 보류 · 자동 재전송 없이 실제 답변 대기" : "실제 앱 전송 확인 · 같은 요청 ID의 완료 답변 대기", nextCheck: Date.now() + (Date.now()-Date.parse(job.at)<120000?3000:10000) };
   });
 }

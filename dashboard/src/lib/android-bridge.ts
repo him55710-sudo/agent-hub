@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import {completeScreenPng} from "./screen-image";
 import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import type { ActiveRole } from "./operating-guide";
 import { AGENTS } from "./agents";
 import { Parser } from "htmlparser2";
 import { randomUUID } from "node:crypto";
+import { contextMaySend, ContextSendDeferred } from "./execution-context";
 import { androidInputArtifact, pasteAndroidText } from "./android-input";
 import { androidEnvironment, androidExecutable, androidRuntimeList, type AndroidRuntime } from "./android-runtime";
 
@@ -24,6 +26,7 @@ export type AndroidNode = {
   password: boolean;
   clickable: boolean;
   enabled: boolean;
+  scrollable?: boolean;
 };
 type Selector = Pick<AndroidNode, "resource" | "className" | "description"> & { anchor?: "input-bottom-right" };
 export type AndroidApp = {
@@ -49,8 +52,11 @@ export type AndroidJob = {
   device?: { runtime: AndroidRuntime; serial: string; package: string };
   reply?: string;
   replyAt?: string;
+  splitDraftVerified?: boolean;
+  wireFormat?: "readable";
+  draftParked?: boolean;
   detail?: string;
-  origin?: { runId: string; title: string; from: "owner" | "Cue" | "team" };
+  origin?: { runId: string; stepId?: string; title: string; from: "owner" | "Cue" | "team" };
 };
 function read<T>(dir: string, file: string, fallback: T): T {
   try {
@@ -109,6 +115,7 @@ export function androidNodes(xml: string): AndroidNode[] {
       password,
       clickable: a.clickable === "true",
       enabled: a.enabled !== "false",
+      scrollable: a.scrollable === "true",
     });
     parents.push(nodes.length-1);
   },onclosetag(name){if(name==="node")parents.pop();}},{xmlMode:true,decodeEntities:true});
@@ -140,6 +147,26 @@ export async function readCurrentAndroidScreen(dir: string, packages: readonly s
     const xml = await hierarchyXml(dir);
     if (await focus() !== packageName) return;
     return { packageName, xml, nodes: androidNodes(xml) };
+  });
+}
+export async function readBoundAndroidConversation(dir:string,role:ActiveRole){
+  if(androidBusy())return;
+  return androidLock(async()=>{
+    const config=androidConfig(dir),app=config.apps[role];
+    if(!app?.requiredMarkers?.length)return;
+    const original=await currentAndroidPackage(dir);
+    const originalRole=Object.entries(config.apps).find(([,candidate])=>candidate?.package===original)?.[0] as ActiveRole|undefined;
+    // Collect only the already-bound chats. A pending request takes the next lock.
+    try{
+      await openApp(dir,role);
+      await waitAndroidChat(()=>hierarchy(dir),app);
+      const xml=await hierarchyXml(dir),nodes=androidNodes(xml);
+      verifyAndroidChat(nodes,app);
+      if(await currentAndroidPackage(dir)!==app.package)return;
+      return {packageName:app.package,xml,nodes};
+    }finally{
+      if(originalRole&&originalRole!==role)await openApp(dir,originalRole);
+    }
   });
 }
 export async function androidStatus(dir: string) {
@@ -213,6 +240,7 @@ export async function connectAndroid(dir: string, address: string, runtime: Andr
 }
 const host = globalThis as typeof globalThis & { androidBridgeTail?: Promise<void>; androidBridgeQueued?: number };
 export const androidBusy = () => (host.androidBridgeQueued || 0) > 0;
+export const androidForegroundChanged = "실제 앱 화면이 다른 창에 가려졌거나 전환 중입니다. 앱 화면을 확인하세요.";
 export async function androidLock<T>(action: () => Promise<T>): Promise<T> {
   host.androidBridgeQueued = (host.androidBridgeQueued || 0) + 1;
   const prior = host.androidBridgeTail ?? Promise.resolve();
@@ -276,12 +304,15 @@ export async function captureAndroid(dir: string, role?: ActiveRole) {
   return { at: new Date().toISOString(), nodes };
 }
 export async function screenshotAndroid(dir: string,timeoutMs=20000) {
-  return (await adb(dir, ["exec-out", "screencap", "-p"], true,timeoutMs))
-    .stdout as Buffer;
+  for(let attempt=0;attempt<2;attempt++){
+    const image=(await adb(dir, ["exec-out", "screencap", "-p"], true,timeoutMs)).stdout as Buffer;
+    if(completeScreenPng(image))return image;
+  }
+  throw Error("앱 화면 수신이 중단됐습니다. 다음 갱신에서 다시 확인합니다.");
 }
 export function verifyAndroidChat(nodes: AndroidNode[], app: AndroidApp) {
   const own = nodes.filter(n=>n.packageName===app.package);
-  if (!own.length) throw Error("실제 앱 화면이 다른 창에 가려졌거나 전환 중입니다. 앱 화면을 확인하세요.");
+  if (!own.length) throw Error(androidForegroundChanged);
   if (own.some(n=>n.password)) throw Error("로그인·인증 화면에서는 입력하지 않습니다. 앱의 채팅 화면을 여세요.");
   if (app.requiredMarkers?.some(marker=>!own.some(n=>n.text===marker || n.description===marker)))
     throw Error("연결할 때 확인한 채팅 화면이 아닙니다. 앱의 대화창을 다시 여세요.");
@@ -350,12 +381,17 @@ export function androidWireText(id: string, body: string, unicode = false) {
     json
   );
 }
+export const isContextPart = (body: string) => body.startsWith("Context part ") || body.startsWith("참고 자료 ");
+export function readableAndroidText(id:string, body:string) {
+  return body + "\n\n연결 확인 번호\nrequest_id: " + id;
+}
 export async function sendAndroidMessage(
   dir: string,
   id: string,
   role: ActiveRole,
   body: string,
   origin?: AndroidJob["origin"],
+  readable = false,
 ) {
   const prior = androidJobs(dir).find((j) => j.id === id);
   if (prior) {
@@ -363,11 +399,21 @@ export async function sendAndroidMessage(
       throw Error("이미 다른 요청에 사용한 식별자입니다.");
     return prior;
   }
-  const app = await openApp(dir, role),
-    before = await waitAndroidChat(()=>hierarchy(dir),app),
-    input = element(verifyAndroidChat(before,app), app.input);
+  if (!contextMaySend(dir, origin?.runId,origin?.stepId)) throw new ContextSendDeferred();
+  const app = await openApp(dir, role);
+  let before = await waitAndroidChat(()=>hierarchy(dir),app);
+  let input = element(verifyAndroidChat(before,app), app.input);
   const artifact = androidConfig(dir).runtime === "desktop" ? androidInputArtifact() : undefined;
-  const wireText = androidWireText(id, body, !!artifact);
+  const held=androidJobs(dir).find(job=>job.role===role&&job.state==="prepared"&&job.origin&&!contextMaySend(dir,job.origin.runId,job.origin.stepId||job.id)&&job.wireText===input.text);
+  if(held && artifact){
+    const list=androidJobs(dir),saved=list.find(job=>job.id===held.id)!;
+    saved.draftParked=true;
+    writeTeamJson(dir,"android-jobs.json",list);
+    await pasteAndroidText(dir,artifact,app,"",undefined,args=>adb(dir,args),held.wireText);
+    before=verifyAndroidChat(await hierarchy(dir),app);
+    input=element(before,app.input);
+  }
+  const wireText = readable && artifact ? readableAndroidText(id,body) : androidWireText(id, body, !!artifact);
   const inputLimit = app.maxInputChars ?? (role === "Cue" ? 3000 : undefined);
   if (inputLimit && wireText.length > inputLimit) throw Error(`실제 앱의 ${inputLimit}자 입력 제한을 넘었습니다. 한국어 전달 인코딩을 포함한 길이입니다. 요청을 줄이거나 원문 입력 연결을 사용하세요.`);
   if (input.packageName !== app.package || before.some((n) => n.password))
@@ -383,6 +429,7 @@ export async function sendAndroidMessage(
     role,
     body,
     wireText,
+    ...(readable && artifact ? { wireFormat: "readable" as const } : {}),
     at: new Date().toISOString(),
     state: "sending",
     ...(origin ? { origin } : {}),
@@ -420,7 +467,7 @@ export async function sendAndroidMessage(
   save();
   return job;
 }
-function verifyJobDevice(job: AndroidJob, config: AndroidConfig) {
+export function verifyJobDevice(job: AndroidJob, config: AndroidConfig) {
   if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== config.apps[job.role]?.package))
     throw Error("이 요청을 전송했던 Android 기기와 앱을 먼저 다시 연결하세요.");
 }
@@ -428,13 +475,22 @@ export async function submitAndroidMessage(dir: string, id: string) {
   const jobs=androidJobs(dir), job=jobs.find(j=>j.id===id);
   if (!job) throw Error("앱에 준비한 요청을 선택하세요.");
   if (job.state!=="prepared") return job;
+  if (!contextMaySend(dir, job.origin?.runId,job.origin?.stepId||job.id)) return job;
   verifyJobDevice(job,androidConfig(dir));
   const app=await openApp(dir,job.role);
   try {
-    const nodes=verifyAndroidChat(await hierarchy(dir),app);
+    let nodes=verifyAndroidChat(await hierarchy(dir),app);
+    if(job.draftParked){
+      const artifact=androidInputArtifact(),input=element(nodes,app.input);
+      if(!artifact || (input.text && input.text!==job.wireText))throw Error("보관한 원문을 복원할 빈 입력칸을 확인하세요.");
+      if(!input.text)await pasteAndroidText(dir,artifact,app,job.wireText,app.maxInputChars,args=>adb(dir,args));
+      nodes=verifyAndroidChat(await hierarchy(dir),app);
+      delete job.draftParked;
+    }
     if (nodes.some(n => /Button$/.test(n.className) && ["붙여넣기", "전체 선택", "Paste", "Select all"].includes(n.text || n.description))) throw Error("텍스트 편집 메뉴가 열려 있습니다. 입력칸을 한 번 눌러 닫은 뒤 전송하세요.");
     if (element(nodes,app.input).text!==job.wireText) throw Error("앱 초안이 변경됐습니다. 원문을 확인하세요.");
     const send=element(nodes,app.send);
+    if (!contextMaySend(dir, job.origin?.runId,job.origin?.stepId||job.id)) return job;
     // Persist the ambiguous boundary before the irreversible send click.
     job.state="sending"; job.detail="실제 앱에서 전송 확인 중";
     writeTeamJson(dir,"android-jobs.json",jobs);
@@ -447,37 +503,150 @@ export async function submitAndroidMessage(dir: string, id: string) {
   writeTeamJson(dir,"android-jobs.json",jobs);
   return job;
 }
-export async function readAndroidReply(dir: string, id: string) {
+export async function releaseOversizedDraft(dir:string, job:AndroidJob) {
+  if (!job.origin || job.state!=="uncertain" || job.reply || !["Vooy","Pickle"].includes(job.role) || job.wireText.length<=8000) return false;
+  const inputFailed = job.detail === "실제 앱에 원문을 입력했는지 확인하지 못했습니다. 앱 초안을 확인하세요.";
+  if (!inputFailed && job.detail!=="채팅 요소를 현재 화면에서 하나로 확인하지 못했습니다.") return false;
+  const config=androidConfig(dir), art=androidInputArtifact();
+  if(config.runtime!=="desktop" || !art)return false;
+  verifyJobDevice(job,config);
+  const app=await openApp(dir,job.role), nodes=await waitAndroidChat(()=>hierarchy(dir),app);
+  const draft=element(nodes,app.input).text;
+  if(nodes.some(n=>!n.editable && (n.text||n.description).includes(job.id)))return false;
+  if(!draft)return inputFailed || job.splitDraftVerified===true;
+  if(draft!==job.wireText || !app.send)return false;
+  const buttons=nodes.filter(n=>n.className===app.send!.className && n.description===app.send!.description && (!app.send!.resource || n.resource===app.send!.resource));
+  if(buttons.length!==1 || buttons[0].enabled)return false;
+  // The bound conversation still contains our exact draft and its send control is disabled.
+  // A retry after interruption may clear only this draft, through a native compare-and-set.
+  const jobs=androidJobs(dir), active=jobs.find(j=>j.id===job.id);
+  if(!active || active.state!==job.state || active.reply || active.wireText!==draft)return false;
+  active.splitDraftVerified=true;
+  writeTeamJson(dir,"android-jobs.json",jobs);
+  await pasteAndroidText(dir,art,app,"",undefined,args=>adb(dir,args),draft);
+  return element(verifyAndroidChat(await hierarchy(dir),app),app.input).text==="";
+}
+export async function readAndroidReply(dir: string, id: string, interactivePoll = false, honorProjectPause = false) {
   const jobs = androidJobs(dir),
     job = jobs.find((j) => j.id === id);
   if (!job) throw Error("요청을 선택하세요.");
+  const mayRead = () => !honorProjectPause || contextMaySend(dir, job.origin?.runId, job.origin?.stepId);
+  if (!mayRead()) throw new ContextSendDeferred();
   const config = androidConfig(dir);
   verifyJobDevice(job,config);
   const app = await openApp(dir, job.role);
   if (!app.response) throw Error("실제 답변 요소를 먼저 지정하세요.");
-  const nodes = verifyAndroidChat(await hierarchy(dir),app);
-  const reply = app.package === "com.vooy.mobile" && job.origin
-    ? await readVooyPacket(dir, app, job, nodes)
-    : extractAndroidReply(nodes,app,job,jobs.map(item=>item.wireText));
+  const nodes = await waitAndroidChat(() => guardedReplyHierarchy(dir, mayRead), app);
+  const wires=jobs.map(item=>item.wireText);
+  const visible=extractAndroidReply(nodes,app,job,wires);
+  const tail = hasPagedAndroidReply(nodes,app,job,wires);
+  let reply=visible || (job.origin && (!isContextPart(job.body) || contextCompletionId(job)) && tail ? await readPagedAndroidPacket(dir,app,job,nodes,wires,mayRead) : undefined);
+  const fast=interactivePoll || /개인 1:1 대화|Telegram 6인 팀 대화/.test(job.body);
+  if (!reply && mayRead() && job.origin && ["ai.manus.agents","com.pickle.client","com.vooy.mobile"].includes(app.package) &&
+      Date.now()-Date.parse(job.at)>(fast?5000:60000) && (recentSearch.get(job.id)||0)<Date.now()) {
+    recentSearch.set(job.id,Date.now()+(fast?20000:120000));
+    reply=await findRecentAndroidReply(dir,app,job,nodes,wires,mayRead,fast);
+  }
   if (reply) {
+    recentSearch.delete(job.id);
     job.reply = reply;
     job.replyAt = new Date().toISOString();
     job.state = "reply";
     job.detail = "실제 앱에서 같은 요청 ID의 답변 확인";
-    writeTeamJson(dir, "android-jobs.json", jobs);
+    const latest = androidJobs(dir), index = latest.findIndex(entry => entry.id === job.id);
+    if (index < 0 || latest[index].role !== job.role) throw Error("원본 앱 요청을 다시 확인하세요.");
+    if (latest[index].state === "reply" && latest[index].reply === reply) return latest[index];
+    latest[index] = job;
+    writeTeamJson(dir, "android-jobs.json", latest);
   }
   return job;
+}
+const recentSearch = new Map<string, number>();
+function guardedReplyHierarchy(dir: string, mayRead: () => boolean) {
+  if (!mayRead()) throw new ContextSendDeferred();
+  return hierarchy(dir);
+}
+export function hasPagedAndroidReply(nodes:AndroidNode[],app:AndroidApp,job:AndroidJob,wires:string[]){
+  const blocks=app.package==="ai.manus.agents"?cueReplyGroups(nodes,wires).flat():app.package==="com.pickle.client"?pickleReplyBlocks(nodes,wires):vooyReplyBlocks(nodes);
+  const headers=blocks.join("\n").match(/AH-DONE [a-f\d-]+ (?:Cue|Pickle|Vooy)\b/g)||[];
+  const expected=contextCompletionId(job)||job.origin?.stepId||job.id;
+  // An old completed bubble must not trigger a long scan while the new reply is generating.
+  if(headers.length&&!headers.some(header=>header.includes(expected))&&!blocks.some(block=>block.includes(job.id)))return false;
+  return app.package==="ai.manus.agents"?cueReplyGroups(nodes,wires).some(cueEndVisible)
+    :app.package==="com.pickle.client"?(()=>{const blocks=pickleReplyBlocks(nodes,wires);return cueEndVisible(blocks)||blocks.some(t=>t.startsWith(`AH-DONE ${contextCompletionId(job)||job.origin?.stepId||job.id} Pickle`));})()
+    :app.package==="com.vooy.mobile"&&vooyReplyBlocks(nodes).some(t=>t.includes(job.id)||/(?:^|\n)AH-END\b/.test(t));
+}
+export function conversationScrollX(nodes:AndroidNode[],view:AndroidNode){
+  const box=view.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+  if(!box)return;
+  const byIndex=new Map(nodes.map(n=>[n.index,n]));
+  const inside=(node:AndroidNode)=>{let p=node.parentIndex;for(let i=0;p!==undefined&&i<30;i++){if(p===view.index)return true;p=byIndex.get(p)?.parentIndex;}return false;};
+  const messages=nodes.filter(n=>n.packageName===view.packageName&&n.className==="android.widget.TextView"&&!n.editable&&n.text.trim()&&inside(n))
+    .map(n=>n.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number))
+    .filter((b):b is number[]=>!!b&&b[2]>b[0]&&b[3]>box[1]&&b[1]<box[3]).sort((a,b)=>(b[2]-b[0])-(a[2]-a[0]));
+  const message=messages[0];return Math.round(message?Math.max(box[0]+10,Math.min(box[2]-10,(message[0]+message[2])/2)):(box[0]+box[2])/2);
+}
+
+// A service can append its scheduled report below the reply to our project.
+// Look only in the already-bound chat and accept the same authenticated packet as the live reader.
+async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,initial:AndroidNode[],wires:string[],mayRead:()=>boolean,fast=false) {
+  const deadline=fast?Date.now()+15000:Infinity;
+  let nodes=initial, moved=0;
+  const bounds=(n:AndroidNode)=>n.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+  const signature=()=>nodes.filter(n=>n.packageName===app.package && !n.editable).map(n=>n.text||n.description).filter(Boolean).join("\n");
+  const scroll=async(newer:boolean, seekLatest=false)=>{
+    if (!mayRead()) return false;
+    const own=verifyAndroidChat(nodes,app), input=element(own,app.input), field=bounds(input);
+    const view=own.find(n=>n.scrollable && n.className==="android.widget.ScrollView") ||
+      own.find(n=>n.scrollable) || own.find(n=>n.className==="android.widget.ScrollView") || own[0];
+    const area=bounds(view);
+    if(!area || !field)return false;
+    const bottom=Math.min(area[3],field[1])-40, top=Math.max(area[1]+135,bottom-(seekLatest?950:440));
+    if(bottom-top<90)return false;
+    const x=app.package==="com.pickle.client"?conversationScrollX(own,view)!:Math.round((area[0]+area[2])/2), before=signature();
+    if(await currentAndroidPackage(dir)!==app.package || !mayRead())return false;
+    await adb(dir,["shell","input","swipe",String(x),String(newer?bottom:top),String(x),String(newer?top:bottom),seekLatest?"90":"360"]);
+    nodes=verifyAndroidChat(await guardedReplyHierarchy(dir,mayRead),app);
+    return before!==signature();
+  };
+  const current=async()=>{
+    const direct=extractAndroidReply(nodes,app,job,wires);
+    if(direct)return direct;
+    if(mayRead() && hasPagedAndroidReply(nodes,app,job,wires))
+      return readPagedAndroidPacket(dir,app,job,nodes,wires,mayRead);
+  };
+  try {
+    // Android may expose identical text throughout a many-screen outgoing bubble.
+    // Two physically distinct flings can be needed before any new text appears.
+    let unchanged=0;
+    for(let page=0;page<(fast?2:7)&&Date.now()<deadline&&mayRead();page++) {
+      const found=await current();
+      if(found)return found;
+      unchanged=await scroll(true,true)?0:unchanged+1;
+      if(unchanged>=3)break;
+    }
+    for(let page=0;page<(fast?(Date.now()-Date.parse(job.at)>60000?3:0):14)&&Date.now()<deadline&&mayRead();page++) {
+      const found=await current();
+      if(found)return found;
+      moved++;
+      if(!await scroll(false))break;
+    }
+    return await current();
+  } finally {
+    for(let i=0;i<Math.min(moved+2,fast?2:9)&&mayRead();i++)if(!await scroll(true,true) && i>=2)break;
+  }
 }
 export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: AndroidNode[]) {
   const config = androidConfig(dir), app = config.apps[role];
   if (!app?.response) return;
   verifyAndroidChat(nodes, app);
   const jobs = androidJobs(dir);
+  const wires = jobs.map(job => job.wireText);
   let changed = false;
   for (const job of jobs.filter(j => j.role === role && j.state !== "prepared" && j.state !== "sending")) {
     if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== app.package)) continue;
-    if(job.origin && job.state==="reply" && job.reply && (/^AH-DONE [a-f0-9-]+ \w+\n[\s\S]*\nAH-END\s*$/.test(job.reply) || job.reply.trim()===`AH-CONTEXT-OK ${job.id}`))continue;
-    const reply = extractAndroidReply(nodes, app, job,jobs.map(item=>item.wireText));
+    if(job.origin && job.state==="reply" && job.reply && (/^AH-DONE [a-f0-9-]+ \w+\n[\s\S]*\nAH-END\s*$/.test(job.reply) || contextAcknowledged(job.reply,job.id)))continue;
+    const reply = extractAndroidReply(nodes, app, job,wires);
     if (!reply || reply === job.reply) continue;
     job.reply = reply; job.replyAt = new Date().toISOString(); job.state = "reply";
     job.detail = "실제 앱에서 같은 요청 ID의 답변 자동 수신";
@@ -485,15 +654,43 @@ export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: Andr
   }
   if (changed) writeTeamJson(dir, "android-jobs.json", jobs);
 }
-export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: AndroidJob, outgoingWires: string[] = [job.wireText]) {
+function contextCompletionId(job:AndroidJob) {
+  const root=job.origin?.stepId;
+  return job.wireFormat==="readable" && isContextPart(job.body||"") && root && /^[a-f\d-]{36}$/i.test(root) &&
+    job.body.includes(`최종 회신은 첫 줄 AH-DONE ${root} ${job.role},`) ? root : undefined;
+}
+export function contextAcknowledged(body:string,id:string){
+  const lines=body.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const acknowledgements=lines.filter(line=>line.startsWith("AH-CONTEXT-OK"));
+  if(acknowledgements.length!==1 || /(?:^|\n)AH-DONE\b/.test(body))return false;
+  const nonces=lines.filter(line=>line.startsWith("request_id:"));
+  if(nonces.some(line=>line!==`request_id: ${id}`))return false;
+  if(acknowledgements[0]===`AH-CONTEXT-OK ${id}`)return true;
+  // Cue can put the bare nonce on the next line. Accept only that exact
+  // two-line receipt, so quoted instructions or another request cannot match.
+  if(lines.length===2 && lines[0]==="AH-CONTEXT-OK" && lines[1]===id)return true;
+  return acknowledgements[0]==="AH-CONTEXT-OK" && nonces.length===1 && nonces[0]===`request_id: ${id}`;
+}
+export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: AndroidJob, outgoingWires: string[] = [job.wireText]): string | undefined {
   if (!app.response) return;
+  const root=contextCompletionId(job);
+  if(root){
+    const completed=extractAndroidReply(nodes,app,{...job,id:root,body:"",wireText:""},outgoingWires);
+    if(completed?.startsWith(`AH-DONE ${root} ${job.role}\n`) && new RegExp("\\brequest_id\\s*:?\\s*"+root+"\\b","i").test(completed))return completed;
+  }
   // Later outgoing messages quote earlier request IDs. A clipped outgoing bubble
   // must never replace the earlier agent's real receipt.
   nodes=nodes.filter(node=>{
     const value=(node.text||node.description).trim();
     return value.length<=40 || !value.includes(job.id) || !outgoingWires.some(wire=>wire?.includes(value) || wire?.includes(value.replace(/\\\\/g,"\\")));
   });
+  if(job.origin && isContextPart(job.body || "") && ["com.pickle.client","com.vooy.mobile"].includes(app.package)) {
+    const ack="AH-CONTEXT-OK "+job.id;
+    const texts=app.package==="com.vooy.mobile" ? vooyReplyBlocks(nodes) : nodes.filter(n=>n.packageName===app.package && n.className===app.response!.className && !n.editable).map(n=>n.text.trim());
+    if(texts.some(t=>t.replace(/,\s*\d{1,2}:\d{2}\s*[AP]M$/i,"")===ack)) return ack;
+  }
   if(app.package === "com.pickle.client") {
+    if(job.origin){const packet=picklePagedPacket(pickleReplyBlocks(nodes,outgoingWires),job);if(packet)return packet;}
     const seeds=nodes.filter(n=>n.packageName===app.package && n.className===app.response!.className && !n.editable && n.text.includes(job.id) && !n.text.includes("Agent Hub owner request") && !job.wireText.includes(n.text) && !job.body.includes(n.text));
     const groups=[...new Set(seeds.map(seed=>seed.parentIndex===undefined ? seed.text : nodes.filter(n=>n.packageName===app.package && n.parentIndex===seed.parentIndex && n.className===app.response!.className && !n.editable).map(n=>n.text).filter(Boolean).join("\n")))];
     const safe=groups.filter(text=>!text.includes("Agent Hub owner request") && !text.includes("Owner request from Cue team"));
@@ -505,6 +702,43 @@ export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: 
     if(packet)return packet;
     return blocks.find(text=>text.includes(job.id) && /AUTOSS-ASK\s*\|/.test(text));
   }
+  if (app.package === "ai.manus.agents" && job.origin) {
+    if(isContextPart(job.body)){
+      const ack=cueReplyGroups(nodes,outgoingWires).map(group=>group.join("\n")).find(body=>contextAcknowledged(body,job.id));
+      if(ack)return ack;
+      // Flutter sometimes exposes both acknowledgement lines in one text node.
+      const byIndex = new Map(nodes.map(node => [node.index, node]));
+      for (const node of nodes) {
+        if (node.packageName !== app.package || node.editable) continue;
+        const body = (node.text || node.description).trim();
+        if (!contextAcknowledged(body,job.id) || outgoingWires.some(wire=>wire.includes(body))) continue;
+        let parent = node.parentIndex;
+        while (parent !== undefined) {
+          const ancestor = byIndex.get(parent);
+          if (!ancestor || ancestor.packageName !== app.package) break;
+          if (ancestor.className === "android.widget.ScrollView") return body;
+          parent = ancestor.parentIndex;
+        }
+      }
+    }
+    // A concise reply can carry the exact request ID in its AH-DONE header.
+    // A separate transport nonce remains mandatory after a recovery changes the job ID.
+    if(job.wireFormat==="readable" && job.origin.stepId===job.id && /^[a-f\d-]{36}$/i.test(job.id)){
+      const exact=new RegExp("(?:^|\\n)(AH-DONE "+job.id+" Cue\\n[\\s\\S]+\\nAH-END)$");
+      const packet=cueReplyGroups(nodes,outgoingWires).map(group=>exact.exec(group.join("\n"))?.[1]).find((text):text is string=>!!text);
+      if(packet)return packet;
+    }
+    // Flutter renders a single incoming message as several accessible siblings.
+    for (const nonce of nodes.filter(n => n.packageName === app.package && n.parentIndex !== undefined && !n.editable && (n.text || n.description).trim() === "request_id: " + job.id)) {
+      const siblings = nodes.filter(n => n.parentIndex === nonce.parentIndex && n.packageName === app.package && !n.editable).map(n => (n.text || n.description).trim()).filter(Boolean);
+      if (siblings.some(t => t.includes("Agent Hub owner request") || t.length > 40 && outgoingWires.some(wire => wire.includes(t)))) continue;
+      const lines = siblings.join("\n");
+      const packet = lines.match(/(?:^|\n)(AH-DONE [a-f\d-]+ Cue\n[\s\S]*?\nAH-END)(?:\n|$)/);
+      if (packet && packet[1].includes("request_id: "+job.id)) return packet[1];
+      const assignments = siblings.filter(t => /^\[TO:[A-Za-z]+\]/.test(t)).join("\n");
+      if (assignments && /업무 배정/.test(job.body)) return assignments + "\nrequest_id: " + job.id;
+    }
+  }
   const matches = nodes.filter(
     (n) =>
       n.packageName === app.package &&
@@ -515,7 +749,7 @@ export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: 
     && !text.includes("Owner request from Cue team") && !text.includes("Agent Hub owner request")
     && !job.wireText.includes(text) && !job.body.includes(text));
   if(job.origin) {
-    if(job.body.startsWith("Context part "))return matches.find(text=>text===`AH-CONTEXT-OK ${job.id}`);
+    if(isContextPart(job.body))return matches.find(text=>text===`AH-CONTEXT-OK ${job.id}`);
     return matches.find(text=>new RegExp(`^AH-DONE [a-f0-9-]+ ${job.role}\\b`).test(text) && /(?:^|\n)AH-END\s*$/.test(text) && text.includes("request_id: "+job.id))
       || matches.find(text=>/AUTOSS-ASK\s*\|/.test(text));
   }
@@ -526,6 +760,11 @@ export function extractAndroidReply(nodes: AndroidNode[], app: AndroidApp, job: 
 // can contain only the end, so a project receipt must join overlapping real pages.
 export function vooyReplyBlocks(nodes: AndroidNode[]) {
   const byIndex = new Map(nodes.map(node => [node.index, node]));
+  const reactionChip = (node: AndroidNode) => {
+    if (!/^톱니바퀴 \d+명$/.test(node.description)) return false;
+    const bounds = node.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+    return !!bounds && bounds[2] - bounds[0] <= 100 && bounds[3] - bounds[1] <= 48;
+  };
   const inConversation = (node: AndroidNode) => {
     let parent = node.parentIndex;
     for (let depth=0; parent !== undefined && depth<30; depth++) {
@@ -536,13 +775,36 @@ export function vooyReplyBlocks(nodes: AndroidNode[]) {
     }
     return false;
   };
-  return nodes.filter(n=>n.packageName==="com.vooy.mobile" && n.className==="android.widget.Button" && n.description && inConversation(n))
-    .map(n=>n.description.trim()).filter(text=>!text.includes("Agent Hub owner request") && !text.includes("Owner request from Cue team"));
+  const top=(n:AndroidNode)=>Number(n.bounds.match(/^\[\d+,(\d+)\]/)?.[1]);
+  const tableCell=(n:AndroidNode)=>{if(n.className!=="android.widget.TextView"||!n.text)return false;let p=n.parentIndex;for(let i=0;p!==undefined&&i<30;i++){const parent=byIndex.get(p);if(!parent)return false;if(parent.className==="android.widget.HorizontalScrollView")return true;p=parent.parentIndex;}return false;};
+  const left=(n:AndroidNode)=>Number(n.bounds.match(/^\[(\d+),/)?.[1]||0);
+  return nodes.filter(n=>n.packageName==="com.vooy.mobile" && ((n.className==="android.widget.Button" && n.description)||tableCell(n)) && inConversation(n) && !reactionChip(n))
+    // The virtual list can append an older acknowledgement at the end of its tree.
+    // Order the actual bubbles by the positions displayed in the conversation.
+    .sort((a,b)=>top(a)-top(b) || left(a)-left(b) || a.index-b.index)
+    // Flutter appends its timestamp to the object-replacement marker only while
+    // the timestamp is visible. The same bubble must compare equally on both pages.
+    .map(n=>(n.description||n.text).trim().replace(/\uFFFC(?:,\s*\d{1,2}:\d{2}\s*[AP]M)?$/i, "").trimEnd())
+    .filter(text=>text && !text.includes("Agent Hub owner request") && !text.includes("Owner request from Cue team") && !text.startsWith("AUTOSS Hub가 Vooy에게 전달하는 요청입니다."));
 }
 export function mergeAndroidReplyPages(older: string[], newer: string[]) {
   if (!older.length || !newer.length) return undefined;
   for (let count=Math.min(older.length,newer.length); count>0; count--)
     if (older.slice(-count).every((value,index)=>value===newer[index])) return [...older.slice(0,-count),...newer];
+}
+export function mergePickleReplyPages(older:string[],newer:string[]){
+  // Pickle omits partially clipped labels while keeping surrounding paragraphs.
+  // Require two unique, substantial shared paragraphs in the same order. A gap
+  // can be filled only when one observed sequence contains the other unchanged.
+  const anchors=older.map((text,i)=>({text,i,j:newer.indexOf(text)})).filter(a=>a.text.length>=50&&a.j>=0&&older.indexOf(a.text)===older.lastIndexOf(a.text)&&newer.indexOf(a.text)===newer.lastIndexOf(a.text));
+  if(anchors.some((a,i)=>i>0&&a.j<=anchors[i-1].j))return;
+  const direct=mergeAndroidReplyPages(older,newer);if(direct)return direct;
+  if(anchors.length<2)return;
+  const subsequence=(a:string[],b:string[])=>{let i=0;for(const value of b)if(value===a[i])i++;return i===a.length;};
+  const combine=(a:string[],b:string[])=>subsequence(a,b)?b:subsequence(b,a)?a:undefined;
+  let left=0,right=0;const joined:string[]=[];
+  for(const anchor of anchors){const gap=combine(older.slice(left,anchor.i),newer.slice(right,anchor.j));if(!gap)return;joined.push(...gap,anchor.text);left=anchor.i+1;right=anchor.j+1;}
+  const tail=combine(older.slice(left),newer.slice(right));if(tail)return [...joined,...tail];
 }
 export function vooyPacket(blocks: string[], job: AndroidJob) {
   const text=blocks.join("\n"), starts=[...text.matchAll(/(?:^|\n)AH-DONE [a-f0-9-]+ Vooy\b/g)];
@@ -553,34 +815,100 @@ export function vooyPacket(blocks: string[], job: AndroidJob) {
     if (completed.includes(job.id) && !completed.includes("Agent Hub owner request")) return completed;
   }
 }
-async function readVooyPacket(dir: string, app: AndroidApp, job: AndroidJob, initial: AndroidNode[]) {
-  let nodes=initial, blocks=vooyReplyBlocks(nodes), moved=0;
+export function cueReplyGroups(nodes:AndroidNode[],wires:string[]){
+  const own=nodes.filter(n=>n.packageName==="ai.manus.agents");
+  const views=new Set(own.filter(n=>n.className==="android.widget.ScrollView").map(n=>n.index));
+  return own.filter(n=>n.parentIndex!==undefined && views.has(n.parentIndex)).map(parent=>{
+    const children=own.filter(n=>n.parentIndex===parent.index&&!n.editable).map(n=>(n.text||n.description).trim()).filter(Boolean);
+    // Cue can merge a complete incoming bubble into one accessible leaf.
+    return children.length?children:parent.editable?[]:[(parent.text||parent.description).trim()].filter(Boolean);
+  }).filter(group=>group.length && !group.some(t=>t.includes("Agent Hub owner request") || t.includes("AUTOSS Hub가 Cue에게 전달하는 요청입니다.") || (t.length>80 && wires.some(w=>w?.includes(t)))));
+}
+const cueEndVisible=(group:string[])=>/(?:^|\n)AH-END\s*$/.test(group.join("\n"));
+export function pickleReplyGroups(nodes:AndroidNode[],wires:string[]) {
+  const text=nodes.filter(n=>n.packageName==="com.pickle.client" && n.className==="android.widget.TextView" && n.parentIndex!==undefined && !n.editable && n.text.trim());
+  return [...new Set(text.map(n=>n.parentIndex))].map(parent=>text.filter(n=>n.parentIndex===parent).map(n=>n.text.trim()))
+    .filter(group=>!group.some(t=>t.includes("Agent Hub owner request") || (t.length>80 && wires.some(w=>w?.includes(t)))));
+}
+export function pickleReplyBlocks(nodes:AndroidNode[],wires:string[]) {
+  const byIndex=new Map(nodes.map(n=>[n.index,n]));
+  const withinChat=(node:AndroidNode)=>{
+    let p=node.parentIndex;
+    for(let depth=0;p!==undefined&&depth<30;depth++){
+      const parent=byIndex.get(p);if(!parent)return false;
+      if(parent.packageName==="com.pickle.client"&&parent.scrollable)return true;
+      p=parent.parentIndex;
+    }
+    return false;
+  };
+  const top=(n:AndroidNode)=>Number(n.bounds.match(/^\[\d+,(\d+)\]/)?.[1]||0);
+  return nodes.filter(n=>n.packageName==="com.pickle.client"&&n.className==="android.widget.TextView"&&!n.editable&&n.text.trim()&&withinChat(n))
+    .sort((a,b)=>top(a)-top(b)||a.index-b.index).map(n=>n.text.trim())
+    .filter(text=>!text.includes("Agent Hub owner request")&&!text.includes("Owner request from Cue team")&&!text.includes("AUTOSS Hub가 Pickle에게 전달하는 요청입니다.")&&!wires.some(w=>w?.trim()===text));
+}
+export function picklePagedPacket(group:string[],job:AndroidJob){
+  const raw=group.join("\n");
+  const root=[...(job.body||"").matchAll(/최종 회신은 첫 줄 AH-DONE ([a-f\d-]{36}) Pickle/g)].at(-1)?.[1] || job.id;
+  const packet=new RegExp("(?:^|\\n)(AH-DONE "+root+" Pickle\\n[\\s\\S]*?\\nAH-END)(?=\\n|$)").exec(raw)?.[1];
+  if(packet && new RegExp("\\brequest_id\\s*:?\\s*"+(contextCompletionId(job)||job.id)+"\\b","i").test(packet) && !packet.includes("Agent Hub owner request"))return packet;
+}
+const cuePacketTail=(group:string[],job:AndroidJob)=>group.some(t=>t.includes("request_id: "+(contextCompletionId(job)||job.id))) && cueEndVisible(group);
+export function cuePagedPacket(group:string[],job:AndroidJob){
+  if(!cuePacketTail(group,job))return;
+  const raw=group.join("\n");
+  const start=raw.match(/(?:^|\n)(AH-DONE [a-f\d-]+ Cue\n[\s\S]+?\nAH-END)\s*$/i);
+  const root = [...(job.body || "").matchAll(/최종 회신은 첫 줄 AH-DONE ([a-f\d-]{36}) Cue/g)].at(-1)?.[1] || job.id;
+  if(start && start[1].startsWith("AH-DONE "+root+" Cue\n") && start[1].includes("request_id: "+(contextCompletionId(job)||job.id)) && !start[1].includes("Agent Hub owner request"))return start[1];
+}
+async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: AndroidJob, initial: AndroidNode[],wires:string[],mayRead:()=>boolean) {
+  const cue=app.package==="ai.manus.agents",pickle=app.package==="com.pickle.client";
+  const groupsFor=(screen: AndroidNode[])=>cue?cueReplyGroups(screen,wires):pickle?[pickleReplyBlocks(screen,wires)]:[vooyReplyBlocks(screen)];
+  const groups=groupsFor(initial);
+  const header=(text:string)=>new RegExp("^AH-DONE [a-f\\d-]+ "+(pickle?"Pickle":"Vooy")+"\\b").test(text) && text.includes(contextCompletionId(job)||job.origin?.stepId||job.id);
+  let nodes=initial, blocks=cue || pickle ? (groups.find(group=>cuePacketTail(group,job)) || groups.findLast(cueEndVisible) || (pickle && groups.find(group=>group.some(header))) || []) : groups[0], moved=0;
+  const fromHeader=(page:string[])=>{const pos=page.findIndex(header);return pos<0?page:page.slice(pos);};
+  const forward=!cue && blocks.some(header);
+  if(forward)blocks=fromHeader(blocks);
+  const packetFrom=(parts:string[])=>cue?cuePagedPacket(parts,job):pickle?picklePagedPacket(parts,job):vooyPacket(parts,job);
   const swipe=async(down:boolean)=>{
-    const own=verifyAndroidChat(nodes,app), views=own.filter(n=>n.className==="android.widget.ScrollView" && n.description==="대화 내용");
+    if (!mayRead()) return false;
+    const own=verifyAndroidChat(nodes,app), views=own.filter(n=>pickle ? n.scrollable : n.className==="android.widget.ScrollView" && (cue || n.description==="대화 내용"));
     if(views.length!==1)return false;
     const box=views[0].bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
     if(!box)return false;
     const input=element(own,app.input), inputTop=Number(input.bounds.match(/^\[\d+,(\d+)\]/)?.[1]);
-    const bottom=Math.min(box[3],inputTop)-40, top=Math.max(box[1]+160,bottom-280), x=Math.round((box[0]+box[2])/2);
+    const bottom=Math.min(box[3],inputTop)-40, top=Math.max(box[1]+160,bottom-280), x=pickle?conversationScrollX(own,views[0])!:Math.round((box[0]+box[2])/2);
     if(!Number.isFinite(bottom)||bottom-top<80)return false;
+    if(await currentAndroidPackage(dir)!==app.package || !mayRead())return false;
     await adb(dir,["shell","input","swipe",String(x),String(down?bottom:top),String(x),String(down?top:bottom),"450"]);
-    nodes=verifyAndroidChat(await hierarchy(dir),app);
+    nodes=await waitAndroidChat(()=>guardedReplyHierarchy(dir,mayRead),app);
     return true;
   };
   try {
-    for(let page=0;page<8;page++) {
-      const packet=vooyPacket(blocks,job) || extractAndroidReply(nodes,app,job);
+    let unchanged = 0;
+    for(let page=0;page<18 && mayRead();page++) {
+      const packet=packetFrom(blocks) || extractAndroidReply(nodes,app,job,wires);
       if(packet)return packet;
-      if(!await swipe(false))break;
+      if(!await swipe(forward))break;
       moved++;
-      const older=vooyReplyBlocks(nodes), merged=mergeAndroidReplyPages(older,blocks);
-      if(!merged || (merged.length===blocks.length && merged.every((value,index)=>value===blocks[index])))break;
+      const pages=groupsFor(nodes);
+      const merge=cue?mergeAndroidReplyPages:mergePickleReplyPages;
+      const matches=pages.map(page=>forward ? merge(blocks,fromHeader(page)) : merge(page,blocks)).filter((m):m is string[]=>!!m);
+      if(matches.length!==1)break;
+      const merged=matches[0];
+      if(merged.length===blocks.length && merged.every((value,index)=>value===blocks[index])){
+        if (++unchanged >= 3) break;
+        continue;
+      }
+      unchanged = 0;
       blocks=merged;
     }
-    return vooyPacket(blocks,job);
+    return packetFrom(blocks);
   } finally {
     // Explicit project collection restores the conversation's latest viewport.
-    for(let step=0;step<moved;step++)if(!await swipe(true))break;
+    // Restoring a viewport is best effort. A manual app switch must neither
+    // receive our gestures nor discard a packet already read in its own chat.
+    try{if(!forward)for(let step=0;step<moved&&mayRead();step++)if(!await swipe(true))break;}catch{}
   }
 }
 export function androidMessageVisible(nodes: AndroidNode[], app: AndroidApp, job: AndroidJob) {

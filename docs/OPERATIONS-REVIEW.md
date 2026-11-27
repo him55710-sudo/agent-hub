@@ -1,0 +1,37 @@
+# AUTOSS 운영 기록과 개선
+
+로컬 Hub의 **Kirio → 활동·발송**에서 최근 28일의 요청과 회신을 한국 시간대별로 확인할 수 있습니다. **확인할 작업**은 연결이나 회신에 문제가 있는 단계로 이동합니다. 실제 서비스가 오래 걸리는 시간과 회신이 빠른 시간은 업무마다 달라지므로, 이 표에는 사용량이나 모델 토큰을 추정해서 넣지 않습니다.
+
+## 개선 적용 조건
+
+- 완료 단계와 실제 수신 기록을 프로젝트·업무·에이전트로 대조합니다. 참고 자료 접수 확인과 수동 완료는 비교 표본에서 제외합니다. 확인할 수 있는 일시정지나 복귀가 있었던 구간도 제외합니다.
+- 같은 에이전트의 오래된 표본으로 후보 대기 시간을 만들고, 이후 표본으로 현재 기준과 비교합니다. 첫 비교에는 표본 12건이 필요하고, 이후 비교에는 앞선 평가에서 사용하지 않은 회신이 4건 이상 필요합니다. 후보 점수가 개선되면 대기 표시를 바꿉니다. 기준은 3~30분 범위입니다.
+- 실험과 적용 여부는 로컬 Hub의 `operations-review.json`에 보관합니다. 달라진 기준은 Inbox에 반영됩니다. 실제 발송, 승인, 표결 원문 및 프로그램 소스에 대한 권한은 기존 정책으로 관리합니다.
+
+## 도입한 패턴과 도입할 범위
+
+| 원본 | AUTOSS 적용 |
+| --- | --- |
+| [Threads 원문](https://www.threads.com/@uhd_kr/post/DgOVUihDxPA), [Flightdeck](https://github.com/hwanyong/claude-flightdeck) | 역할별 실제 출처와 활동 시각을 기존 실행 화면에 표시합니다. 제공사가 공개하지 않는 토큰·모델 정보는 미확인으로 봅니다. |
+| [Inbox](https://github.com/hwanyong/inbox) | 확인할 작업을 기존 발송·회신 기록과 연결합니다. |
+| [skill-kanban](https://github.com/hwanyong/skill-kanban) | 작업·회의의 흐름은 Kirio에 표시합니다. 저장소에서 재배포 라이선스를 확인할 수 없어 새 코드는 Hub에 맞게 작성합니다. |
+| [VMQ](https://github.com/hwanyong/vmq) | 이미 같은 Android 기기의 조작을 직렬화합니다. 추가 VM에는 기기별로 단일 조작자와 소유권 만료 시간을 두고, 이 규칙을 사용해 여러 작업을 병렬 처리할 수 있습니다. |
+| [XState](https://github.com/statelyai/xstate) | 설치된 MIT 라이브러리로 표본 확인, 평가, 적용 기록을 실행합니다. |
+| [LangGraph](https://docs.langchain.com/oss/javascript/langgraph/persistence), [Agent Lightning](https://www.microsoft.com/en-us/research/project/agent-lightning/) | 체크포인트와 실행 이력을 분리하는 패턴을 참고합니다. 외부 앱 에이전트의 내부 모델을 훈련하려면 공급사 지원, 평가 자료, 별도 실행 환경이 필요합니다. |
+
+## 로컬, Vercel, VM
+
+| 환경 | 용도와 검증 |
+| --- | --- |
+| Windows + ego(lite) | 기존 계정으로 Android 앱과 실제 웹 대화를 실행합니다. 친구는 각자 자기 장치에서 로그인합니다. 앱의 세션과 인증 정보는 장치에 남습니다. [ego(lite) 공식 Windows 안내](https://www.egolite.ai/document/en/docs/windows/product-introduce) |
+| Vercel Hobby + Private Blob | 허용된 Google 계정별로 장치의 숫자 요약을 읽습니다. 장치 연결 코드는 해당 계정의 요약 쓰기에만 쓰이고 30일 후 만료됩니다. 배포에는 로컬 서비스 어댑터와 기록을 포함하지 않습니다. [Vercel Hobby](https://vercel.com/docs/plans/hobby) · [Private Blob](https://vercel.com/docs/vercel-blob/private-storage) |
+| OCI Always Free | 독립 실행 작업자와 Android 실험 환경 후보입니다. ARM A1의 무료 한도, 홈 리전 용량 및 유휴 회수 여부를 먼저 확인합니다. ReDroid의 ADB는 VM 내부에 바인딩하고 SSH 터널로만 연결합니다. Google 로그인과 앱별 실제 왕복은 스스로 설치한 VM에서 검증해야 합니다. [Oracle 공식 한도](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) · [ReDroid 연결 절차](ORACLE_REDROID.md) |
+
+## 비공개 배포
+
+1. `node scripts/prepare-hosted.mjs`가 배포용 소스만 별도 임시 폴더에 작성합니다.
+2. Vercel 환경에 `AUTOSS_HOSTED=1`, `NEXTAUTH_URL`, `AUTH_ALLOWED_EMAILS`, `NEXTAUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTOSS_DEVICE_SECRET`을 설정합니다. Google 앱의 승인된 리디렉션 URI는 `<NEXTAUTH_URL>/api/auth/callback/google`입니다.
+3. 같은 프로젝트에 Private Blob을 연결합니다. 초대할 때 Google 테스트 사용자 목록과 Vercel의 `AUTH_ALLOWED_EMAILS`에 해당 계정을 등록합니다.
+4. Vercel에 Google로 로그인해 **이 계정에 장치 연결**에서 정보를 받습니다. 자신의 로컬 Hub의 **클라우드에 활동 요약 연결**에 붙여넣으면 이후 주기에 숫자 요약이 전송됩니다. Hub 연결을 끄면 후속 전송이 중지됩니다.
+
+새 Windows 설치는 각 장치의 설정을 사용합니다. 안드로이드 앱과 웹 대화는 **AI 팀 → 연결 설정**에서 자신의 실제 서비스를 연결하세요. Gmail 전달을 함께 쓸 경우 자신의 팀 이메일과 해당 에이전트 주소를 설치 매개변수 `-TeamEmail`, `-CueEmail`, `-InstinctEmail`로 전달합니다. Poke의 Notion 회신을 쓸 경우 자신의 운영 기록 페이지를 연결합니다. 기존 설치를 사용 중인 사람도 `-Portable`을 지정해 새 개인 설정을 사용할 수 있습니다.

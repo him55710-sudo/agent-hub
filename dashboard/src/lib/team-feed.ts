@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { parseRoundtableBlocks, type NotionBlock } from "./roundtable";
@@ -44,7 +44,20 @@ export function writeTeamJson(directory: string, filename: string, value: unknow
   mkdirSync(directory, { recursive: true });
   const temp = join(directory, `.${randomUUID()}.tmp`);
   writeFileSync(temp, JSON.stringify(value, null, 2), { encoding: "utf8", flag: "wx", flush: true });
-  renameSync(temp, join(directory, filename));
+  const destination = join(directory, filename);
+  try {
+    for (let attempt=0;;attempt++) {
+      try { renameSync(temp,destination); return; }
+      catch(error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== "win32" || !["EACCES","EPERM","EBUSY"].includes(code || "") || attempt >= 5) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,8*(2**attempt));
+      }
+    }
+  } catch (error) {
+    try { unlinkSync(temp); } catch {}
+    throw error;
+  }
 }
 
 export function parseTeamMessages(page: string) {

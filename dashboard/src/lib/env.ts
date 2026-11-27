@@ -16,13 +16,14 @@ export const DEFAULT_CODEX_WORKFLOW = "codex-runner.yml";
 
 export function getConfig() {
   const localDir = clean(process.env.AGENT_HUB_LOCAL_DIR);
+  const portable = process.env.NEXT_PUBLIC_AUTOSS_PORTABLE === "1";
   return {
     localDir,
     notionToken: localDir ? undefined : clean(process.env.NOTION_TOKEN),
-    roundtableId: clean(process.env.NOTION_ROUNDTABLE_ID) ?? DEFAULT_ROUNDTABLE_ID,
+    roundtableId: clean(process.env.NOTION_ROUNDTABLE_ID) ?? (portable ? "" : DEFAULT_ROUNDTABLE_ID),
     pokeKey: clean(process.env.POKE_API_KEY),
     githubToken: localDir ? undefined : clean(process.env.GITHUB_TOKEN),
-    githubRepo: clean(process.env.GITHUB_REPO) ?? DEFAULT_REPO,
+    githubRepo: clean(process.env.GITHUB_REPO) ?? (portable ? "" : DEFAULT_REPO),
     codexWorkflow: clean(process.env.GITHUB_CODEX_WORKFLOW) ?? DEFAULT_CODEX_WORKFLOW,
     passcode: localDir ? undefined : clean(process.env.DASHBOARD_PASSCODE),
   };

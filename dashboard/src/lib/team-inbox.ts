@@ -35,10 +35,11 @@ function inferRole(subject: string, from: string): AgentKey {
   const name = subject.match(/\[TO:Cue\]\s*(\w+)\s+전달 요청/i)?.[1] ??
     subject.match(/\[FROM:\s*(\w+)\]/i)?.[1] ??
     subject.match(/\[TO:\s*(\w+)\]/i)?.[1];
-  return AGENTS.find(a => a.key.toLowerCase() === name?.toLowerCase())?.key ?? (from.includes(INSTINCT_EMAIL) ? "Instinct" : "Cue");
+  return AGENTS.find(a => a.key.toLowerCase() === name?.toLowerCase())?.key ?? (INSTINCT_EMAIL && from.includes(INSTINCT_EMAIL) ? "Instinct" : "Cue");
 }
 export function mailStatus() { return { syncing: !!state.hubMailRefresh, issue: state.hubMailIssue }; }
 export function syncMailbox(dir: string) {
+  if (!TEAM_GMAIL) return;
   if (state.hubMailRefresh || Date.now() - (state.hubMailChecked ?? 0) < 30_000) return;
   state.hubMailChecked = Date.now();
   state.hubMailRefresh = (async () => {
@@ -46,7 +47,8 @@ export function syncMailbox(dir: string) {
     const inboxQueries = TEAM_INBOX_AGENTS.map((agent) => `(from:${TEAM_GMAIL} to:${TEAM_GMAIL} subject:"[TO:${agent}]")`);
     const reports = `(from:${TEAM_GMAIL} to:${TEAM_GMAIL} {subject:"[FROM:Cue]" subject:"[FROM:Vooy]" subject:"[FROM:Pickle]" subject:"[FROM:Instinct]" subject:"[FROM:Dot]" subject:"[FROM:Poke]"})`;
     const shared = `(from:${TEAM_GMAIL} {${participants.map(role=>"to:"+mobileShareAddress(role)).join(" ")}})`;
-    const addressQuery = `{${shared} ${reports} from:${CUE_EMAIL} to:${CUE_EMAIL} from:${INSTINCT_EMAIL} to:${INSTINCT_EMAIL} ${inboxQueries.join(" ")} ${pokeQuery}}`;
+    const agents = [CUE_EMAIL, INSTINCT_EMAIL].filter(Boolean).flatMap(address => ["from:" + address, "to:" + address]);
+    const addressQuery = `{${shared} ${reports} ${agents.join(" ")} ${inboxQueries.join(" ")} ${pokeQuery}}`;
     const result = await callConnectedApp<{emails:MailRow[]}>("gmail.search_emails", { query: addressQuery, max_results: 80 });
     if (!Array.isArray(result.emails)) throw new Error("메일 응답을 읽을 수 없습니다.");
     const feed = readTeamFeed(dir);
@@ -79,6 +81,7 @@ export function syncMailbox(dir: string) {
 }
 
 export async function findPokeReply(dir:string, stepId:string):Promise<TeamMail|undefined> {
+  if (!TEAM_GMAIL) return;
   const subject="[autoss][FROM:Poke] "+stepId;
   const result=await callConnectedApp<{emails:MailRow[]}>("gmail.search_emails",{query:"from:"+TEAM_GMAIL+" to:"+TEAM_GMAIL+" subject:"+stepId,max_results:10});
   const row=result.emails.find(m=>m.subject===subject && m.labels?.includes("SENT") && emailAddress(m.from_)===TEAM_GMAIL && m.to?.length===1 && emailAddress(m.to[0])===TEAM_GMAIL && !m.cc?.length);
@@ -99,6 +102,7 @@ export function knownThread(dir: string, id: string) {
   return { role, subject: sent?.subject ?? mail.subject, viaCue: usesTeamInbox(role) && !teamInbox };
 }
 export async function readMailThread(dir: string, id: string) {
+  if (!TEAM_GMAIL) throw new Error("이 장치의 팀 Gmail 계정을 설정하세요.");
   if (!knownThread(dir, id)) throw new Error("이 팀의 메일 대화에서 선택해 주세요.");
   const value = await callConnectedApp<{messages:{id:string;label_ids:string[];internal_date:string;snippet:string;payload:GmailPart}[]}>("gmail.read_email_thread", { thread_id: id, max_messages: 100 });
   return value.messages.map(m => {
@@ -116,6 +120,7 @@ export async function deliver(dir: string, id: string, role: AgentKey, body: str
   const thread = threadId ? knownThread(dir,threadId) : undefined;
   if (threadId && thread?.role !== role) throw new Error("해당 담당자의 대화에서 보내 주세요.");
   const route = teamMailRoute(role, thread?.viaCue);
+  if (!TEAM_GMAIL || !route.recipient) throw new Error("이 장치의 팀 Gmail과 실제 에이전트 수신 주소를 설정하세요.");
   const subject = thread?.subject ?? `${route.subjectPrefix}${route.handoff ? " ·" : ""} ${topic} · ${id}`;
   const entry: Delivery = { id, role, topic, body, at: new Date().toISOString(), subject, recipient: route.recipient, threadId, state: "sending" };
   save(dir, entry);

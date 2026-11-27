@@ -4,14 +4,15 @@ import { join } from "node:path";
 import { androidApps, visibleConversation, type AndroidRole } from "./android-conversations";
 import type { AgentQuestion } from "./agent-questions";
 import { writeTeamJson } from "./team-feed";
-import { observeAndroidReplies, readCurrentAndroidScreen } from "./android-bridge";
+import { androidBusy, observeAndroidReplies, readCurrentAndroidScreen,readBoundAndroidConversation } from "./android-bridge";
 import { syncAndroidNotes } from "./android-notion";
 
 type Snapshot = {
   id: string; role: AndroidRole; title: string; body: string; at: string; questions: string[];
 };
 type Settings = { enabled: boolean };
-type Monitor = { detail: string; busy: boolean; timer?: NodeJS.Timeout; revision: number; lastSeen?: string };
+type Monitor = { detail: string; busy: boolean; timer?: NodeJS.Timeout; revision: number; lastSeen?: string; nextRole?: number; nextPollAt?: number };
+const pollInterval = 15_000;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0,32);
 const filename = "bluestacks-conversations.json";
 function localJson<T>(dir: string, name: string, fallback: T): T {
@@ -45,7 +46,11 @@ export function recordAndroidScreen(dir: string, role: AndroidRole, xml: string)
   return true;
 }
 async function inspect(dir: string, m: Monitor, revision: number) {
-  const screen = await readCurrentAndroidScreen(dir, Object.values(androidApps));
+  const roles=Object.keys(androidApps) as AndroidRole[];
+  const roleToRead=roles[(m.nextRole??0)%roles.length];
+  m.nextRole=(m.nextRole??0)+1;
+  const bound = await readBoundAndroidConversation(dir,roleToRead);
+  const screen = bound || (androidBusy() ? undefined : await readCurrentAndroidScreen(dir, Object.values(androidApps)));
   if (!screen || m.revision !== revision) return "Cue · Pickle · Vooy의 열린 대화 화면 수신 대기";
   const role = (Object.keys(androidApps) as AndroidRole[]).find(r => androidApps[r] === screen.packageName)!;
   try { observeAndroidReplies(dir, role, screen.nodes); } catch { /* Non-chat screens are not receipts. */ }
@@ -55,7 +60,7 @@ async function inspect(dir: string, m: Monitor, revision: number) {
 }
 async function poll(dir: string) {
   const m = monitor(dir);
-  if (m.busy || !settings(dir).enabled) return;
+  if (m.busy || androidBusy() || (m.nextPollAt ?? 0) > Date.now() || !settings(dir).enabled) return;
   m.busy = true;
   const rev = m.revision;
   try {
@@ -63,14 +68,18 @@ async function poll(dir: string) {
     if (rev === m.revision) m.detail = detail;
   } catch {
     if (rev === m.revision) m.detail = "에뮬레이터 응답 대기 · 자동 재시도 중";
-  } finally { m.busy = false; }
+  } finally {
+    m.busy = false;
+    // Leave a full scheduling window after a potentially slow idle snapshot.
+    m.nextPollAt = Date.now() + pollInterval;
+  }
   void syncAndroidNotes(dir).catch(() => {});
 }
 export function startAndroidSync(dir: string) {
   const m = monitor(dir);
   if (process.platform !== "win32" || m.timer) return;
   const tick = () => { void poll(dir).catch(() => { m.detail = "동기화 설정을 읽지 못했습니다."; }); };
-  m.timer = setInterval(tick, 15000);
+  m.timer = setInterval(tick, 3000);
   m.timer.unref();
   tick();
 }
@@ -78,6 +87,7 @@ export function setAndroidSync(dir: string, enabled: boolean) {
   writeTeamJson(dir, "bluestacks-sync.json", { enabled });
   const m = monitor(dir);
   m.revision++;
+  m.nextPollAt = 0;
   m.detail = enabled ? "연결 확인 중" : "일시정지";
   startAndroidSync(dir);
   if (enabled) void poll(dir).catch(() => {});

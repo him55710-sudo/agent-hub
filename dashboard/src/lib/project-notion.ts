@@ -1,3 +1,4 @@
+import { agendaNames, councilResult, roundSteps, sealed } from "./kirio";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {cueWebhookResult} from "./project-cue";
 import { readRuns } from "./project-store";
 import { TEAM_GMAIL, teamMailRoute } from "./team-channels";
 import { writeTeamJson } from "./team-feed";
+import {appendArchiveRecords,archiveState} from "./notion-archive";
 import type { ProjectRun, Step } from "./project-plan";
 
 type Note = {marker:string;pageId:string;state:"saved"|"retry";at:string;detail?:string};
@@ -19,7 +21,7 @@ function read<T>(dir:string,name:string,fallback:T):T {
 }
 export const projectServiceNotes=(dir:string)=>read<Record<string,Note>>(dir,"project-notion.json",{});
 export function projectServiceNote(run:ProjectRun,step:Step) {
-  if(run.mode==="codex" || step.androidJobId || step.status!=="done" || !step.result)return;
+  if(sealed(run,step) || run.mode==="codex" || step.androidJobId || step.status!=="done" || !step.result)return;
   const recipient=run.mode==="connected"&&step.role==="Poke" ? TEAM_GMAIL : teamMailRoute(step.role).recipient;
   const messenger=step.messengerReply && projectMessengerReply(step,[step.messengerReply]);
   const notion=step.role==="Poke"&&step.pokeReplyChannel==="notion"&&step.notionReply&&step.started&&step.notionReply.pageId===step.pokeNotionPageId
@@ -41,16 +43,47 @@ export async function syncProjectServiceNotes(dir:string) {
   const writers=host.projectNoteWriters??=new Set();if(writers.has(dir))return;writers.add(dir);
   try {
     const {pageId}=read<{pageId?:string}>(dir,"service-control.json",{});if(!pageId)return;
-    const notes=projectServiceNotes(dir),pending=readRuns(dir).flatMap(run=>run.stages.map(step=>({step,note:projectServiceNote(run,step)}))).filter(({step,note})=>{
-      const prior=notes[step.id];return note && !(prior?.state==="saved"&&prior.marker===note.marker&&prior.pageId===pageId) && !(prior?.state==="retry"&&Date.now()-Date.parse(prior.at)<60000);
+    const notes=projectServiceNotes(dir),archive=archiveState(dir);
+    const entries=readRuns(dir).flatMap(run=>{
+      const service=archive?.rootPageId?[]:run.stages.map(step=>({step:{id:step.id},note:projectServiceNote(run,step)}));
+      for(const round of run.council?.rounds||[]){
+        if(!round.closed)continue;
+        const marker="KIRIO-ROUND "+round.id;
+        const results=roundSteps(run,round).map(s=>s.role+" · "+(s.result||"").slice(0,1200)).join("\n\n");
+        const content=["","## Kirio · "+agendaNames[round.agenda],run.brief,round.outcome,round.locked?"결정 잠금":"회차 종료",round.notionEvidence && "공동 증거\n"+round.notionEvidence,results,"[프로젝트 회의실](http://127.0.0.1:39217/#kirio/"+run.id+")",marker].filter(v=>v!==undefined).join("\n\n");
+        service.push({step:{id:round.id},note:{marker,content}});
+        if(round.reconciled){const audit="KIRIO-RECONCILED "+round.id;service.push({step:{id:audit},note:{marker:audit,content:["","## Kirio · 원문 재대조와 표결 서식 복구","대상 회차 "+round.id,"기존 기록: "+round.reconciled.prior,"복구 후 집계: "+round.outcome,"원문과 개별 판단은 보존됩니다.",round.receiptCheck||"근거 회차 "+round.reconciled.evidenceId,audit].join("\n\n")}});}
+      }
+      const result = councilResult(run);
+      if (result) {
+        const marker = "KIRIO-COMPLETE " + result.vote.id;
+        const content = ["", "## Kirio · 최종 산출물", run.brief,
+          "프로젝트 " + run.id + " · 최종 산출물 회차 " + result.revision.id,
+          ...result.contributions.map(entry => entry.role + " · " + (entry.item || entry.body)),
+          "### 독립 검증 투표", result.vote.outcome,
+          ...result.votes.map(entry => entry.role + " · " + entry.choice + "\n" + entry.body),
+          "[개별 산출물과 원문 회신](http://127.0.0.1:39217/#kirio/" + run.id + ")", marker
+        ].join("\n\n");
+        service.push({step:{id:marker},note:{marker,content}});
+      }
+      return service;
+    });
+    const pending=entries.filter(({step,note})=>{
+      const prior=notes[step.id];return note && !(prior?.state==="saved"&&prior.marker===note.marker&&prior.pageId===(archive?.rootPageId?archive.targets[note.marker]:pageId)) && !(prior?.state==="retry"&&Date.now()-Date.parse(prior.at)<60000);
     }).slice(0,4);
     if(!pending.length)return;
+    if(archive?.rootPageId){
+      const pages=await appendArchiveRecords(dir,pending.map(({note})=>({key:note!.marker,content:note!.content})));
+      for(const {step,note} of pending){const page=pages.get(note!.marker)!;
+        notes[step.id]={marker:note!.marker,pageId:page.pageId,state:page.text.split(/\r?\n/).filter(line=>line===note!.marker).length===1?"saved":"retry",at:new Date().toISOString()};}
+      writeTeamJson(dir,"project-notion.json",notes);return;
+    }
     let text="";
     try{text=(await callConnectedApp<{text:string}>("notion.fetch",{id:pageId})).text;}
     catch(error){for(const {step,note} of pending)notes[step.id]={marker:note!.marker,pageId,state:"retry",at:new Date().toISOString(),detail:(error as Error).message.slice(0,300)};writeTeamJson(dir,"project-notion.json",notes);return;}
     for(const {step,note} of pending) {
       try {
-        if(!text.includes(note!.marker)){await callConnectedApp("notion.notion-update-page",{page_id:pageId,command:"insert_content",position:{type:"end"},content:note!.content});text+="\n"+note!.marker;}
+        if(!text.split(/\r?\n/).includes(note!.marker)){await callConnectedApp("notion.notion-update-page",{page_id:pageId,command:"insert_content",position:{type:"end"},content:note!.content});text+="\n"+note!.marker;}
         notes[step.id]={marker:note!.marker,pageId,state:"saved",at:new Date().toISOString()};
       }catch(error){notes[step.id]={marker:note!.marker,pageId,state:"retry",at:new Date().toISOString(),detail:(error as Error).message.slice(0,300)};}
       writeTeamJson(dir,"project-notion.json",notes);

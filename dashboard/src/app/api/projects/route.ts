@@ -1,4 +1,7 @@
 import { readSourceRooms, bindSourceRoom } from "@/lib/source-rooms";
+import { members } from "@/lib/kirio";
+import { androidNotes } from "@/lib/android-notion";
+import {activityStepNotes} from "@/lib/agent-activity";
 import {
   readFolders,
   addFolder,
@@ -29,7 +32,7 @@ export function GET() {
     folders: readFolders(dir),
     preferences: readPreferences(dir),
     sources: readSourceRooms(dir),
-    notes: projectServiceNotes(dir),
+    notes: {...androidNotes(dir), ...projectServiceNotes(dir),...activityStepNotes(dir)},
   });
 }
 export async function POST(req: Request) {
@@ -86,7 +89,13 @@ export async function POST(req: Request) {
         ),
       });
     }
+    if(v.action==="council"){
+      const brief=normalizeText(v.brief,2000);
+      if(!brief || !["operations","quant","contest","sns"].includes(v.track))throw Error("공동 목표와 프로젝트 분야를 선택하세요.");
+      return NextResponse.json({run:createRun(dir,v.id,v.project,brief,"connected",members,{track:v.track,continuous:v.continuous===true,allowCode:v.allowCode===true})},{status:202});
+    }
     if (v.action === "start") {
+      if(v.contextKind!==undefined&&!["personal","project"].includes(v.contextKind))throw Error("개인 대화 또는 프로젝트 업무를 선택하세요.");
       const brief = normalizeText(v.brief, 2000);
       if (!brief || !["mail", "codex", "connected"].includes(v.mode))
         return jsonError("brief", "실행 방식과 새 요청을 입력하세요.", 400);
@@ -99,6 +108,8 @@ export async function POST(req: Request) {
             brief,
             v.mode,
             v.roles === undefined ? undefined : selectParticipants(v.roles),
+            undefined,
+            v.contextKind,
           ),
         },
         { status: 202 },
@@ -115,7 +126,7 @@ export async function POST(req: Request) {
       addTurn(dir, v.id, v.turnId, brief, v.roles);
       return NextResponse.json({ ok: true }, { status: 202 });
     }
-    if (!["pause", "resume", "accept", "retry", "clarify"].includes(v.action))
+    if (!["pause", "resume", "accept", "retry", "clarify","extend","evidence","retry-code","share-notion-evidence","propose-plan-change","propose-workflow"].includes(v.action))
       return jsonError("action", "지원하지 않는 동작입니다.", 400);
     controlRun(dir, v.id, v.action, v.stepId, normalizeText(v.answer, 4000));
     return NextResponse.json({ ok: true });

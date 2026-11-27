@@ -13,9 +13,9 @@ export function androidInputArtifact(): Artifact | undefined {
     throw Error("Android 원문 입력 도구의 빌드를 확인하세요.");
   return { path, className: manifest.className };
 }
-export async function pasteAndroidText(dir: string, artifact: Artifact, app: AndroidApp, text: string, maxChars: number | undefined, run: (args: string[]) => Promise<{ stdout: unknown }>) {
+export async function pasteAndroidText(dir: string, artifact: Artifact, app: AndroidApp, text: string, maxChars: number | undefined, run: (args: string[]) => Promise<{ stdout: unknown }>, expected = "") {
   const name = "agenthub-input-" + randomUUID(), remote = "/data/local/tmp/" + name, local = join(dir, name + ".json");
-  writeFileSync(local, JSON.stringify({ package: app.package, markers: app.requiredMarkers, resource: app.input?.resource, description: app.input?.description, expected: "", text, ...(maxChars ? { maxChars } : {}) }));
+  writeFileSync(local, JSON.stringify({ package: app.package, markers: app.requiredMarkers, resource: app.input?.resource, description: app.input?.description, expected, text, ...(maxChars ? { maxChars } : {}) }));
   try {
     await run(["push", artifact.path, remote + ".jar"]);
     await run(["push", local, remote + ".json"]);

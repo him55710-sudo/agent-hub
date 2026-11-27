@@ -3,13 +3,15 @@ import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {WebSocketServer,WebSocket} from "ws";
 import {writeTeamJson,readDotChatUrl} from "./team-feed";
-import {readRuns} from "./project-store";
+import {readRuns,runsFile} from "./project-store";
 import {activeSteps} from "./project-plan";
+import {dotRenderedLinkPattern} from "./dot-outgoing";
+import {contestDeadline} from "./contest-desk";
 
 export type BrowserRole="Dot"|"Instinct";
 export type BrowserReceipt={role:BrowserRole;direction:"received";body:string;messageId:string;url:string;at:string};
 export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;driver?:"ego"|"extension";state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:{body:string;messageId:string;url:string;at:string};reply?:BrowserReceipt};
-type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;transport?:"ego"|"extension";egoSpaceId?:number;bindings:Partial<Record<BrowserRole,{url:string;recipient:string}>>};
+type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;transport?:"ego"|"extension";egoSpaceId?:number;egoSpaceName?:string;bindings:Partial<Record<BrowserRole,{url:string;recipient:string}>>};
 type Ready={ready:boolean;detail:string;url:string;at:number};
 type Client={socket:WebSocket;extensionId:string;hash:string;roles:Partial<Record<BrowserRole,Ready>>;seen:number};
 type Runtime={server:WebSocketServer;clients:Set<Client>;port:number;error?:string;timer:NodeJS.Timeout};
@@ -27,7 +29,7 @@ export function browserTarget(role:BrowserRole,value:unknown) {
  return value==="https://web.whatsapp.com/";
 }
 export const browserConfigured=(dir:string,role:string)=>{const config=browserConfig(dir);return roles.includes(role as BrowserRole)&&!!config.bindings[role as BrowserRole]&&(config.transport==="ego"?!!config.egoSpaceId:!!config.tokenHash);};
-export function bindEgoBrowser(dir:string,spaceId:number,bindings:Config["bindings"]){if(!Number.isSafeInteger(spaceId)||spaceId<1||!roles.every(role=>browserTarget(role,bindings[role]?.url)&&bindings[role]?.recipient===role))throw Error("실제 ego 작업공간과 대화를 확인하세요.");writeTeamJson(dir,"browser-bridge.json",{transport:"ego",egoSpaceId:spaceId,bindings,paused:false} satisfies Config);for(const client of host.hubBrowserBridges?.get(dir)?.clients||[])client.socket.close(1000,"Transport changed");}
+export function bindEgoBrowser(dir:string,spaceId:number,bindings:Config["bindings"],spaceName?:string){if(!Number.isSafeInteger(spaceId)||spaceId<1||!roles.every(role=>browserTarget(role,bindings[role]?.url)&&bindings[role]?.recipient===role))throw Error("실제 ego 작업공간과 대화를 확인하세요.");writeTeamJson(dir,"browser-bridge.json",{transport:"ego",egoSpaceId:spaceId,egoSpaceName:spaceName,bindings,paused:false} satisfies Config);for(const client of host.hubBrowserBridges?.get(dir)?.clients||[])client.socket.close(1000,"Transport changed");}
 export function pairBrowser(dir:string) {
  const token=randomBytes(32).toString("base64url");
  writeTeamJson(dir,"browser-bridge.json",{tokenHash:hash(token),pairExpires:Date.now()+300000,bindings:browserConfig(dir).bindings,paused:false} satisfies Config);
@@ -59,20 +61,55 @@ export function queueBrowserJob(dir:string,job:Pick<BrowserJob,"id"|"role"|"body
  const config=browserConfig(dir),binding=config.bindings[job.role];if(!browserConfigured(dir,job.role)||!binding)throw Error("브라우저 연결에서 실제 대화를 먼저 지정하세요.");
  const created:BrowserJob={...job,driver:config.transport||"extension",target:binding.url,at:new Date().toISOString(),state:"queued"};jobs.push(created);writeTeamJson(dir,"browser-jobs.json",jobs);return created;
 }
+export function recoverMissingEgoSpace(dir:string){
+  const config=browserConfig(dir),jobs=browserJobs(dir),runs=readRuns(dir);
+  const message="연결한 ego 작업공간이 없습니다. 같은 작업공간의 대화를 다시 연결하세요.";
+  if(config.paused||config.transport!=="ego")return;
+  let changed=false;
+  for(const job of jobs){
+    if(job.driver!=="ego" || job.outgoing || job.reply || config.bindings[job.role]?.url!==job.target)continue;
+    const run=runs.find(r=>r.id===job.origin.runId),step=run?.stages.find(s=>s.id===job.origin.stepId);
+    if(!run || run.paused || !step || step.browserJobId!==job.id || step.status!=="attention" || step.detail!==message)continue;
+    if(job.state!=="queued" && !(job.state==="attention" && job.detail===message))continue;
+    // This exact failure precedes draft creation. A sending/uncertain job never enters this path.
+    job.state="queued";delete job.detail;step.status="pending";step.nextCheck=0;delete step.detail;changed=true;
+  }
+  if(changed){writeTeamJson(dir,"browser-jobs.json",jobs);writeTeamJson(dir,runsFile,runs);}
+}
 function editableJob(dir:string,id:unknown,edit:(job:BrowserJob)=>void) {
  if(!uuid(id))throw Error("브라우저 요청 번호가 필요합니다.");const jobs=browserJobs(dir),job=jobs.find(j=>j.id===id);if(!job)throw Error("브라우저 요청을 찾지 못했습니다.");edit(job);writeTeamJson(dir,"browser-jobs.json",jobs);return job;
 }
 export function browserMaySend(dir:string,job:BrowserJob) {
  const config=browserConfig(dir),run=readRuns(dir).find(r=>r.id===job.origin.runId);
- return !config.paused&&(job.driver||"extension")===(config.transport||"extension")&&config.bindings[job.role]?.url===job.target&&!!run&&!run.paused&&activeSteps(run).some(s=>s.id===job.origin.stepId);
+ return !config.paused&&(job.driver||"extension")===(config.transport||"extension")&&config.bindings[job.role]?.url===job.target&&!!run&&!run.paused&&
+  (run.contest?.kind !== "scan" || job.state !== "queued" || contestDeadline(run.contest) > Date.now()) && activeSteps(run).some(s=>s.id===job.origin.stepId);
 }
 export function claimBrowserJob(dir:string,id:string){return editableJob(dir,id,job=>{if(job.state!=="queued"||!browserMaySend(dir,job))throw Error("현재 요청의 실제 대화 전달이 보류됐습니다.");job.state="claimed";});}
+export const egoDraftMismatch = "입력한 원문을 대조하지 못했습니다. 자동 전송하지 않습니다.";
+export function canRecheckEgoDotDraft(job: BrowserJob) {
+  return job.driver === "ego" && job.role === "Dot" && job.state === "attention" &&
+    job.detail === egoDraftMismatch && !job.outgoing && !job.reply;
+}
+export function prepareRecheckedEgoDotDraft(dir: string, id: string) {
+  return editableJob(dir, id, job => {
+    if (!canRecheckEgoDotDraft(job) || !browserMaySend(dir, job)) throw Error("현재 요청의 초안 재확인이 보류됐습니다.");
+    job.state = "prepared";
+    delete job.detail;
+  });
+}
 export function browserPhase(dir:string,id:unknown,phase:unknown,proof?:{body?:unknown;messageId?:unknown;url?:unknown},detail?:unknown) {
  return editableJob(dir,id,job=>{
   if(job.state==="reply")return;
   if(phase==="prepared"&&job.state==="claimed"&&browserMaySend(dir,job)){job.state="prepared";return;}
   if(phase==="sending"&&job.state==="prepared"&&browserMaySend(dir,job)){job.state="sending";return;}
-  if(phase==="sent"&&["sending","sent","uncertain","prepared"].includes(job.state)&&proof&&typeof proof.body==="string"&&proof.body.length<=50000&&norm(proof.body).includes(norm(job.body))&&typeof proof.messageId==="string"&&proof.messageId.length>0&&proof.messageId.length<=300&&proof.url===job.target){job.state="sent";job.outgoing={body:proof.body,messageId:proof.messageId,url:proof.url as string,at:new Date().toISOString()};return;}
+  if(phase==="sent"&&["sending","sent","uncertain","prepared"].includes(job.state)&&proof&&typeof proof.body==="string"&&proof.body.length<=50000&&typeof proof.messageId==="string"&&proof.messageId.length>0&&proof.messageId.length<=300&&proof.url===job.target){
+    const wanted=norm(job.body), actual=norm(proof.body);
+    const rendered=job.role==="Dot" ? wanted.split(/(`+[\s\S]*?`+)/).map((s,i)=>i%2?s:s.replace(/(?<!\\)\\~/g,"~")).join("") : wanted;
+    const linkPattern = job.role === "Dot" ? dotRenderedLinkPattern(job.body) : undefined;
+    if(actual.includes(wanted) || actual.includes(rendered) || (linkPattern && new RegExp(linkPattern).test(actual))){
+      job.state="sent";job.outgoing={body:proof.body,messageId:proof.messageId,url:proof.url as string,at:new Date().toISOString()};return;
+    }
+  }
   if((phase==="attention"||phase==="uncertain")&&typeof detail==="string"){job.state=phase;job.detail=detail.slice(0,500);return;}
   throw Error("실제 전송 근거 또는 현재 전송 단계를 확인하세요. 자동 재전송하지 않습니다.");
  });
@@ -100,10 +137,16 @@ export function startBrowserBridge(dir:string) {
   for(const client of clients){const config=browserConfig(dir);if(config.tokenHash!==client.hash||config.extensionId!==client.extensionId||Date.now()-client.seen>45000){client.socket.close();continue;}
    send(client.socket,{type:"ping",at:Date.now(),paused:!!config.paused});
    for(const role of roles){const ready=client.roles[role];if(!ready?.ready||Date.now()-ready.at>45000)continue;
-    const job=browserJobs(dir).find(j=>j.driver!=="ego"&&j.role===role&&j.state!=="reply"&&j.state!=="attention"&&(j.state!=="queued"||browserMaySend(dir,j)));
+    const candidates=browserJobs(dir).filter(j=>j.driver!=="ego"&&j.role===role&&j.state!=="reply"&&j.state!=="attention"&&(j.state!=="queued"||browserMaySend(dir,j)));
+    const drafts=candidates.find(j=>["prepared","claimed"].includes(j.state)&&browserMaySend(dir,j));
+    const scanRuns = role === "Instinct" ? new Set(readRuns(dir).filter(run => run.contest?.kind === "scan" &&
+      contestDeadline(run.contest) > Date.now()).map(run => run.id)) : undefined;
+    const scan=candidates.find(j=>j.state==="queued"&&scanRuns?.has(j.origin.runId));
+    const job=drafts || scan || candidates[0];
     if(!job||config.bindings[role]?.url!==job.target)continue;
     if(job.state==="queued")editableJob(dir,job.id,j=>{j.state="claimed";});
-    send(client.socket,{type:"job",job:{...job,state:job.state==="queued"?"claimed":job.state}});
+    const outgoingLinkPattern = job.role === "Dot" ? dotRenderedLinkPattern(job.body) : undefined;
+    send(client.socket,{type:"job",job:{...job,outgoingLinkPattern,state:job.state==="queued"?"claimed":job.state}});
    }
   }
  },2000)};runtime.timer.unref();registry.set(dir,runtime);

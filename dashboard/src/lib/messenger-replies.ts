@@ -93,3 +93,14 @@ export function messengerEntries(dir: string, role: MessengerRole) {
   const channel = role === "Poke" ? "Telegram" : "WhatsApp";
   return saved(dir,role).replies.slice().reverse().map(r => ({...r, role, title: channel + " 답장 · " + r.stamp}));
 }
+export function recordPokeWebReplies(dir:string,url:string,rows:{id:string;body:string;at:string}[]){
+  if(url!=="https://web.telegram.org/k/#@interaction_poke_bot")return;
+  const store=saved(dir,"Poke");if(!store.enabled)return;
+  const ids=new Set(store.replies.map(r=>r.id));let changed=false;
+  for(const row of rows){
+    if(!/^\d+$/.test(row.id)||typeof row.body!=="string"||row.body.length>100000||!row.body.includes("[FROM:Poke]")||!Number.isFinite(Date.parse(row.at)))continue;
+    const id=createHash("sha256").update(JSON.stringify([url,row.id,row.body])).digest("hex");if(ids.has(id))continue;
+    store.replies.push({id,body:row.body,at:row.at,stamp:"Telegram Web · "+row.at});ids.add(id);changed=true;
+  }
+  if(changed)writeTeamJson(dir,filename("Poke"),store);
+}

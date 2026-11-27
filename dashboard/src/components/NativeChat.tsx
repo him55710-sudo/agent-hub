@@ -29,7 +29,7 @@ export default function NativeChat({ role,compact=false,onSnapshot }: { role: An
   async function act(payload: object) {
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/android-bridge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const response = await fetch((payload as {action:string}).action==="send" ? "/api/projects" : "/api/android-bridge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify((payload as {action:string}).action==="send" ? {action:"start",id:(payload as {id:string}).id,project:"hub",mode:"connected",roles:[role],brief:(payload as {body:string}).body} : payload) });
       const result = await response.json();
       if (!response.ok) throw Error(result.error || "앱 요청 상태를 확인하세요.");
       const next=await refresh();setSnapshot(next);onSnapshot?.(next);
@@ -69,7 +69,7 @@ export default function NativeChat({ role,compact=false,onSnapshot }: { role: An
       });
     }}>
       <label htmlFor={`native-message-${role}`}>{role}에게 보낼 내용</label>
-      <textarea id={`native-message-${role}`} value={body} onChange={event => {setBody(event.target.value);try{sessionStorage.setItem("autoss:native-draft:"+role,event.target.value);}catch{}}} maxLength={3000} required placeholder="실제 앱에서 수행할 일을 입력하세요." />
+      <textarea id={`native-message-${role}`} value={body} onChange={event => {setBody(event.target.value);try{sessionStorage.setItem("autoss:native-draft:"+role,event.target.value);}catch{}}} maxLength={2000} required placeholder="실제 앱에서 수행할 일을 입력하세요." />
       <button className="ops-primary" disabled={busy || !body.trim() || !snapshot?.connected || !app?.send}>{busy ? "앱에서 확인 중…" : `실제 ${role}에게 보내기`}</button>
     </form>
     {error && <p role="alert" className="hub-alert">{error}</p>}

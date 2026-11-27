@@ -29,8 +29,13 @@ export function selectParticipants(value: unknown): ActiveRole[] {
     throw new Error("참가자를 한 명 이상 선택하세요.");
   return value.slice();
 }
-export type Phase = "plan" | "contribution" | "synthesis";
+export type Phase = "plan" | "contribution" | "review" | "synthesis";
 export type PlannedAssignment = Assignment & { phase?: Phase };
+export function telegramDiscussionPlan(roles:ActiveRole[]):PlannedAssignment[]{
+  const plan=discussionPlan(roles);
+  if(roles.length<2)return plan;
+  return [...plan.slice(0,-1),...roles.filter(role=>role!=="Cue").map(role=>({role,phase:"review" as const,work:"공유된 동료들의 실제 제안·작업 결과를 읽고, 동료 이름과 구체적인 안을 언급해 동의·반대·보완 의견을 내세요. 조건을 직접 검수하고 최종 선택과 필요한 수정을 제안하세요. 아직 받지 않은 자료를 기다린다는 말로 끝내지 마세요."})),plan.at(-1)!];
+}
 export function discussionPlan(
   roles: ActiveRole[],
   assignments: Assignment[] = [],

@@ -1,20 +1,86 @@
 import type {BrowserJob,BrowserRole} from './browser-bridge';
+import {dotRenderedLinkPattern} from './dot-outgoing';
 export type EgoBinding={url:string;recipient:string};
-export type EgoInput={spaceId:number;action:'check'|'prepare'|'send'|'observe'|'finish';role?:BrowserRole;job?:BrowserJob;bindings:Partial<Record<BrowserRole,EgoBinding>>;allowClaim?:boolean};
+export type EgoInput={spaceId:number;spaceName?:string;action:'check'|'prepare'|'send'|'observe'|'finish'|'preview'|'poke-replies';role?:BrowserRole;job?:BrowserJob;bindings:Partial<Record<BrowserRole,EgoBinding>>;allowClaim?:boolean;screenshotPath?:string;previewUrl?:string};
 export function egoScript(input:EgoInput,domSource:string){
- return `const input=${JSON.stringify(input)},domSource=${JSON.stringify(domSource)};
+ const outgoingLinkPattern = input.job?.role === 'Dot' ? dotRenderedLinkPattern(input.job.body) : undefined;
+ return `const input=${JSON.stringify(input)},domSource=${JSON.stringify(domSource)},outgoingLinkPattern=${JSON.stringify(outgoingLinkPattern)};
 try {
- const entry=(await listTaskSpaces()).find(s=>s.id===input.spaceId);
+ const spaces=await listTaskSpaces();
+ const candidates=spaces.filter(s=>input.spaceName && s.name===input.spaceName);
+ const entry=input.spaceName?(candidates.length===1?candidates[0]:undefined):spaces.find(s=>s.id===input.spaceId);
  if(!entry)throw Error('연결한 ego 작업공간이 없습니다. 같은 작업공간의 대화를 다시 연결하세요.');
  if(entry.ownership==='agentDelegatedToUser'||(entry.ownership==='user'&&!input.allowClaim))throw Error('사용자가 ego 작업공간을 제어하고 있습니다. 자동으로 제어를 가져오지 않습니다.');
- const task=entry.ownership==='user'?await claimTaskSpace(input.spaceId):await taskSpace(input.spaceId);
+ const task=entry.ownership==='user'?await claimTaskSpace(entry.id):await taskSpace(entry.id);
  const find=async(url)=>{let matches=[];for(const p of await task.pages())if((await p.url()).split('#')[0]===url)matches.push(p);if(!matches.length){for(const tab of await task.tabs())if(tab.url?.split('#')[0]===url)matches.push(await task.adopt(tab.page));}if(matches.length!==1)throw Error('지정한 실제 대화 탭을 하나만 열어 주세요.');return matches[0];};
  if(input.action==='finish'){const keep=[];for(const p of await task.pages()){const url=(await p.url()).split('#')[0];if(Object.values(input.bindings).some(b=>b.url===url)||url.startsWith('http://127.0.0.1:39217/'))keep.push(p.label);}await task.finish({keep});console.log('AH_EGO_JSON '+JSON.stringify({finished:true}));}
  else {
  const inspect=async(role,job)=>{const binding=input.bindings[role];if(!binding||binding.recipient!==role)throw Error('실제 대화의 수신자를 먼저 연결하세요.');const p=await find(binding.url);await p.evaluate(domSource);
- if(role==='Instinct'&&job){const expandable=await p.evaluate(({role,url,id})=>{const s=globalThis.AgentHubBrowserDOM.inspect(document,location.href.split('#')[0],role,url);return s.rows.filter(row=>row.direction!=='unknown'&&row.body.includes(id)&&/^[A-Za-z0-9_:@.-]+$/.test(row.id)&&document.querySelector('#main [data-id="'+row.id+'"] [data-testid="caption-read-more-button"]')).map(row=>row.id).slice(-4);},{role,url:binding.url,id:job.id});for(const id of expandable){const before=await p.evaluate(({id,nonce})=>{const row=document.querySelector('#main [data-id="'+id+'"]'),copy=row?.querySelector('[data-pre-plain-text]'),button=row?.querySelector('[data-testid="caption-read-more-button"]');if(!copy?.textContent.includes(nonce)||!button)throw Error('같은 요청 번호의 실제 메시지만 펼칠 수 있습니다.');const length=copy.textContent.length;button.click();return length;},{id,nonce:job.id});await p.waitForFunction(({id,before})=>{const row=document.querySelector('#main [data-id="'+id+'"]');return !!row&&(!row.querySelector('[data-testid="caption-read-more-button"]')||(row.querySelector('[data-pre-plain-text]')?.textContent.length||0)>before);},{id,before},{timeout:5000});}}
- const state=await p.evaluate(({role,url,job})=>{const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],role,url),found=job?api.observe(s,job):{};return{ready:true,url,draft:s.draft,draftMatches:job?api.normalize(s.draft)===api.normalize(job.body):false,sendReady:!!s.send,outgoing:found.outgoing&&{body:found.outgoing.body,messageId:found.outgoing.id,url},receipt:found.incoming&&{role,direction:'received',body:found.incoming.body,messageId:found.incoming.id,url}};},{role,url:binding.url,job});return{p,state};};
- if(input.action==='check'){const roles={};for(const role of Object.keys(input.bindings)){try{const {state}=await inspect(role);roles[role]={ready:true,detail:state.draft?'실제 대화 확인 · 기존 초안 보존':'실제 대화와 빈 입력칸 확인',url:state.url};}catch(e){roles[role]={ready:false,detail:e.message};}}console.log('AH_EGO_JSON '+JSON.stringify({roles}));}
+ if(role==='Instinct'&&job){
+   const expandable=await p.evaluate(({url,job})=>{
+     const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],'Instinct',url);
+     return s.rows.filter(row=>api.expandableRequest(row,job)&&/^[A-Za-z0-9_:@.-]+$/.test(row.id)&&document.querySelector('#main [data-id="'+row.id+'"] [data-testid="caption-read-more-button"]')).map(row=>row.id).slice(-4);
+   },{url:binding.url,job});
+   for(const id of expandable){
+     const before=await p.evaluate(({id,job,url})=>{
+       const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],'Instinct',url),record=s.rows.find(r=>r.id===id);
+       const row=document.querySelector('#main [data-id="'+id+'"]'),copy=row?.querySelector('[data-pre-plain-text]'),button=row?.querySelector('[data-testid="caption-read-more-button"]');
+       if(!copy||!record||!api.expandableRequest(record,job)||!button)throw Error('같은 대화의 요청 원문만 펼칠 수 있습니다.');
+       const length=copy.textContent.length;button.click();return length;
+     },{id,job,url:binding.url});
+     try{await p.waitForFunction(({id,before})=>{const row=document.querySelector('#main [data-id="'+id+'"]');return !!row&&(!row.querySelector('[data-testid="caption-read-more-button"]')||(row.querySelector('[data-pre-plain-text]')?.textContent.length||0)>before);},{id,before},{timeout:1500});}
+     catch(e){if(!/timed out|timeout/i.test(String(e.message||e)))throw e;}
+   }
+ }
+ const read=()=>p.evaluate(({role,url,job,outgoingLinkPattern})=>{const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],role,url),found=job?api.observe(s,job,outgoingLinkPattern):{};return{ready:true,url,visibleMessages:s.rows,draft:s.draft,draftMatches:job?api.normalize(s.draft)===api.normalize(job.body):false,sendReady:!!s.send,outgoing:found.outgoing&&{body:found.outgoing.body,messageId:found.outgoing.id,url},receipt:found.incoming&&{role,direction:'received',body:found.incoming.body,messageId:found.incoming.id,url}};},{role,url:binding.url,job,outgoingLinkPattern});
+ let state=await read();
+ if(role==='Instinct'&&job&&!state.receipt&&!state.draft&&(state.outgoing||job.outgoing)){
+   const latest=await p.evaluate(()=>!!document.querySelector('#main button[aria-label="맨 아래로 스크롤"]'));
+   if(latest){const sent=state.outgoing;await p.click('loc=css:#main button[aria-label="맨 아래로 스크롤"]',{label:'read latest actual agent reply'});
+     try{await p.waitForFunction(()=>!document.querySelector('#main button[aria-label="맨 아래로 스크롤"]'),undefined,{timeout:1500});}
+     catch(e){if(!/timed out|timeout/i.test(String(e.message||e)))throw e;}
+     state=await read();if(!state.outgoing&&sent)state.outgoing=sent;}
+ }
+ return{p,state};};
+ if(input.action==='preview'||input.action==='poke-replies'){
+   let p;
+   if(input.previewUrl){
+     const poke=input.previewUrl==='https://web.telegram.org/k/#@interaction_poke_bot';
+     const vooy=input.previewUrl==='https://app.vooy.com/ko/recipes/store';
+     if(!poke&&!vooy)throw Error('연결된 실제 서비스 대화 주소를 확인하세요.');
+     const matches=url=>poke?url===input.previewUrl:url.split(/[?#]/)[0]===input.previewUrl;
+     const pages=await task.pages();
+     for(const page of pages)if(matches(await page.url()))p=page;
+     if(!p)for(const tab of await task.tabs())if(matches(tab.url||''))p=await task.adopt(tab.page);
+     if(!p){p=await task.newPage();await p.goto(input.previewUrl);}
+     if(!matches(await p.url()))throw Error('Poke Telegram 웹 로그인과 대화 주소를 확인하세요.');
+   } else {p=(await inspect(input.role)).p;}
+   let clip;
+   if(input.previewUrl==='https://web.telegram.org/k/#@interaction_poke_bot'){
+     await p.waitForFunction(()=>!!document.querySelector('#column-center .chat.active .chat-info'),undefined,{timeout:10000});
+     const latest=await p.evaluate(()=>{const button=document.querySelector('#column-center button[aria-label="Go to latest message"]');return !!button&&getComputedStyle(button).visibility!=='hidden'&&getComputedStyle(button).display!=='none'&&button.getBoundingClientRect().width>0;});
+     if(latest)await p.click('#column-center button[aria-label="Go to latest message"]',{label:'Show latest actual Poke replies'});
+     clip=await p.evaluate(()=>{
+       if(location.href!=='https://web.telegram.org/k/#@interaction_poke_bot')throw Error('Poke 대화가 아닌 화면은 표시하지 않습니다.');
+       const chat=document.querySelector('#column-center .chat.active'),header=chat?.querySelector('.chat-info');
+       if(!/^Poke(?:\\s|$)/.test(header?.textContent?.trim()||''))throw Error('실제 Poke 수신자 확인 필요');
+       const top=chat.querySelector('.chat-info-container')?.getBoundingClientRect(),bottom=chat.querySelector('.chat-input-main')?.getBoundingClientRect();
+       if(!top||!bottom||top.width<100||bottom.width<100)throw Error('Poke 대화 영역 확인 필요');
+       const x=Math.max(0,Math.min(top.x,bottom.x)),y=Math.max(0,top.y),right=Math.min(innerWidth,Math.max(top.right,bottom.right)),end=Math.min(innerHeight,bottom.bottom);
+       if(right-x<100||end-y<100)throw Error('Poke 대화 영역 확인 필요');
+       return{x,y,width:right-x,height:end-y};
+     });
+   }
+   if(input.action==='poke-replies'){
+     const pokeReplies=await p.evaluate(()=>[...document.querySelectorAll('#column-center .chat.active .bubble.is-in[data-mid]:not(.is-out)')].map(e=>({id:e.getAttribute('data-mid'),body:e.querySelector('[data-message-text-source]')?.innerText||'',at:new Date(Number(e.getAttribute('data-timestamp'))*1000).toISOString()})).filter(r=>r.id&&r.body.includes('[FROM:Poke]')&&r.body.includes('AH-DONE')&&r.body.includes('AH-END')));
+     console.log('AH_EGO_JSON '+JSON.stringify({ready:true,pokeReplies,pokeUrl:await p.url()}));
+   } else {
+   await p.screenshot({path:input.screenshotPath,...(clip?{clip}:{})});
+   const visibleMessages=input.previewUrl?[]:await p.evaluate(({role,url})=>globalThis.AgentHubBrowserDOM.inspect(document,location.href.split('#')[0],role,url).rows,{role:input.role,url:input.bindings[input.role].url});
+   console.log('AH_EGO_JSON '+JSON.stringify({ready:true,visibleMessages}));
+   }
+ }
+ else if(input.action==='check'){const roles={},observations=[];for(const role of Object.keys(input.bindings)){try{const {state}=await inspect(role);roles[role]={ready:true,detail:state.draft?'실제 대화 확인 · 기존 초안 보존':'실제 대화와 빈 입력칸 확인',url:state.url};observations.push({role,rows:state.visibleMessages});}catch(e){roles[role]={ready:false,detail:e.message};}}console.log('AH_EGO_JSON '+JSON.stringify({roles,observations,spaceName:entry.name}));}
  else {const job=input.job;if(!job||job.role!==input.role||job.target!==input.bindings[input.role]?.url)throw Error('요청의 수신자와 실제 대화가 다릅니다.');let {p,state}=await inspect(input.role,job);
  const editor=input.role==='Dot'?'[contenteditable="true"][role="textbox"][aria-label="메시지"]':'#main [data-testid="conversation-compose-box-input"][contenteditable="true"][aria-label="Instinct에 메시지를 입력하세요"]';
  if(input.action==='prepare'){if(state.draft)throw Error('기존 초안이 있어 전송을 보류했습니다. 초안을 덮어쓰지 않습니다.');await p.fill('loc=css:'+editor,job.body);state=(await inspect(input.role,job)).state;if(!state.draftMatches)throw Error('입력한 원문을 대조하지 못했습니다. 자동 전송하지 않습니다.');}

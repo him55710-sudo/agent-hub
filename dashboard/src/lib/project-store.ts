@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readLocalJson } from "./local-json";
 import { join } from "node:path";
 import type { ProjectRun } from "./project-plan";
 export const runsFile = "projects.json";
 export function readRuns(dir: string): ProjectRun[] {
   try {
-    return JSON.parse(readFileSync(join(dir, runsFile), "utf8"));
+    return readLocalJson<ProjectRun[]>(join(dir,runsFile),[]);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw e;

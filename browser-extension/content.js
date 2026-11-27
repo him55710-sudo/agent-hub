@@ -14,7 +14,7 @@
     if (!job || !/^[a-f\d-]{36}$/i.test(job.id) || typeof job.body !== "string" || job.body.length > 40000) throw Error("Hub 요청 번호와 원문이 필요합니다.");
     let state = snapshot(job.role, job.target);
     if (message.action === "observe") {
-      const found = api.observe(state, job);
+      const found = api.observe(state, job, job.outgoingLinkPattern);
       return {outgoing: found.outgoing && {body: found.outgoing.body, messageId: found.outgoing.id, url: job.target}, receipt: found.incoming && {role: job.role, direction: "received", body: found.incoming.body, messageId: found.incoming.id, url: job.target}};
     }
     if (message.action === "prepare") {

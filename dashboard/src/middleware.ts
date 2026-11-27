@@ -1,11 +1,27 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { getToken } from "next-auth/jwt";
 import { SESSION_COOKIE, verifyPasscodeCookie } from "@/lib/auth";
+import { allowedGoogleEmail, googleLoginReady, hostedMode, secureHostedCookie } from "@/lib/hosted-access";
 
 /**
  * DASHBOARD_PASSCODE 가 설정돼 있으면 화면과 API 전체를 잠급니다.
  * 비워 두면(로컬 전용) 잠그지 않습니다.
  */
 export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (hostedMode()) {
+    if (pathname === "/login" || pathname.startsWith("/api/auth/") ||
+        (pathname === "/api/hosted/push" && request.method === "POST")) return NextResponse.next();
+    const token = googleLoginReady() ? await getToken({
+      req: request, secret: process.env.NEXTAUTH_SECRET, secureCookie: secureHostedCookie(),
+    }).catch(() => null) : null;
+    if (token?.autossGoogle === true && allowedGoogleEmail(token.email)) {
+      if (pathname === "/" || pathname.startsWith("/api/hosted/")) return NextResponse.next();
+      return new NextResponse(null, { status: 404 });
+    }
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "승인된 Google 계정 로그인이 필요합니다." }, { status: 401 });
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
   if (process.env.AGENT_HUB_LOCAL_DIR?.trim()) {
     const authority = `127.0.0.1:${process.env.AGENT_HUB_LOCAL_PORT ?? "39217"}`;
     const origin = request.headers.get("origin");
@@ -29,7 +45,6 @@ export async function middleware(request: NextRequest) {
   const passcode = process.env.DASHBOARD_PASSCODE?.trim();
   if (!passcode) return NextResponse.next();
 
-  const { pathname } = request.nextUrl;
   if (pathname === "/login" || pathname === "/api/auth") return NextResponse.next();
 
   const cookie = request.cookies.get(SESSION_COOKIE)?.value;

@@ -17,7 +17,7 @@ export type PokeResult =
  *   POST https://poke.com/api/v1/inbound/api-message
  *   Authorization: Bearer <V2 키>   body: { "message": "..." }
  */
-export async function sendPokeMessage(message: string): Promise<PokeResult> {
+export async function sendPokeMessage(message: string | Record<string, unknown>, allowed = () => true): Promise<PokeResult> {
   const { localDir, pokeKey: environmentKey } = getConfig();
   let pokeKey = environmentKey;
   if (localDir) {
@@ -34,13 +34,14 @@ export async function sendPokeMessage(message: string): Promise<PokeResult> {
   }
 
   try {
+    if(!allowed())return {ok:false,status:409,message:"다른 대화로 전환되어 발송이 보관됐습니다."};
     const response = await fetch("https://poke.com/api/v1/inbound/api-message", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${pokeKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(typeof message === "string" ? { message } : message),
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });

@@ -1,19 +1,28 @@
 # Run from the complete agent-hub source folder with Windows PowerShell or PowerShell 7.
 [CmdletBinding()]
-param()
+param(
+    [ValidatePattern('^[a-fA-F0-9]{32}$')]
+    [string]$UseBuiltRelease,
+    [ValidateRange(2, 15)]
+    [int]$DrainTimeoutMinutes = 2,
+    [switch]$Portable,
+    [string]$TeamEmail,
+    [string]$CueEmail,
+    [string]$InstinctEmail
+)
 
 $ErrorActionPreference = 'Stop'
 $installGate = [Threading.Mutex]::new($false, ('Local\AgentHubInstaller-' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value))
 $ownsInstallGate = $false
 try {
-    try { $ownsInstallGate = $installGate.WaitOne(0) }
+    try { $ownsInstallGate = $installGate.WaitOne([TimeSpan]::FromSeconds(12)) }
     catch [Threading.AbandonedMutexException] { $ownsInstallGate = $true }
     if (-not $ownsInstallGate) { throw 'Another Agent Hub installation is running. The current release remains unchanged.' }
 
 $sourceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $installRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Agent Hub'
 $releaseRoot = Join-Path $installRoot 'releases'
-$releaseId = [guid]::NewGuid().ToString('N')
+$releaseId = if ($UseBuiltRelease) { $UseBuiltRelease.ToLowerInvariant() } else { [guid]::NewGuid().ToString('N') }
 $releasePath = Join-Path $releaseRoot $releaseId
 $runtimeRoot = Join-Path $installRoot 'runtime'
 $nodeFolder = Join-Path $runtimeRoot 'node-v24.22.3-win-x64'
@@ -21,8 +30,38 @@ $node = Join-Path $nodeFolder 'node.exe'
 $npm = Join-Path $nodeFolder 'npm.cmd'
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
 $launcher = Join-Path $installRoot 'AgentHub.exe'
+$stagedLauncher = Join-Path $releasePath 'AgentHub.exe'
+$profileFile = Join-Path $installRoot 'install-profile.json'
+$stagedProfile = Join-Path $releasePath 'install-profile.json'
+$profile = @{ portable = -not (Test-Path -LiteralPath $launcher); team = ''; cue = ''; instinct = '' }
+$profileInput = if ($UseBuiltRelease -and (Test-Path -LiteralPath $stagedProfile)) { $stagedProfile } else { $profileFile }
+if (Test-Path -LiteralPath $profileInput) {
+    $stored = Get-Content -LiteralPath $profileInput -Raw | ConvertFrom-Json
+    $profile = @{ portable = [bool]$stored.portable; team = $stored.team; cue = $stored.cue; instinct = $stored.instinct }
+}
+if ($UseBuiltRelease -and ($Portable.IsPresent -or $PSBoundParameters.ContainsKey('TeamEmail') -or
+        $PSBoundParameters.ContainsKey('CueEmail') -or $PSBoundParameters.ContainsKey('InstinctEmail'))) {
+    throw 'Build a new release when changing the local account profile.'
+}
+if ($Portable.IsPresent) { $profile.portable = $true }
+foreach ($pair in @(@('TeamEmail', 'team'), @('CueEmail', 'cue'), @('InstinctEmail', 'instinct'))) {
+    if (-not $PSBoundParameters.ContainsKey($pair[0])) { continue }
+    $address = ([string]$PSBoundParameters[$pair[0]]).Trim().ToLowerInvariant()
+    if ($address -and $address -notmatch '^[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}$') { throw "Invalid email address in $($pair[0])." }
+    $profile.portable = $true
+    $profile[$pair[1]] = $address
+}
 
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'This installer requires Windows x64.' }
+if ($UseBuiltRelease) {
+    $required = @($node, $stagedLauncher) + @(
+        'dashboard/.next/BUILD_ID', 'dashboard/node_modules/next/dist/bin/next',
+        'scripts/windows/ReadMessengerReplies.exe', 'WINDOWS.md', 'browser-extension/dom.js'
+    ).ForEach({ Join-Path $releasePath $_ })
+    foreach ($path in $required) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'The requested release is not fully built. The current release remains active.' }
+    }
+} else {
 New-Item -ItemType Directory -Path $releasePath,$runtimeRoot,$desktop -Force | Out-Null
 
 if (-not ((Test-Path -LiteralPath $node) -and (Test-Path -LiteralPath $npm))) {
@@ -52,10 +91,21 @@ foreach ($entry in 'src','public','package.json','package-lock.json','next.confi
 
 $oldPath = $env:Path
 $oldTelemetry = $env:NEXT_TELEMETRY_DISABLED
+$buildProfile = @{
+    NEXT_PUBLIC_AUTOSS_PORTABLE = if ($profile.portable) { '1' } else { '0' }
+    NEXT_PUBLIC_AUTOSS_TEAM_EMAIL = $profile.team
+    NEXT_PUBLIC_AUTOSS_CUE_EMAIL = $profile.cue
+    NEXT_PUBLIC_AUTOSS_INSTINCT_EMAIL = $profile.instinct
+}
+$previousProfile = @{}
 Push-Location -LiteralPath $releaseDashboard
 try {
     $env:Path = "$nodeFolder;$oldPath"
     $env:NEXT_TELEMETRY_DISABLED = '1'
+    foreach ($name in $buildProfile.Keys) {
+        $previousProfile[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $buildProfile[$name])
+    }
     & $npm ci --prefer-offline --include=dev --ignore-scripts --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     & $npm run build
@@ -64,23 +114,25 @@ try {
     Pop-Location
     $env:Path = $oldPath
     $env:NEXT_TELEMETRY_DISABLED = $oldTelemetry
+    foreach ($name in $previousProfile.Keys) { [Environment]::SetEnvironmentVariable($name, $previousProfile[$name]) }
 }
+[IO.File]::WriteAllText($stagedProfile, ($profile | ConvertTo-Json -Compress))
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $framework = Split-Path $compiler
 $reader = Join-Path $releasePath 'scripts/windows/ReadMessengerReplies.exe'
 & $compiler /nologo /codepage:65001 /platform:x64 /target:exe "/reference:$framework/WPF/UIAutomationClient.dll" "/reference:$framework/WPF/UIAutomationTypes.dll" "/reference:$framework/WPF/WindowsBase.dll" /reference:System.Web.Extensions.dll "/out:$reader" (Join-Path $PSScriptRoot 'ReadMessengerReplies.cs')
 if ($LASTEXITCODE -ne 0) { throw 'The messenger reply reader build failed.' }
-$stagedLauncher = Join-Path $releasePath 'AgentHub.exe'
 & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /reference:System.Windows.Forms.dll "/out:$stagedLauncher" (Join-Path $PSScriptRoot 'AgentHubLauncher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'The desktop launcher build failed.' }
+}
 
 if (Test-Path -LiteralPath $launcher) {
-    $jobDeadline = [DateTime]::UtcNow.AddMinutes(2)
+    $jobDeadline = [DateTime]::UtcNow.AddMinutes($DrainTimeoutMinutes)
     $waitingForJobs = $false
     while ($true) {
         try {
-            $jobState = Invoke-RestMethod 'http://127.0.0.1:39217/api/local-jobs?view=workspace' -TimeoutSec 5
+            $jobState = Invoke-RestMethod 'http://127.0.0.1:39217/api/local-jobs?view=workspace' -TimeoutSec 30
         } catch {
             # PowerShell 5 and 7 wrap connection refusal in different exception types.
             if (-not (Get-NetTCPConnection -LocalPort 39217 -State Listen -ErrorAction SilentlyContinue)) { break }
@@ -89,7 +141,7 @@ if (Test-Path -LiteralPath $launcher) {
         $activeJobs = @($jobState.jobs | Where-Object { $_.status -in 'queued', 'running' })
         $activeLive = @()
         try {
-            $liveState = Invoke-RestMethod 'http://127.0.0.1:39217/api/live' -TimeoutSec 5
+            $liveState = Invoke-RestMethod 'http://127.0.0.1:39217/api/live' -TimeoutSec 30
             $activeLive = @($liveState.rooms | ForEach-Object { $_.sessions } | Where-Object { $_.status -in 'working', 'waiting' })
         } catch {
             if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
@@ -113,6 +165,7 @@ if (Test-Path -LiteralPath $launcher) {
 }
 
 Copy-Item -LiteralPath $stagedLauncher -Destination $launcher -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'KirioTelegram.mjs') -Destination $installRoot -Force
 Copy-Item -LiteralPath (Join-Path $releasePath 'WINDOWS.md') -Destination $installRoot -Force
 $browserExtension = Join-Path $releasePath 'browser-extension'
 if (Test-Path -LiteralPath $browserExtension) {
@@ -155,6 +208,9 @@ $resume.Arguments = '--background'
 $resume.WorkingDirectory = $installRoot
 $resume.Description = 'Resume authorized Agent Hub projects after Windows sign-in'
 $resume.Save()
+[IO.File]::WriteAllText($profileFile, ($profile | ConvertTo-Json -Compress))
+try { & (Join-Path $PSScriptRoot 'Install-HubSupervision.ps1') }
+catch { Write-Warning ('Agent Hub is installed, but the watchdog could not be registered. ' + $_.Exception.Message) }
 Write-Output "Agent Hub installed. Desktop shortcut: $($shortcut.FullName)"
 } finally {
     if ($ownsInstallGate) { $installGate.ReleaseMutex() }
