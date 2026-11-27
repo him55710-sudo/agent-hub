@@ -4,7 +4,7 @@ import {completedPacket,makeHandoff,type ProjectRun,type Step} from "./project-p
 import {quotaNotice} from "./discussion";
 import {sharedReports,type AgentQuestion} from "./agent-questions";
 import {deliveries} from "./team-inbox";
-export function usesBrowserProjectStep(dir:string,run:ProjectRun,step:Step){return run.mode==="connected"&&(step.role==="Dot"||step.role==="Instinct")&&!step.threadId&&!!(step.browserJobId||(!step.started&&!deliveries(dir).some(delivery=>delivery.id===step.id)));}
+export function usesBrowserProjectStep(dir:string,run:ProjectRun,step:Step){return run.mode==="connected"&&(step.role==="Dot"||step.role==="Instinct")&&!step.instinctMailFallback&&!step.threadId&&!!(step.browserJobId||(!step.started&&!deliveries(dir).some(delivery=>delivery.id===step.id)));}
 export function browserResult(step:Step){const r=step.browserReply,id=step.browserJobId;if(!r||!id||r.role!==step.role||r.direction!=="received"||!browserTarget(r.role,r.url)||!r.messageId||!step.started||!Number.isFinite(Date.parse(r.at))||Date.parse(r.at)<Date.parse(step.started)||!new RegExp(`\\brequest_id\\s*:\\s*${id}\\b`).test(r.body))return;return completedPacket(r.body,step.id,step.role);}
 export function browserReplyPatch(run: ProjectRun, step: Step, job: BrowserJob): Partial<Step> | undefined {
   if (job.id !== (step.browserJobId || step.id) || job.role !== step.role ||

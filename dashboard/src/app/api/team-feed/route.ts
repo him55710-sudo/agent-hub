@@ -5,13 +5,16 @@ import { readPokeSignal } from "@/lib/provider-status";
 import { pokeReady } from "@/lib/poke";
 import { readDotChatUrl, readTeamFeed, readInstinctUrl, saveInstinctContact, instinctUrl } from "@/lib/team-feed";
 import { connectTeamNotion, syncTeamNotion, teamNotionStatus } from "@/lib/team-notion";
+import { sealedMail } from "@/lib/team-inbox";
 
 export const dynamic = "force-dynamic";
 
 function teamFeedResponse(localDir: string) {
+  const feed = readTeamFeed(localDir);
+  const privateMail = sealedMail(localDir);
   return NextResponse.json({
     ok: true,
-    feed: readTeamFeed(localDir),
+    feed: { ...feed, mail: feed.mail.filter(mail => !privateMail.hidden(mail)) },
     notion: teamNotionStatus(localDir),
     dotChatUrl: readDotChatUrl(localDir),
     instinctChatUrl: readInstinctUrl(localDir),

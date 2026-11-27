@@ -7,12 +7,24 @@ import { gmailBody, type GmailPart } from "./gmail-body";
 import { AGENTS } from "./agents";
 import { CUE_EMAIL, INSTINCT_EMAIL, TEAM_GMAIL, TEAM_INBOX_AGENTS, emailAddress, teamMailRoute, usesTeamInbox } from "./team-channels";
 import { readTeamFeed, writeTeamJson } from "./team-feed";
+import { readRuns } from "./project-store";
+import { sealed } from "./kirio";
 import type { AgentKey, TeamMail } from "./types";
 
 export type Delivery = { id: string; role: AgentKey; topic: string; body: string; at: string; subject: string; recipient?: string; threadId?: string; messageId?: string; state: "sending" | "sent" | "uncertain" | "failed"; detail?: string };
+export const deferredMail = "회의 상태나 실제 WhatsApp 전송 근거가 바뀌어 메일을 보내지 않았습니다.";
 const file = "mail-deliveries.json";
 export function deliveries(dir: string): Delivery[] {
   return existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), "utf8")) : [];
+}
+export function sealedMail(dir: string) {
+  const steps = readRuns(dir).flatMap(run => run.stages.filter(step => step.instinctMailFallback && sealed(run, step)));
+  const ids = new Set(steps.map(step => step.id));
+  const threads = new Set([...steps.map(step => step.threadId),
+    ...deliveries(dir).filter(delivery => ids.has(delivery.id)).map(delivery => delivery.threadId)].filter(Boolean));
+  const hidden = (mail: Pick<TeamMail, "subject" | "threadId">) => threads.has(mail.threadId) ||
+    steps.some(step => mail.subject.includes(step.id));
+  return { ids, threads, hidden };
 }
 function save(dir: string, delivery: Delivery) {
   const all = deliveries(dir);
@@ -113,7 +125,7 @@ export async function readMailThread(dir: string, id: string) {
       body: (body ?? m.snippet ?? "").slice(0, 50_000), bodyAvailable: body !== undefined };
   });
 }
-export async function deliver(dir: string, id: string, role: AgentKey, body: string, topic: string, threadId?: string) {
+export async function deliver(dir: string, id: string, role: AgentKey, body: string, topic: string, threadId?: string, maySend?: () => boolean) {
   const prior = deliveries(dir).find(d => d.id === id);
   if (prior && prior.state !== "failed") return prior;
   if (prior && (prior.role !== role || prior.body !== body || prior.threadId !== threadId)) throw new Error("다른 요청에 사용된 식별자입니다.");
@@ -130,6 +142,7 @@ export async function deliver(dir: string, id: string, role: AgentKey, body: str
     if (threadId && !reply) throw new Error("이전 메일을 확인하지 못했습니다.");
     const profile = await callConnectedApp<{email?:string}>("gmail.get_profile", {});
     if (profile.email?.toLowerCase() !== TEAM_GMAIL) throw new Error("팀 Gmail 계정 연결을 확인하세요.");
+    if (maySend && !maySend()) throw new Error(deferredMail);
     invoked = true;
     const message = await callConnectedApp<{id?:string; thread_id?:string}>("gmail.send_email", {
       to: route.recipient, subject, ...(reply ? { reply_message_id: reply } : {}),

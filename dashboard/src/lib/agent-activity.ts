@@ -13,6 +13,9 @@ import { contextCheckpointSummaries } from "./context-checkpoint-store";
 import { androidRecords } from "./bluestacks";
 import { browserObservations } from "./conversation-observations";
 import { messengerEntries } from "./messenger-replies";
+import { deliveries } from "./team-inbox";
+import { INSTINCT_EMAIL } from "./team-channels";
+import { projectMailReply } from "./project-mail";
 import {appendArchiveRecords,archiveState} from "./notion-archive";
 import type { ActiveRole } from "./operating-guide";
 import { activeSteps, type ProjectRun, type Step } from "./project-plan";
@@ -143,7 +146,7 @@ export function collectActivity(dir: string) {
       jobId: job.id,
       reference: false,
     };
-    pending.push(
+    if (!job.providerPending) pending.push(
       entry({
         ...common,
         at: job.at,
@@ -152,7 +155,7 @@ export function collectActivity(dir: string) {
         body: job.body,
       }),
     );
-    if (job.reply)
+    if (job.reply && !(step?.instinctMailFallback && step.status === "done" && !step.browserReply))
       pending.push(
         entry({
           ...common,
@@ -172,6 +175,22 @@ export function collectActivity(dir: string) {
           step.role === "Poke" ? "Poke API · " + (step.messengerReply?.channel || "Notion") + " 회신" : "연결 서비스",
         reference: false,
       };
+      if (step.instinctMailFallback && step.threadId) {
+        const delivery = deliveries(dir).find(item => item.id === step.id && item.state === "sent" &&
+          item.role === "Instinct" && item.threadId === step.threadId && item.recipient === INSTINCT_EMAIL);
+        if (delivery) {
+          const mail = { ...common, channel: "Instinct 전용 Gmail", jobId: step.id };
+          pending.push(entry({ ...mail, at: delivery.at, direction: "outgoing", actor: "Hub 자동 실행기 · 사용자 요청", body: delivery.body }));
+          if (step.status === "done" && !step.browserReply && !step.messengerReply) {
+            const messages = (step.replies ?? []).map(reply => ({ ...reply, bodyAvailable: true }));
+            const receipt = projectMailReply(messages, step, INSTINCT_EMAIL, delivery.messageId);
+            const original = messages.find(message => message.id === receipt.messageId);
+            if (receipt.result && receipt.result === step.result && original) {
+              pending.push(entry({ ...mail, at:original.at, direction:"incoming", actor:"Instinct 실제 서비스", body:original.body }));
+            }
+          }
+        }
+      }
       if (!step.androidJobId && !step.browserJobId && step.started) {
         pending.push(
           entry({

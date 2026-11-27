@@ -4,7 +4,7 @@ import { MAX_ITEMS, TEAM_NOTION_HUB } from "@/lib/constants";
 import { getConfig } from "@/lib/env";
 import { normalizeText, jsonError } from "@/lib/http";
 import { checkCodex, runCodexJob } from "@/lib/local-codex";
-import { deliveries, deliver, knownThread, mailStatus, readMailThread, syncMailbox } from "@/lib/team-inbox";
+import { deliveries, deliver, knownThread, mailStatus, readMailThread, sealedMail, syncMailbox } from "@/lib/team-inbox";
 import { readTeamFeed, TEAM_NOTION_PAGE } from "@/lib/team-feed";
 import { fetchDocument } from "@/lib/notion-reader";
 import { linkMailToNotionTask } from "@/lib/notion-mail-link";
@@ -16,6 +16,8 @@ export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   try {
     const thread = params.get("thread");
+    const privateMail = sealedMail(dir);
+    if (thread && privateMail.threads.has(thread)) return jsonError("sealed", "개표 후 이 회신을 볼 수 있습니다.", 409);
     if (thread) return NextResponse.json({ ok: true, messages: await readMailThread(dir,thread) });
     const page = params.get("page");
     if (page) {
@@ -26,7 +28,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: true, document: await fetchDocument(id) });
     }
     syncMailbox(dir);
-    return NextResponse.json({ ok:true, deliveries: deliveries(dir), mail:mailStatus() });
+    return NextResponse.json({ ok:true, deliveries: deliveries(dir).filter(delivery => !privateMail.ids.has(delivery.id)), mail:mailStatus() });
   } catch(e) { return jsonError("read_failed",e instanceof Error ? e.message : "팀 기록을 열 수 없습니다.",502); }
 }
 
@@ -35,6 +37,9 @@ export async function POST(req: Request) {
   if (!dir) return jsonError("local_only","Windows Agent Hub에서 열어 주세요.",404);
   const input = await req.json().catch(() => null);
   try {
+    const privateMail = sealedMail(dir);
+    if (typeof input?.threadId === "string" && privateMail.threads.has(input.threadId))
+      return jsonError("sealed", "개표 후 이 회신을 볼 수 있습니다.", 409);
     if (input?.action === "linkNotionTask") {
       const origin = "http://127.0.0.1:" + (process.env.AGENT_HUB_LOCAL_PORT ?? "39217");
       if (req.headers.get("origin") !== origin) return jsonError("invalid_origin","Agent Hub 화면에서 요청해 주세요.",403);
@@ -61,6 +66,7 @@ export async function POST(req: Request) {
     }
     const role = AGENTS.find(a => a.key === input.role);
     if (input.action !== "send" || !role || typeof input.id !== "string" || !/^[a-f0-9-]{36}$/i.test(input.id)) return jsonError("bad_request","보낼 담당자와 요청을 확인해 주세요.",400);
+    if (privateMail.ids.has(input.id)) return jsonError("sealed", "진행 중인 비공개 투표 요청입니다.", 409);
     const delivery = await deliver(dir,input.id,role.key,body,normalizeText(input.topic,100) || body.split("\n")[0].slice(0,65),normalizeText(input.threadId,64) || undefined);
     return NextResponse.json({ ok:delivery.state === "sent", delivery, error:delivery.detail },{ status:delivery.state === "sent" ? 200 : 409 });
   } catch(e) { return jsonError("workspace_failed",e instanceof Error ? e.message : "처리를 완료하지 못했습니다.",502); }

@@ -50,6 +50,7 @@ export type Step = PlannedAssignment & {
   browserJobId?: string;
   browserSentAt?: string;
   previousBrowserJobs?: string[];
+  instinctMailFallback?: boolean;
   browserReply?: {role:"Dot"|"Instinct";direction:"received";body:string;messageId:string;url:string;at:string};
   feedback?: string;
   nativeReply?: string;

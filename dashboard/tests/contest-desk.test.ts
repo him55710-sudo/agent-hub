@@ -7,10 +7,16 @@ import {nextNoon,contestTick,contestCanStart,contestDeadline,contestDispatchRank
 import {submissionReceipt} from "../src/lib/contest-status";
 import {writeTeamJson} from "../src/lib/team-feed";
 import {readRuns} from "../src/lib/project-store";
-import {reconcileHeldContestReceipts} from "../src/lib/project-engine";
+import {reconcileHeldContestReceipts,resumeHeldInstinctVote} from "../src/lib/project-engine";
 import {advanceCouncil,councilHandoff,councilResult,members,openMeeting,recoverContestRound,startContestProduction,transportTimeout} from "../src/lib/kirio";
 import {activeSteps,type ProjectRun,type Step} from "../src/lib/project-plan";
 import type {ActiveRole} from "../src/lib/operating-guide";
+import type {BrowserJob} from "../src/lib/browser-bridge";
+import {usesBrowserProjectStep} from "../src/lib/project-browser";
+import {sealedMail} from "../src/lib/team-inbox";
+import {INSTINCT_EMAIL} from "../src/lib/team-channels";
+import {activityArchiveContent, collectActivity} from "../src/lib/agent-activity";
+import {activityReplyProof} from "../src/lib/kirio-notion-proof";
 
 const noon=new Date("2026-11-27T03:00:00Z");
 const example={url:"https://contest.example/enter?utm_source=index",title:"슬로건 공모",eligible:true,reason:"온라인 제작과 제출을 허용",deadline:"2026-12-01T12:00+09:00",hours:6,merit:4};
@@ -68,6 +74,55 @@ test("a timed-out contest gets one recovery without changing request IDs, and qu
  assert.equal(round.deadline,+noon+60*60_000);
  r.council.state="hold";r.council.reason=transportTimeout;
  assert.equal(recoverContestRound(r,+noon+60*60_000),false);
+});
+
+test("only the confirmed pending Instinct request can switch an open private ballot to mail",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"held-contest-"));
+ try {
+  const r=run("contest",members,{kind:"entry",key:"contest",deadline:example.deadline});
+  const c=r.council={track:"contest",state:"active",rounds:[],continuous:false,allowCode:false};
+  openMeeting(r,"roles","",1,undefined,+noon);
+  const anchor=r.council.rounds[0];
+  anchor.closed=noon.toISOString();r.council.sharedEvidenceAfter=anchor.id;
+  openMeeting(r,"roleVote","original ballot material",1,undefined,+noon);
+  const round=r.council.rounds.at(-1)!;
+  round.notionEvidence=members.map(role=>role+" · 서비스 원문과 Notion 본문 일치 · fixture").join("\n");
+  const steps=r.stages.filter(step=>step.roundId===round.id);
+  for(const step of steps){step.status="done";step.result="VOTE: YES";}
+  const missed=steps.find(step=>step.role==="Instinct")!;
+  Object.assign(missed,{status:"waiting",result:undefined,started:noon.toISOString(),browserJobId:missed.id,transport:"browser"});
+  r.council.state="hold";r.council.reason=transportTimeout;round.transportGraceUsed=true;
+  const job:BrowserJob={id:missed.id,role:"Instinct",state:"uncertain",target:"https://web.whatsapp.com/",body:"original private request",at:noon.toISOString(),origin:{runId:r.id,stepId:missed.id,title:r.title}};
+  const now=round.deadline+1;
+  assert.equal(resumeHeldInstinctVote(r,[job],now),false);
+  job.providerPending={body:job.body,at:job.at,messageId:"outbox-row",url:job.target};
+  assert.equal(resumeHeldInstinctVote(r,[{...job,origin:{...job.origin,runId:"other"}}],now),false);
+  assert.equal(resumeHeldInstinctVote(r,[job],now),true);
+  assert.equal(c.state,"active");assert.equal(c.rounds.at(-1),round);
+  assert.equal(round.material,"original ballot material");assert.equal(missed.browserJobId,job.id);
+  assert.equal(usesBrowserProjectStep(dir,r,missed),false);
+  assert.equal(steps.filter(step=>step.status==="done").length,5);
+  assert.equal(resumeHeldInstinctVote(r,[job],now),false);
+  const sentAt=new Date(now).toISOString(), replyAt=new Date(now+3000).toISOString();
+  const incoming=`[FROM:Instinct]\nAH-DONE ${missed.id} Instinct\nVOTE: YES\nAH-END`;
+  Object.assign(missed,{started:sentAt,finished:replyAt,threadId:"mail-thread",result:"VOTE: YES",status:"done",replies:[{id:"response",at:replyAt,from:INSTINCT_EMAIL,sent:false,body:incoming}]});
+  writeTeamJson(dir,"mail-deliveries.json",[{id:missed.id,role:"Instinct",state:"sent",recipient:INSTINCT_EMAIL,threadId:missed.threadId,messageId:"message",body:job.body,at:sentAt}]);
+  writeTeamJson(dir,"projects.json",[r]);
+  const reported=collectActivity(dir);
+  assert.ok(!reported.some(row=>row.stepId===missed.id));
+  assert.equal(sealedMail(dir).hidden({subject:"direct reply",threadId:missed.threadId}),true);
+  assert.equal(sealedMail(dir).hidden({subject:"original request "+missed.id}),true);
+  assert.ok(advanceCouncil(r,now+3000));
+  assert.equal(round.locked,true);
+  writeTeamJson(dir,"projects.json",[r]);
+  writeTeamJson(dir,"browser-jobs.json",[{...job,state:"reply",providerPending:undefined,reply:{role:"Instinct",direction:"received",url:job.target,messageId:"late-web-reply",at:new Date(now+4000).toISOString(),body:`[FROM:Instinct]\nAH-DONE ${missed.id} Instinct\nrequest_id: ${missed.id}\nVOTE: NO\nAH-END`}}]);
+  const rows=collectActivity(dir).filter(row=>row.stepId===missed.id && row.direction==="incoming");
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].body,incoming);
+  assert.equal(missed.result,"VOTE: YES");
+  assert.equal(activityReplyProof(activityArchiveContent(rows[0]),r,missed,missed.result!,rows)?.id,rows[0].id);
+  assert.equal(sealedMail(dir).hidden({subject:"direct reply",threadId:missed.threadId}),false);
+ } finally {rmSync(dir,{force:true,recursive:true});}
 });
 
 test("a held production round consumes only its existing service receipts and advances once", () => {

@@ -11,7 +11,7 @@ import { develop } from "./kirio-development";
 import { allNotionBodiesMatch, notionRoundEvidence,notionMeetingEvidence, verifyCouncilArchive } from "./kirio-notion-proof";
 import { syncAndroidNotes } from "./android-notion";
 import { checkCodex } from "./local-codex";
-import { advanceCouncil, advanceTransportHeldContest, applySharedNotionProof, ballotFormatRecoveryTarget, extendMeeting, openMeeting, recoverContestRound, reopenMeeting, proposePlanAmendment, proposeRevisionWorkflow, reconcileBallotFormat, resumeContestCouncil, selectPrivatePokeBallot, members, roundSteps, sharedProofWaiting, sharesNotionEvidence, startContestProduction, transportHeldContestRound, type Council, type Meeting } from "./kirio";
+import { advanceCouncil, advanceTransportHeldContest, applySharedNotionProof, ballotFormatRecoveryTarget, extendMeeting, isBallot, openMeeting, recoverContestRound, reopenMeeting, proposePlanAmendment, proposeRevisionWorkflow, reconcileBallotFormat, resumeContestCouncil, selectPrivatePokeBallot, members, roundSteps, sharedProofWaiting, sharesNotionEvidence, startContestProduction, transportHeldContestRound, type Council, type Meeting } from "./kirio";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readLocalJson } from "./local-json";
@@ -22,13 +22,14 @@ import { startLocalWorker } from "./local-worker";
 import {
   deliver,
   deliveries,
+  deferredMail,
   findPokeReply,
   readMailThread,
   syncMailbox,
 } from "./team-inbox";
 import { discussionPlan, telegramDiscussionPlan, selectParticipants, quotaNotice } from "./discussion";
 import type { ActiveRole } from "./operating-guide";
-import { emailAddress, teamMailRoute, TEAM_GMAIL } from "./team-channels";
+import { emailAddress, teamMailRoute, INSTINCT_EMAIL, TEAM_GMAIL } from "./team-channels";
 import { pokeReady, sendPokeMessage } from "./poke";
 import { projectMailReply } from "./project-mail";
 import {
@@ -47,7 +48,7 @@ import { messengerEntries,startMessengerSync } from "./messenger-replies";
 import { projectMessengerReply } from "./project-messenger";
 import {getConfig} from "./env";
 import {pokeReplyChannel,readPokeNotionReply,pokeNotionInstructions,pokeClarification} from "./poke-notion";
-import {startBrowserBridge,browserJobs,egoDraftMismatch,browserPhaseMismatch,egoExistingDraft,egoDraftCleared} from "./browser-bridge";
+import {startBrowserBridge,browserConfig,browserJobs,egoDraftMismatch,browserPhaseMismatch,egoExistingDraft,egoDraftCleared,type BrowserJob} from "./browser-bridge";
 import {usesBrowserProjectStep,browserProjectStep,browserReplyPatch} from "./project-browser";
 import {egoPokePrivateReady,startEgoBridge} from "./ego-bridge";
 import {cueWebhookSelected,startCueWebhookBridge,cueWebhookJobs} from "./cue-webhook";
@@ -131,6 +132,33 @@ export function reconcileHeldContestReceipts(dir: string, runs: ProjectRun[], no
     if (advanceTransportHeldContest(run, now)) advanced = true;
   }
   return { received, advanced, draftCleared };
+}
+function instinctBrowserJob(run: ProjectRun, step: Step, jobs: BrowserJob[]) {
+  return jobs.find(job => job.id === step.browserJobId && job.role === "Instinct" &&
+    job.origin.runId === run.id && job.origin.stepId === step.id);
+}
+
+export function resumeHeldInstinctVote(run: ProjectRun, jobs: BrowserJob[], now: number) {
+  const round = transportHeldContestRound(run, now);
+  const council = run.council;
+  if (!round || !council || round.production || !isBallot(round.agenda) ||
+      !sharesNotionEvidence(council, round) || !round.notionEvidence || !allNotionBodiesMatch(round.notionEvidence)) return false;
+  const steps = roundSteps(run, round);
+  const waiting = steps.filter(step => step.status !== "done");
+  if (steps.length !== members.length || new Set(steps.map(step => step.role)).size !== members.length || waiting.length !== 1) return false;
+  const [step] = waiting;
+  if (step.role !== "Instinct" || step.status !== "waiting" || !step.started || step.quota || step.instinctMailFallback || step.threadId) return false;
+  const job = instinctBrowserJob(run, step, jobs);
+  if (!job?.providerPending || job.state !== "uncertain" || job.outgoing || job.reply) return false;
+  step.instinctMailFallback = true;
+  step.browserSentAt = undefined;
+  step.nextCheck = 0;
+  step.detail = "WhatsApp 전송 대기 · 같은 비공개 요청을 설정된 Instinct 이메일로 전달";
+  extendMeeting(run, now);
+  round.deadline = Math.min(round.deadline, contestDeadline(run.contest));
+  round.transportGraceUsed = true;
+  (run.events ??= []).push({at:new Date(now).toISOString(),stepId:step.id,role:step.role,text:step.detail});
+  return true;
 }
 export function createRun(
   dir: string,
@@ -649,6 +677,16 @@ async function pokeStep(dir: string, run: ProjectRun, index: number) {
 async function mailStep(dir: string, run: ProjectRun, i: number) {
   const s = run.stages[i];
   const delivery = deliveries(dir).find((d) => d.id === s.id);
+  const browser = s.instinctMailFallback ? instinctBrowserJob(run, s, browserJobs(dir)) : undefined;
+  if (browser) {
+    const reply = browserReplyPatch(run, s, browser);
+    if (reply?.status === "done") { updateStep(dir, run.id, s.id, reply); return; }
+    if (!s.threadId && (!delivery || delivery.state === "failed") && browser.outgoing && !browser.providerPending) {
+      updateStep(dir, run.id, s.id, { instinctMailFallback: undefined, browserSentAt: browser.outgoing.at, status: "waiting", nextCheck: 0,
+        detail: "기존 WhatsApp 전송이 확인돼 같은 회신을 기다립니다." });
+      return;
+    }
+  }
   if(s.role==="Instinct" && delivery?.state==="sent") {
     const native=projectMessengerReply(s,messengerEntries(dir,"Instinct"));
     if(native){updateStep(dir,run.id,s.id,{...native,status:"done",quota:false,detail:"실제 WhatsApp의 같은 요청 ID 완료 회신 확인"});return;}
@@ -664,13 +702,28 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
       "(검토한 결과와 근거)",
       "AH-END",
     ].join("\n");
-    const body = delivery?.body ?? makeHandoff(run, i) + "\n\n" + instruction;
+    if (s.instinctMailFallback && !browser) throw Error("원래 Instinct 요청을 확인할 수 없습니다.");
+    const body = delivery?.body ?? (browser ? [
+      "WhatsApp 전송이 지연된 기존 비공개 요청의 대체 전달입니다. 두 경로에 같은 번호가 표시되더라도 이 안건에는 한 번만 투표합니다. 이미 답했다면 기존 판단 그대로 회신해 주세요.",
+      browser.body,
+      "이 이메일 스레드에 완료 형식으로 직접 회신해 주세요. 다른 서비스에게 이 투표를 공유하지 마세요.",
+    ].join("\n\n") : makeHandoff(run, i) + "\n\n" + instruction);
     const sent = await deliver(
       dir,
       s.id,
       s.role,
       body,
       run.title + " · " + s.role + " 인계",
+      undefined,
+      browser ? () => {
+        const current = readRuns(dir).find(item => item.id === run.id);
+        const step = current?.stages.find(item => item.id === s.id);
+        if (!current || current.paused || current.suspension || current.council?.state !== "active" ||
+            current.council.rounds.at(-1)?.id !== s.roundId || !step?.instinctMailFallback || step.status === "done" ||
+            contestDeadline(current.contest) <= Date.now() || browserConfig(dir).paused) return false;
+        const job = instinctBrowserJob(current, step, browserJobs(dir));
+        return !!job?.providerPending && !job.outgoing && !job.reply;
+      } : undefined,
     );
     if (sent.state === "sent" && sent.threadId) {
       updateStep(dir, run.id, s.id, {
@@ -689,6 +742,10 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
         detail: "Gmail에서 기존 요청의 발송 여부 확인 중",
         nextCheck: Date.now() + 90000,
       });
+      return;
+    }
+    if (sent.detail === deferredMail) {
+      updateStep(dir, run.id, s.id, { status: "waiting", detail: sent.detail, nextCheck: Date.now() + 3000 });
       return;
     }
     updateStep(dir, run.id, s.id, {
@@ -817,12 +874,16 @@ export function startProjectEngine(dir: string) {
       if (slots <= 0) break;
       if (startContestProduction(run, now)) slots--;
     }
+    const heldRuns = late && TEAM_GMAIL && INSTINCT_EMAIL && !browserConfig(dir).paused
+      ? runs.filter(run => transportHeldContestRound(run, now)) : [];
+    const browserForFallback = heldRuns.length ? browserJobs(dir) : [];
+    const fallback = heldRuns.map(run => resumeHeldInstinctVote(run, browserForFallback, now)).some(Boolean);
     // Recover before scheduling so all roles see the same active contest order.
     const recovered = runs.map(run => recoverContestRound(run, now)).some(Boolean);
     const privateChannelReady = egoPokePrivateReady(dir, now);
     const routeChanged = runs.map(run => selectPrivatePokeBallot(run,
       privateChannelReady && contestDeadline(run.contest) > now)).some(Boolean);
-    if (slots !== initialSlots || recovered || routeChanged || late?.received || late?.advanced || late?.draftCleared) writeTeamJson(dir, file, runs);
+    if (slots !== initialSlots || fallback || recovered || routeChanged || late?.received || late?.advanced || late?.draftCleared) writeTeamJson(dir, file, runs);
     if (late?.received) void Promise.allSettled([syncProjectServiceNotes(dir), syncAndroidNotes(dir)]);
     const ordered = [...runs].sort((a,b)=>Number(!!a.contest)-Number(!!b.contest) ||
       (a.contest && b.contest ? contestDispatchRank(a.contest,a.council?.rounds.at(-1))-contestDispatchRank(b.contest,b.council?.rounds.at(-1)) ||
@@ -951,7 +1012,10 @@ export function startProjectEngine(dir: string) {
       }
       // A native reply poll can hold the shared device for an entire tick. Give
       // unsent peers a chance to submit before polling the first role again.
-      const runnable = activeSteps(run).sort((left, right) =>
+      const held = transportHeldContestRound(run, now);
+      const inFlightMail = held && roundSteps(run, held).find(step => step.instinctMailFallback && step.status === "waiting" &&
+        (step.threadId || deliveries(dir).some(delivery => delivery.id === step.id && delivery.state !== "failed")));
+      const runnable = (inFlightMail ? [inFlightMail] : activeSteps(run)).sort((left, right) =>
         Number(right.status === "pending") - Number(left.status === "pending"));
       for (const s of runnable) {
         if (!contestCanStart(run,s,ordered,claimed)) continue;
