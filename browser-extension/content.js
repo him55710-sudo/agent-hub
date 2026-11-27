@@ -15,7 +15,8 @@
     let state = snapshot(job.role, job.target);
     if (message.action === "observe") {
       const found = api.observe(state, job, job.outgoingLinkPattern);
-      return {outgoing: found.outgoing && {body: found.outgoing.body, messageId: found.outgoing.id, url: job.target}, receipt: found.incoming && {role: job.role, direction: "received", body: found.incoming.body, messageId: found.incoming.id, url: job.target}};
+      const proof = row => row && {body: row.body, messageId: row.id, url: job.target};
+      return {outgoing: proof(found.outgoing), pending: proof(found.pending), receipt: found.incoming && {role: job.role, direction: "received", body: found.incoming.body, messageId: found.incoming.id, url: job.target}};
     }
     if (message.action === "prepare") {
       if (state.draft || Date.now() - lastHumanEdit < 3000) throw Error("기존 초안 또는 사용자의 입력이 있어 보류했습니다. 초안을 덮어쓰지 않습니다.");

@@ -25,7 +25,7 @@ export function browserObservations(dir: string): BrowserObservation[] {
 export function recordBrowserObservations(
   dir: string,
   role: "Dot" | "Instinct",
-  rows: { id: string; direction: string; body: string }[],
+  rows: { id: string; direction: string; body: string; pending?: boolean }[],
 ) {
   if (
     readRuns(dir).some((run) =>
@@ -39,6 +39,7 @@ export function recordBrowserObservations(
     if (
       !row.id ||
       !row.body ||
+      row.pending ||
       row.body.length > 100000 ||
       !["self", "received"].includes(row.direction)
     )

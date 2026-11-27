@@ -36,15 +36,15 @@ try {
      catch(e){if(!/timed out|timeout/i.test(String(e.message||e)))throw e;}
    }
  }
- const read=()=>p.evaluate(({role,url,job,outgoingLinkPattern})=>{const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],role,url),found=job?api.observe(s,job,outgoingLinkPattern):{};return{ready:true,url,visibleMessages:s.rows,draft:s.draft,draftMatches:job?api.normalize(s.draft)===api.normalize(job.body):false,sendReady:!!s.send,outgoing:found.outgoing&&{body:found.outgoing.body,messageId:found.outgoing.id,url},receipt:found.incoming&&{role,direction:'received',body:found.incoming.body,messageId:found.incoming.id,url}};},{role,url:binding.url,job,outgoingLinkPattern});
+ const read=()=>p.evaluate(({role,url,job,outgoingLinkPattern})=>{const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],role,url),found=job?api.observe(s,job,outgoingLinkPattern):{};const proof=row=>row&&{body:row.body,messageId:row.id,url};return{ready:true,url,visibleMessages:s.rows,draft:s.draft,draftMatches:job?api.normalize(s.draft)===api.normalize(job.body):false,sendReady:!!s.send,outgoing:proof(found.outgoing),pending:proof(found.pending),receipt:found.incoming&&{role,direction:'received',body:found.incoming.body,messageId:found.incoming.id,url}};},{role,url:binding.url,job,outgoingLinkPattern});
  let state=await read();
  if(role==='Instinct'&&job&&!state.receipt&&!state.draft&&
     (state.outgoing||job.outgoing||['sending','sent','uncertain'].includes(job.state))){
    const latest=await p.evaluate(()=>!!document.querySelector('#main button[aria-label="맨 아래로 스크롤"]'));
-   if(latest){const sent=state.outgoing;await p.click('loc=css:#main button[aria-label="맨 아래로 스크롤"]',{label:'read latest actual agent reply'});
+   if(latest){const {outgoing,pending}=state;await p.click('loc=css:#main button[aria-label="맨 아래로 스크롤"]',{label:'read latest actual agent reply'});
      try{await p.waitForFunction(()=>!document.querySelector('#main button[aria-label="맨 아래로 스크롤"]'),undefined,{timeout:1500});}
      catch(e){if(!/timed out|timeout/i.test(String(e.message||e)))throw e;}
-     state=await read();if(!state.outgoing&&sent)state.outgoing=sent;}
+     state=await read();if(!state.outgoing&&!state.pending){state.outgoing=outgoing;state.pending=pending;}}
  }
  return{p,state};};
  if(input.action==='preview'||input.action==='poke-replies'){

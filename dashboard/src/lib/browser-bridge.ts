@@ -11,7 +11,8 @@ import {contestDeadline} from "./contest-desk";
 
 export type BrowserRole="Dot"|"Instinct";
 export type BrowserReceipt={role:BrowserRole;direction:"received";body:string;messageId:string;url:string;at:string};
-export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;driver?:"ego"|"extension";state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:{body:string;messageId:string;url:string;at:string};reply?:BrowserReceipt};
+type BrowserOutgoing = { body: string; messageId: string; url: string; at: string };
+export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;driver?:"ego"|"extension";state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:BrowserOutgoing;providerPending?:BrowserOutgoing;reply?:BrowserReceipt};
 type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;transport?:"ego"|"extension";egoSpaceId?:number;egoSpaceName?:string;bindings:Partial<Record<BrowserRole,{url:string;recipient:string}>>};
 type Ready={ready:boolean;detail:string;url:string;at:number};
 type Client={socket:WebSocket;extensionId:string;hash:string;roles:Partial<Record<BrowserRole,Ready>>;seen:number};
@@ -133,12 +134,25 @@ export function browserPhase(dir:string,id:unknown,phase:unknown,proof?:{body?:u
     if((job.driver||"extension")===(config.transport||"extension")&&config.bindings[job.role]?.url===job.target){job.state="prepared";return;}
   }
   if(phase==="sending"&&job.state==="prepared"&&browserMaySend(dir,job)){job.state="sending";return;}
-  if(phase==="sent"&&["sending","sent","uncertain","prepared"].includes(job.state)&&proof&&typeof proof.body==="string"&&proof.body.length<=50000&&typeof proof.messageId==="string"&&proof.messageId.length>0&&proof.messageId.length<=300&&proof.url===job.target){
+  if((phase==="sent"||(phase==="provider-pending"&&job.role==="Instinct"))&&["sending","sent","uncertain","prepared"].includes(job.state)&&proof&&typeof proof.body==="string"&&proof.body.length<=50000&&typeof proof.messageId==="string"&&proof.messageId.length>0&&proof.messageId.length<=300&&proof.url===job.target){
     const wanted=norm(job.body), actual=norm(proof.body);
     const rendered=job.role==="Dot" ? wanted.split(/(`+[\s\S]*?`+)/).map((s,i)=>i%2?s:s.replace(/(?<!\\)\\~/g,"~")).join("") : wanted;
     const linkPattern = job.role === "Dot" ? dotRenderedLinkPattern(job.body) : undefined;
     if(actual.includes(wanted) || actual.includes(rendered) || (linkPattern && new RegExp(linkPattern).test(actual))){
-      job.state="sent";job.outgoing={body:proof.body,messageId:proof.messageId,url:proof.url as string,at:new Date().toISOString()};return;
+      const entry = {body:proof.body,messageId:proof.messageId,url:job.target,at:new Date().toISOString()};
+      if (phase === "provider-pending") {
+        if (job.outgoing && job.outgoing.messageId !== entry.messageId) return;
+        job.state = "uncertain";
+        job.providerPending = job.providerPending?.messageId === entry.messageId ? job.providerPending : entry;
+        delete job.outgoing;
+        job.detail = "WhatsApp 전송 대기 · 실제 전송 확인 전";
+      } else {
+        job.state = "sent";
+        job.outgoing = entry;
+        if (job.providerPending) delete job.detail;
+        delete job.providerPending;
+      }
+      return;
     }
   }
   if((phase==="attention"||phase==="uncertain")&&typeof detail==="string"){
@@ -174,9 +188,11 @@ function storeBrowserReceipt(dir:string,id:unknown,receipt:unknown,allowEgoCompl
   const done = config?.transport === "ego" && config.bindings.Dot?.url === job.target &&
     job.driver === "ego" && job.role === "Dot" && !job.outgoing && ["sending","uncertain"].includes(job.state)
     && matchesEgoDotCompletion(job,r.body);
-  if(!sent&&!done)throw Error("실제 발신 원문을 확인한 다음 회신을 보관합니다.");
+  const pending = job.role === "Instinct" && job.state === "uncertain" && job.providerPending;
+  if(!sent&&!done&&!pending)throw Error("실제 발신 원문을 확인한 다음 회신을 보관합니다.");
+  if (pending) { job.outgoing = { ...pending, at: new Date().toISOString() }; delete job.providerPending; }
   job.reply={role:job.role,direction:"received",url:job.target,body:r.body,messageId:r.messageId,at:new Date().toISOString()};job.state="reply";
-  job.detail=sent ? "실제 브라우저 대화의 같은 요청 번호 회신 확인" : "Dot 대화에서 기존 요청 번호와 완료 원문 확인 · 발신 원문은 미확인";
+  job.detail=sent || pending ? "실제 브라우저 대화의 같은 요청 번호 회신 확인" : "Dot 대화에서 기존 요청 번호와 완료 원문 확인 · 발신 원문은 미확인";
  });
 }
 export function browserStatus(dir:string) {

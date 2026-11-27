@@ -17,7 +17,8 @@ const execute=promisify(execFile),roles:BrowserRole[]=['Dot','Instinct'];
 export type EgoState={lastSeen?:string;roles:Partial<Record<BrowserRole,{ready:boolean;detail:string;url?:string}>>};
 export const egoExecutable=()=>join(process.env.USERPROFILE||'','.local','share','ego','active_version_dir','ego-browser.exe');
 export function egoState(dir:string):EgoState{try{return JSON.parse(readFileSync(join(dir,'ego-browser-state.json'),'utf8'));}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return{roles:{}};throw error;}}
-type EgoResult={error?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:{body:string;messageId:string;url:string};receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
+type OutgoingProof={body:string;messageId:string;url:string};
+type EgoResult={error?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:OutgoingProof;pending?:OutgoingProof;receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
 export async function invokeEgo(dir:string,input:EgoInput):Promise<EgoResult>{
  const exe=egoExecutable();if(!existsSync(exe))throw Error('ego(lite)의 초기 설정과 Codex 연결을 먼저 완료하세요.');
  const folder=join(dir,'ego-runtime');mkdirSync(folder,{recursive:true});const stem=join(folder,randomUUID());
@@ -72,7 +73,8 @@ export async function advanceEgoJob(dir:string,id:string,invoke:typeof invokeEgo
   else if(!awaitingEgoReply(current))return;
   const result=await invoke(dir,{...input,job:current,action:send?'send':'observe',allowClaim:false});
   if(result.outgoing&&!current.outgoing)browserPhase(dir,id,'sent',result.outgoing);
-  if(result.receipt&&(result.outgoing||current.outgoing))browserReceive(dir,id,result.receipt);
+  if(result.pending)browserPhase(dir,id,'provider-pending',result.pending);
+  if(result.receipt&&(result.outgoing||current.outgoing||result.pending||current.providerPending))browserReceive(dir,id,result.receipt);
   else if(result.receipt&&current.role==='Dot'&&!send)browserReceiveEgoDotCompletion(dir,current,result.receipt);
  }catch(error){const now=browserJobs(dir).find(row=>row.id===id)!;browserPhase(dir,id,['sending','sent','uncertain'].includes(now.state)?'uncertain':'attention',undefined,(error as Error).message);throw error;}
 }

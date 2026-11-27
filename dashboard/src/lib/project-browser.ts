@@ -30,6 +30,7 @@ export function browserProjectStep(dir:string,run:ProjectRun,index:number):Parti
  const started=job.at;
  const reply = browserReplyPatch(run,step,job);
  if(reply)return reply;
+ if(job.providerPending)return{...link,started,status:"waiting",nextCheck:Date.now()+3000,detail:"WhatsApp 전송 대기 · 동일 요청의 전송 확인 중"};
  if(job.state==="attention")return{...link,started,status:"attention",detail:job.detail};
  return{...link,started,status:"waiting",nextCheck:Date.now()+3000,detail:job.outgoing?"실제 웹 대화 발신 원문 확인 · 같은 요청 번호 회신 대기":job.state==="queued"?"브라우저 연결 수신 대기":job.state==="uncertain"?"전송 여부 확인 중 · 자동 재전송하지 않음":"실제 브라우저 대화로 전달 중"};
 }

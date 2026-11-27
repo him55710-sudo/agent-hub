@@ -36,6 +36,35 @@ test("a collapsed WhatsApp request is expanded for inspection and still requires
 });
 const fixture=()=>{const dir=mkdtempSync(join(tmpdir(),"agent-hub-browser-test-")),id=randomUUID();const run:ProjectRun={id:randomUUID(),project:"hub",title:"Actual browser transport contract",brief:"Synthetic transport test",context:"",mode:"connected",at:new Date().toISOString(),paused:false,stages:[{id,role:"Dot",work:"Synthetic result",status:"waiting",phase:"contribution"}]};writeTeamJson(dir,"projects.json",[run]);const {token}=pairBrowser(dir);assert.ok(authorizeBrowser(dir,token,extensionId));bindBrowser(dir,"Dot",dotUrl,"Dot");return{dir,id,run,token};};
 function cleanup(dir:string){const absolute=resolve(dir);if(!absolute.startsWith(resolve(tmpdir())+sep)||!absolute.split(sep).at(-1)?.startsWith("agent-hub-browser-test-"))throw Error("Unexpected test path");rmSync(absolute,{recursive:true,force:true});}
+test("WhatsApp pending text keeps the same request open until the provider acknowledges it",()=>{
+ const {dir,id,run}=fixture();
+ try {
+  const target="https://web.whatsapp.com/",body=`request_id: ${id} original request`;
+  run.stages[0].role="Instinct";
+  writeTeamJson(dir,"projects.json",[run]);
+  bindBrowser(dir,"Instinct",target,"Instinct");
+  const job=queueBrowserJob(dir,{id,role:"Instinct",body,origin:{runId:run.id,stepId:id,title:run.title}});
+  claimBrowserJob(dir,id);browserPhase(dir,id,"prepared");browserPhase(dir,id,"sending");
+  const {document}=parseHTML(`<main id="main"><span data-testid="conversation-info-header-chat-title">Instinct</span><div data-testid="conversation-compose-box-input" contenteditable="true" aria-label="Instinct에 메시지를 입력하세요"></div><div data-id="outbound"><div data-pre-plain-text="[time] Owner: ">${body}</div><div data-testid="msg-meta"><span aria-label=" 대기 중 "></span></div></div></main>`);
+  const observe=()=>dom.observe(dom.inspect(document,target,"Instinct"),job);
+  const pending=observe();
+  assert.equal(pending.outgoing,undefined);assert.equal(pending.pending.id,"outbound");
+  const proof={body,messageId:pending.pending.id,url:target};
+  browserPhase(dir,id,"sent",proof); // Mimic a release that already mistook the local bubble for a send.
+  browserPhase(dir,id,"provider-pending",proof);
+  const saved=browserJobs(dir)[0];
+  assert.equal(saved.state,"uncertain");assert.equal(saved.outgoing,undefined);
+  assert.equal(saved.providerPending?.messageId,"outbound");
+  assert.equal(browserProjectStep(dir,run,0).browserSentAt,undefined);
+  assert.match(browserProjectStep(dir,run,0).detail!,/WhatsApp 전송 대기/);
+  document.querySelector('[aria-label=" 대기 중 "]')!.setAttribute('data-icon','msg-check');
+  document.querySelector('[aria-label=" 대기 중 "]')!.setAttribute('aria-label','전송됨');
+  assert.equal(observe().outgoing.id,"outbound");
+  browserPhase(dir,id,"sent",proof);
+  assert.equal(browserJobs(dir)[0].providerPending,undefined);
+  assert.equal(browserJobs(dir)[0].outgoing?.messageId,"outbound");
+ } finally {cleanup(dir);}
+});
 test("an expired daily scan cannot claim a new composer while its already prepared draft can finish",()=>{
  const {dir,id,run}=fixture();
  try {
