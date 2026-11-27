@@ -568,6 +568,39 @@ export function extendMeeting(run: ProjectRun, now = Date.now()) {
 }
 
 export const transportTimeout = "회차 시간 만료 · 미응답과 연결 실패를 보존했습니다.";
+export const notionProofTimeout = "Notion 공동 증거 확인 지연 · 여섯 원문 일치 확인 후 자동 재개합니다.";
+
+export function sharedProofWaiting(run: ProjectRun, round: Meeting, now: number) {
+  const council = run.council;
+  if (run.mode !== "connected" || run.paused || run.suspension || !council ||
+      council.rounds.at(-1)?.id !== round.id || round.closed || round.notionEvidence ||
+      (council.state !== "active" && !(council.state === "hold" &&
+        (council.reason === notionProofTimeout || council.reason === transportTimeout))) ||
+      (run.contest?.deadline && !(Date.parse(run.contest.deadline) > now)) ||
+      !sharesNotionEvidence(council, round) || (!isBallot(round.agenda) && round.agenda !== "evidence")) return false;
+  const steps = roundSteps(run, round);
+  return steps.length === members.length && members.every(role => steps.some(step =>
+    step.role === role && step.status === "pending" && !step.started && !step.threadId &&
+    !step.androidJobId && !step.androidContextIds?.length && !step.browserJobId &&
+    !step.cueWebhookJobId && !step.pokeDelivery));
+}
+
+export function applySharedNotionProof(run: ProjectRun, round: Meeting, report: string, now: number) {
+  if (!sharedProofWaiting(run, round, now) || !hasSharedNotionProof(report)) return false;
+  const council = run.council!;
+  const held = council.state === "hold";
+  round.notionEvidence = report;
+  round.material += "\n\n" + report;
+  delete round.evidenceCheck;
+  round.deadline = Math.min(run.contest?.deadline ? Date.parse(run.contest.deadline) : Infinity,
+    Math.max(round.deadline, now + minutes(round.agenda) * 60_000));
+  if (held) {
+    council.state = "active";
+    delete council.reason;
+    (run.events ??= []).push({at: new Date(now).toISOString(), text: "Notion 공동 증거 대조 완료 · 같은 회차의 기존 요청 번호로 재개"});
+  }
+  return true;
+}
 
 export function recoverContestRound(run: ProjectRun, now = Date.now()) {
   const council = run.council;
@@ -700,7 +733,7 @@ export function advanceCouncil(run: ProjectRun, now = Date.now()): boolean {
   };
   if (steps.some((s) => s.status !== "done")) {
     if (now >= round.deadline)
-      return hold(transportTimeout);
+      return hold(sharedProofWaiting(run, round, now) ? notionProofTimeout : transportTimeout);
     return recovered;
   }
   if (

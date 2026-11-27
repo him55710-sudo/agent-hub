@@ -11,7 +11,7 @@ import { develop } from "./kirio-development";
 import { allNotionBodiesMatch, notionRoundEvidence,notionMeetingEvidence, verifyCouncilArchive } from "./kirio-notion-proof";
 import { syncAndroidNotes } from "./android-notion";
 import { checkCodex } from "./local-codex";
-import { advanceCouncil, ballotFormatRecoveryTarget, extendMeeting, isBallot, openMeeting, recoverContestRound, reopenMeeting, proposePlanAmendment, proposeRevisionWorkflow, reconcileBallotFormat, members, sharesNotionEvidence, startContestProduction, type Council, type Meeting } from "./kirio";
+import { advanceCouncil, applySharedNotionProof, ballotFormatRecoveryTarget, extendMeeting, openMeeting, recoverContestRound, reopenMeeting, proposePlanAmendment, proposeRevisionWorkflow, reconcileBallotFormat, members, roundSteps, sharedProofWaiting, sharesNotionEvidence, startContestProduction, type Council, type Meeting } from "./kirio";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readLocalJson } from "./local-json";
@@ -727,7 +727,8 @@ export function startProjectEngine(dir: string) {
     if (!round) return false;
     const steps = new Set(run.stages.filter(step => step.roundId === round.id).map(step => step.id));
     return androidJobs(dir).some(job => job.origin?.runId === run.id && !!job.origin.stepId && steps.has(job.origin.stepId)) ||
-      browserJobs(dir).some(job => job.origin.runId === run.id && steps.has(job.origin.stepId));
+      browserJobs(dir).some(job => job.origin.runId === run.id && steps.has(job.origin.stepId)) ||
+      cueWebhookJobs(dir).some(job => job.origin.runId === run.id && steps.has(job.origin.stepId));
   };
   function tick() {
     if(!checkingContests && Date.now()>=nextContestCheck) {
@@ -850,9 +851,11 @@ export function startProjectEngine(dir: string) {
         }
         continue;
       }
-      const needsBallotProof = !!(review && run.council && isBallot(review.agenda) && sharesNotionEvidence(run.council, review));
-      const waitForRecords = needsBallotProof || !!(review?.agenda === "evidence" && run.council && sharesNotionEvidence(run.council, review));
-      if(run.council?.state==="active" && review && (review.agenda==="evidence" || needsBallotProof) && !review.notionEvidence && run.stages.filter(s=>s.roundId===review.id).every(s=>s.status==="pending")){
+      const waitForRecords = !!(review && sharedProofWaiting(run, review, Date.now()));
+      const legacyEvidence = review?.agenda === "evidence" && run.council?.state === "active" &&
+        !sharesNotionEvidence(run.council, review) && !review.notionEvidence &&
+        roundSteps(run, review).every(step => step.status === "pending");
+      if (review && (waitForRecords || legacyEvidence)) {
         if(!busy.has(review.id) && (proofChecks.get(review.id) || 0) <= Date.now()){
           busy.add(review.id);
           void (async () => {
@@ -862,10 +865,17 @@ export function startProjectEngine(dir: string) {
             .catch(()=>"현재 Notion 원본을 읽을 수 없어 이 회차의 기록 검증은 미확인입니다.")
             .then(report=>change(dir,run.id,r=>{
               const open=r.council?.rounds.at(-1);
-              if(open?.id!==review.id || open.closed)return;
-              if(waitForRecords && !allNotionBodiesMatch(report)) {
-                open.evidenceCheck=report;
-                proofChecks.set(review.id, Date.now()+30000);
+              if (open?.id !== review.id || open.closed || r.paused || r.suspension) return;
+              if (waitForRecords) {
+                const now = Date.now();
+                if (!sharedProofWaiting(r, open, now)) return;
+                if (allNotionBodiesMatch(report) && !evidenceDispatchExists(r, open) &&
+                    applySharedNotionProof(r, open, report, now)) {
+                  proofChecks.delete(review.id);
+                  return;
+                }
+                open.evidenceCheck = report;
+                proofChecks.set(review.id, now + 30_000);
                 return;
               }
               proofChecks.delete(review.id);

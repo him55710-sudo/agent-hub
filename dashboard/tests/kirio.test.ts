@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   advanceCouncil,
+  applySharedNotionProof,
   ballot,
   councilResult,
   councilHandoff,
   members,
+  notionProofTimeout,
   openMeeting,
   planDependencies,
   reopenMeeting,
@@ -15,6 +17,8 @@ import {
   reconcileBallotFormat,
   roundSteps,
   sealed,
+  sharedProofWaiting,
+  transportTimeout,
   type Agenda,
 } from "../src/lib/kirio";
 import { activeSteps, type ProjectRun } from "../src/lib/project-plan";
@@ -54,6 +58,52 @@ function make(agenda: Agenda = "roles", dependencies?: NonNullable<ProjectRun["c
   openMeeting(run, agenda);
   return run;
 }
+test("a late Notion read restores the same private ballot and gives every service the voting window", () => {
+  const run = make();
+  const council = run.council!;
+  council.sharedEvidenceAfter = council.rounds[0].id;
+  openMeeting(run, "roleVote", "same motion", 1, undefined, Date.now() - 31 * 60_000);
+  const round = council.rounds.at(-1)!;
+  const ids = roundSteps(run, round).map(step => step.id);
+  const now = round.deadline + 60_000;
+  const report = members.map(role => role + " · 서비스 원문과 Notion 본문 일치 · actual").join("\n");
+  assert.equal(activeSteps(run).length, 0);
+  assert.equal(advanceCouncil(run, now), true);
+  assert.equal(council.reason, notionProofTimeout);
+  assert.equal(sharedProofWaiting(run, round, now), true);
+  assert.equal(applySharedNotionProof(run, round, report.replace("Vooy · 서비스 원문과 Notion 본문 일치", "Vooy · 미확인"), now), false);
+  assert.equal(council.state, "hold");
+  assert.equal(applySharedNotionProof(run, round, report, now), true);
+  assert.equal(council.state, "active");
+  assert.equal(round.deadline, now + 30 * 60_000);
+  assert.deepEqual(roundSteps(run, round).map(step => step.id), ids);
+  assert.equal(activeSteps(run).length, 5);
+  assert.equal(applySharedNotionProof(run, round, report, now), false);
+  assert.equal(round.material, "same motion\n\n" + report);
+});
+
+test("a proof recovered asynchronously honors pauses, prior dispatch and substantive holds", () => {
+  const run = make();
+  const council = run.council!;
+  council.sharedEvidenceAfter = council.rounds[0].id;
+  openMeeting(run, "roleVote");
+  const round = council.rounds.at(-1)!;
+  const report = members.map(role => role + " · 서비스 원문과 Notion 본문 일치 · actual").join("\n");
+  const apply = () => applySharedNotionProof(run, round, report, Date.now());
+  council.state = "hold";
+  council.reason = transportTimeout; // Old durable holds can recover after upgrade.
+  run.paused = true;
+  assert.equal(apply(), false);
+  run.paused = false;
+  const step = roundSteps(run, round)[0];
+  step.androidJobId = step.id;
+  assert.equal(apply(), false);
+  delete step.androidJobId;
+  council.reason = "위험·장애 근거 검증 필요";
+  assert.equal(apply(), false);
+  council.reason = transportTimeout;
+  assert.equal(apply(), true);
+});
 test("annotated verification fields remain usable and annotated risks cannot be ignored",()=>{
  const evidence=make("evidence");evidence.council!.rounds.at(-1)!.retry="planVote";
  replies(evidence,members.map(role=>role==="Vooy"

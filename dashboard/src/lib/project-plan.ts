@@ -8,7 +8,7 @@ import type { PlannedAssignment } from "./discussion";
 import type { TeamTask } from "./types";
 import { codexRoleLabel } from "./codex-roles";
 import type { CueReply } from "./cue-webhook";
-import { agendaNames, councilHandoff, roundSteps, phaseDependencies, type Council } from "./kirio";
+import { agendaNames, councilHandoff, roundSteps, phaseDependencies, sharedProofWaiting, type Council } from "./kirio";
 export type DiscussionTurn = {
   id: string;
   brief: string;
@@ -92,6 +92,7 @@ export function activeSteps(run: ProjectRun): Step[] {
   if (run.council) {
     const c = run.council, round = c.rounds.at(-1);
     if (!round || c.state !== "active" || (c.code && c.code.state !== "done")) return [];
+    if (sharedProofWaiting(run, round, Date.now())) return [];
     let pending = roundSteps(run, round).filter(s => s.status !== "done");
     if (round.agenda === "work" || round.agenda === "revise") {
       pending = pending.filter(s => (phaseDependencies(c,round)?.[s.role] || []).every(role =>
