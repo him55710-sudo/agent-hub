@@ -1,4 +1,4 @@
-import { androidConfig, androidForegroundChanged, androidJobs, androidLock, androidWireText, readableAndroidText, readAndroidReply, releaseOversizedDraft, sendAndroidMessage, submitAndroidMessage,verifyJobDevice,contextAcknowledged, type AndroidJob } from "./android-bridge";
+import { androidDeviceConfig, androidForegroundChanged, androidJobs, androidLock, androidWireText, readableAndroidText, readAndroidReply, releaseOversizedDraft, sendAndroidMessage, submitAndroidMessage,verifyJobDevice,contextAcknowledged, type AndroidJob } from "./android-bridge";
 import { createHash, randomUUID } from "node:crypto";
 import { completedPacket, makeHandoff, type ProjectRun, type Step } from "./project-plan";
 import { quotaNotice } from "./discussion";
@@ -12,10 +12,10 @@ type Transport = {
   send: typeof sendAndroidMessage;
   submit?: typeof submitAndroidMessage;
   reply: typeof readAndroidReply;
-  lock: typeof androidLock;
+  lock: <T>(action: () => Promise<T>, target: {dir:string;role:Step["role"]}) => Promise<T>;
 };
 const actual: Transport = {
-  configured: (dir, role) => { const app = androidConfig(dir).apps[role]; return !!(app?.input && app.send && app.response); },
+  configured: (dir, role) => { const app = androidDeviceConfig(dir,role).apps[role]; return !!(app?.input && app.send && app.response); },
   find: (dir, id) => androidJobs(dir).find(job => job.id === id),
   send: sendAndroidMessage, submit: submitAndroidMessage,
   reply: (dir, id, interactivePoll) => readAndroidReply(dir, id, interactivePoll, true), lock: androidLock,
@@ -23,8 +23,8 @@ const actual: Transport = {
 export function usesNativeProjectStep(run: ProjectRun, step: Step) {
   return run.mode === "connected" && nativeProjectRole(step.role) && !step.threadId && step.transport !== "cue-webhook" && !step.cueWebhookJobId;
 }
-export function nativeContextParts(id: string, body: string, maxChars = 3000, readable = false) {
-  const wire = readable ? readableAndroidText : (id:string,body:string)=>androidWireText(id,body,true);
+export function nativeContextParts(id: string, body: string, maxChars = 3000, readable = false, unicode = true) {
+  const wire = readable ? readableAndroidText : (id:string,body:string)=>androidWireText(id,body,unicode);
   if(wire(id,body).length<=maxChars)return [];
   const parts: {id:string;body:string}[]=[];
   const digest=createHash("sha256").update(body).digest("hex");
@@ -83,11 +83,13 @@ export async function androidProjectStep(dir: string, run: ProjectRun, index: nu
     if (!job) {
       const routing = "Agent Hub transport: Cue, Pickle, Vooy, Dot, Instinct and Poke are separate real services. Agent Hub delivers this chat to the named service and forwards the actual replies. Do not look them up in your provider's agent list or ask for canonical agent IDs. For Cue's planning phase, only WRITE the assignments in this chat; Agent Hub sends them to the peers. For synthesis, use only the peer replies supplied below. Do not contact the peers yourself.";
       const packet = `최종 회신은 첫 줄 AH-DONE ${step.id} ${step.role}, 다음 줄부터 실제 결과, 마지막 줄 AH-END 형식으로 작성하세요. request_id ${id}도 실제 결과 안에 포함하세요. 단순 수신 확인은 완료가 아닙니다.`;
-      const readable=step.messageVersion===2;
+      const config=androidDeviceConfig(dir,step.role);
+      const unicode=transport!==actual || config.runtime==="desktop";
+      const readable=step.messageVersion===2 && unicode;
       const body=[readable ? "AUTOSS Hub가 "+step.role+"에게 전달하는 요청입니다." : run.council ? "Kirio forwards this private request directly to you." : routing, makeHandoff(run, index), step.feedback ? "같은 업무의 추가 설명\n" + step.feedback : "", packet].filter(Boolean).join("\n\n");
       const origin: AndroidJob["origin"]={ runId: run.id, stepId:step.id, title: run.title, from: run.council ? "team" : step.phase === "contribution" ? "Cue" : step.phase === "synthesis" ? "team" : "owner" };
-      const limit=androidConfig(dir).apps[step.role]?.maxInputChars ?? (step.role==="Cue"?3000:8000);
-      const parts=limit?nativeContextParts(id,body,limit,readable):[];
+      const limit=config.apps[step.role]?.maxInputChars ?? (step.role==="Cue"?3000:8000);
+      const parts=limit?nativeContextParts(id,body,limit,readable,unicode):[];
       const contextLink=parts.length?{androidContextIds:parts.map(part=>part.id)}:{};
       for(const [partIndex,part] of parts.entries()) {
         let context=transport.find(dir,part.id);
@@ -96,7 +98,7 @@ export async function androidProjectStep(dir: string, run: ProjectRun, index: nu
           return {...link,...contextLink,started:context.at,status:nativeCanContinue(context)?"waiting":"attention",detail:`원문 자료 ${partIndex+1}/${parts.length} 전달 · ${context.detail||context.state}`,nextCheck:Date.now()+12000};
         }
         if(context.role!==step.role || context.body!==part.body)throw Error("원문 자료 요청의 수신자나 내용이 다릅니다.");
-        if(transport===actual)verifyJobDevice(context,androidConfig(dir));
+        if(transport===actual)verifyJobDevice(context,androidDeviceConfig(dir,step.role));
         if(context.state==="prepared" && transport.submit) {
           context=await transport.submit(dir,part.id);
           return {...link,...contextLink,status:nativeCanContinue(context)?"waiting":"attention",detail:`원문 자료 ${partIndex+1}/${parts.length} · ${context.detail||context.state}`,nextCheck:Date.now()+12000};
@@ -137,5 +139,5 @@ export async function androidProjectStep(dir: string, run: ProjectRun, index: nu
     }
     if (!nativeCanContinue(job)) return { ...link, status: "attention", detail: job.detail || "앱 초안·전송 결과 확인 필요 · 자동 재전송하지 않습니다." };
     return { ...link, status: "waiting", detail: job.state==="uncertain" ? "전송 원문 확인 보류 · 자동 재전송 없이 실제 답변 대기" : "실제 앱 전송 확인 · 같은 요청 ID의 완료 답변 대기", nextCheck: Date.now() + (Date.now()-Date.parse(job.at)<120000?3000:10000) };
-  });
+  }, {dir,role:step.role});
 }

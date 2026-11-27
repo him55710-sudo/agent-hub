@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { androidApps, visibleConversation, type AndroidRole } from "./android-conversations";
 import type { AgentQuestion } from "./agent-questions";
 import { writeTeamJson } from "./team-feed";
-import { androidBusy, observeAndroidReplies, readCurrentAndroidScreen,readBoundAndroidConversation } from "./android-bridge";
+import { androidBusy, androidDeviceConfig, observeAndroidReplies, readCurrentAndroidScreen,readBoundAndroidConversation } from "./android-bridge";
 import { syncAndroidNotes } from "./android-notion";
 
 type Snapshot = {
@@ -47,20 +47,27 @@ export function recordAndroidScreen(dir: string, role: AndroidRole, xml: string)
 }
 async function inspect(dir: string, m: Monitor, revision: number) {
   const roles=Object.keys(androidApps) as AndroidRole[];
-  const roleToRead=roles[(m.nextRole??0)%roles.length];
-  m.nextRole=(m.nextRole??0)+1;
+  const order=roles.map((_,index)=>roles[((m.nextRole??0)+index)%roles.length]);
+  const roleToRead=order.find(role=>!androidBusy(dir,role));
+  if (!roleToRead) return m.detail;
+  m.nextRole=roles.indexOf(roleToRead)+1;
+  const target=androidDeviceConfig(dir,roleToRead);
+  const packages=roles.filter(role=>{
+    const config=androidDeviceConfig(dir,role);
+    return config.serial===target.serial && config.runtime===target.runtime;
+  }).map(role=>androidApps[role]);
   const bound = await readBoundAndroidConversation(dir,roleToRead);
-  const screen = bound || (androidBusy() ? undefined : await readCurrentAndroidScreen(dir, Object.values(androidApps)));
+  const screen = bound || (androidBusy(dir,roleToRead) ? undefined : await readCurrentAndroidScreen(dir, packages,roleToRead));
   if (!screen || m.revision !== revision) return "Cue · Pickle · Vooy의 열린 대화 화면 수신 대기";
   const role = (Object.keys(androidApps) as AndroidRole[]).find(r => androidApps[r] === screen.packageName)!;
-  try { observeAndroidReplies(dir, role, screen.nodes); } catch { /* Non-chat screens are not receipts. */ }
+  try { observeAndroidReplies(dir, role, screen.nodes,screen.target); } catch { /* Non-chat screens are not receipts. */ }
   if (!recordAndroidScreen(dir, role, screen.xml)) return role + " 대화 화면 대기";
   m.lastSeen = new Date().toISOString();
   return role + " 실제 대화 자동 수신";
 }
 async function poll(dir: string) {
   const m = monitor(dir);
-  if (m.busy || androidBusy() || (m.nextPollAt ?? 0) > Date.now() || !settings(dir).enabled) return;
+  if (m.busy || (m.nextPollAt ?? 0) > Date.now() || !settings(dir).enabled) return;
   m.busy = true;
   const rev = m.revision;
   try {

@@ -4,6 +4,7 @@ import { jsonError } from "@/lib/http";
 import {
   androidLock,
   androidBusy,
+  androidJobs,
   androidStatus,
   captureAndroid,
   connectAndroid,
@@ -12,6 +13,7 @@ import {
   screenshotAndroid,
   sendAndroidMessage,
   submitAndroidMessage,
+  useSharedAndroidDevice,
 } from "@/lib/android-bridge";
 import { AGENTS } from "@/lib/agents";
 import type { ActiveRole } from "@/lib/operating-guide";
@@ -19,19 +21,27 @@ import { androidNotes, syncAndroidNotes } from "@/lib/android-notion";
 import { startAndroidSync } from "@/lib/bluestacks";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+function androidRole(value: unknown): ActiveRole | undefined {
+  return AGENTS.find(agent => agent.key === value)?.key as ActiveRole | undefined;
+}
 export async function GET(req: Request) {
   const dir = getConfig().localDir;
   if (!dir) return jsonError("local", "이 PC의 허브에서 열어주세요.", 404);
   try {
-    if (new URL(req.url).searchParams.has("screenshot"))
+    const query = new URL(req.url).searchParams;
+    const selected = query.get("role"), role = androidRole(selected);
+    if (selected && !role) return jsonError("role","연결된 앱을 선택하세요.",400);
+    if (query.has("screenshot"))
       return new Response(
-        new Uint8Array(await androidLock(() => screenshotAndroid(dir))),
+        new Uint8Array(await androidLock(() => screenshotAndroid(dir),{dir,role})),
         {
           headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
         },
       );
     startAndroidSync(dir);
-    return NextResponse.json({ ...await androidStatus(dir), notes: androidNotes(dir), busy: androidBusy() });
+    const state = await androidStatus(dir,role);
+    return NextResponse.json({ ...state, jobs:role ? state.jobs.filter(job=>job.role===role) : state.jobs,
+      notes:androidNotes(dir), busy:role ? androidBusy(dir,role) : androidBusy() });
   } catch (e) {
     return jsonError("android", (e as Error).message, 409);
   }
@@ -47,16 +57,21 @@ export async function POST(req: Request) {
   const v = await req.json().catch(() => null);
   try {
     if (!v) return jsonError("input", "요청이 필요합니다.", 400);
-    const role = AGENTS.find((a) => a.key === v.role)?.key as
-      | ActiveRole
-      | undefined;
+    const requestRole = androidRole(v.role);
+    if (v.role !== undefined && !requestRole) return jsonError("role","연결된 앱을 선택하세요.",400);
+    const role = typeof v.id === "string" && (v.action === "reply" || v.action === "submit")
+      ? androidJobs(dir).find(job => job.id === v.id)?.role : requestRole;
     return await androidLock(async () => {
       if (v.action === "connect" && typeof v.serial === "string") {
         if (v.runtime !== undefined && v.runtime !== "desktop" && v.runtime !== "app-player") return jsonError("runtime","설치된 Android 환경을 선택하세요.",400);
-        return NextResponse.json(await connectAndroid(dir, v.serial, v.runtime));
+        return NextResponse.json(await connectAndroid(dir, v.serial, v.runtime, role));
+      }
+      if (v.action === "share-device" && role) {
+        useSharedAndroidDevice(dir,role);
+        return NextResponse.json({ok:true});
       }
       if (v.action === "capture")
-        return NextResponse.json(await captureAndroid(dir, role));
+        return NextResponse.json(await captureAndroid(dir, v.open === false ? undefined : role));
       if (v.action === "map" && role && v.app && typeof v.app === "object") {
         await mapAndroidApp(dir, role, v.app);
         return NextResponse.json({ ok: true });
@@ -81,7 +96,7 @@ export async function POST(req: Request) {
       if (v.action === "submit" && typeof v.id === "string")
         return NextResponse.json({ job: await submitAndroidMessage(dir, v.id) });
       return jsonError("action", "앱과 수행할 작업을 선택하세요.", 400);
-    });
+    }, {dir,role});
   } catch (e) {
     return jsonError("android", (e as Error).message, 409);
   }

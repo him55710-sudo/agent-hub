@@ -898,9 +898,8 @@ export function startProjectEngine(dir: string) {
         const canRecoverNative = s.status === "attention" && native && s.detail?.endsWith(androidForegroundChanged) &&
           recoverableAndroidForeground(run,s,androidJobs(dir));
         if (s.status === "attention" && !draftRecovered && !canRecoverNative) continue;
-        // The shared emulator is serial. Wait outside its queue so a stale
-        // history scan cannot put several projects ahead of the next tick.
-        if (native && androidBusy()) continue;
+        // Each physical device is serial. Other devices can advance independently.
+        if (native && androidBusy(dir,s.role)) continue;
         claimed.add(s.role);
         busy.add(s.id);
         void (async () => {

@@ -13,11 +13,11 @@ export default function NativeChat({ role,compact=false,onSnapshot }: { role: An
   const [limit,setLimit]=useState(12),log=useRef<HTMLDivElement>(null);
   const request = useRef<{ id: string; body: string } | undefined>(undefined);
   const refresh = useCallback(async (signal?:AbortSignal) => {
-    const response = await fetch("/api/android-bridge", { cache: "no-store",signal });
+    const response = await fetch("/api/android-bridge?role=" + encodeURIComponent(role), { cache: "no-store",signal });
     const data = await response.json();
     if (!response.ok) throw Error(data.error || "앱 연결 상태를 읽지 못했습니다.");
     return data as NativeChatSnapshot;
-  }, []);
+  }, [role]);
   useEffect(() => {
     let alive = true,pending=false;const controller=new AbortController();
     const read = async () => {if(pending)return;pending=true;try{const data=await refresh(controller.signal);if(alive){setSnapshot(data);onSnapshot?.(data);}}catch{}finally{pending=false;}};
@@ -43,7 +43,7 @@ export default function NativeChat({ role,compact=false,onSnapshot }: { role: An
   useEffect(()=>{if(compact&&log.current)log.current.scrollTop=log.current.scrollHeight;},[compact,latest?.id,latest?.reply]);
   return <section className={"native-chat ops-card"+(compact?" native-chat-compact":"")} aria-label={`실제 ${role} 앱 대화`}>
     <header><div><span className="kicker">ACTUAL APP</span><h2>실제 {role}와 1:1 대화</h2></div><span className="native-chat-status">{snapshot?.connected && app?.send ? "앱 채팅 연결됨" : "연결 확인 중"}</span></header>
-    <p className="ops-meta">요청은 이 PC의 실제 앱에 입력됩니다. 열린 앱의 답변을 약 15초 간격으로 수집하고 Notion 운영 기록에 저장합니다.</p>
+    <p className="ops-meta">요청은 연결한 기기의 실제 앱에 입력됩니다. 확인한 답변은 Notion 운영 기록에 저장합니다.</p>
     {!app?.send && <p>{snapshot?.detail || "연결 상태를 불러오는 중…"} <a href="#services">앱 연결 확인 →</a></p>}
     <div className="native-chat-log" aria-live="polite" ref={log}>
       {compact&&jobs.length>limit&&<button type="button" className="desk-history" onClick={()=>setLimit(value=>value+20)}>이전 대화 더 보기</button>}

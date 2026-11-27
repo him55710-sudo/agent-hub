@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import {completeScreenPng} from "./screen-image";
 import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
@@ -37,10 +38,13 @@ export type AndroidApp = {
   send?: Selector;
   response?: Selector;
 };
-export type AndroidConfig = {
+type AndroidTarget = {
   runtime?: AndroidRuntime;
   serial: string;
+};
+export type AndroidConfig = AndroidTarget & {
   apps: Partial<Record<ActiveRole, AndroidApp>>;
+  devices?: Partial<Record<ActiveRole, AndroidTarget>>;
 };
 export type AndroidJob = {
   id: string;
@@ -72,19 +76,33 @@ export function androidConfig(dir: string): AndroidConfig {
     apps: {},
   });
 }
+function targetFor(config: AndroidConfig, role?: ActiveRole): AndroidTarget {
+  const target = role ? config.devices?.[role] ?? config : config;
+  return { runtime: target.runtime ?? "app-player", serial: serial(target.serial) };
+}
+export function androidDeviceConfig(dir: string, role?: ActiveRole): AndroidConfig {
+  const config = androidConfig(dir);
+  return { ...config, ...targetFor(config, role) };
+}
+const session = new AsyncLocalStorage<{ dir: string; config: AndroidConfig }>();
+function sessionConfig(dir: string, role?: ActiveRole) {
+  const binding = session.getStore();
+  return binding?.dir === dir ? binding.config : androidDeviceConfig(dir, role);
+}
 export function androidJobs(dir: string): AndroidJob[] {
   return read(dir, "android-jobs.json", []);
 }
 function serial(value: string) {
   if (
     !/^127\.0\.0\.1:\d{4,5}$/.test(value) ||
-    Number(value.split(":")[1]) > 65535
+    Number(value.split(":")[1]) > 65535 ||
+    Number(value.split(":")[1]) < 1024
   )
     throw Error("BlueStacks에 표시된 127.0.0.1 로컬 ADB 주소를 입력하세요.");
-  return value;
+  return "127.0.0.1:" + Number(value.split(":")[1]);
 }
 async function adb(dir: string, args: string[], binary = false,timeoutMs=20000) {
-  const config = androidConfig(dir), runtime = config.runtime ?? "app-player";
+  const config = sessionConfig(dir), runtime = config.runtime ?? "app-player";
   const path = await androidExecutable(runtime);
   if (!path)
     throw Error("BlueStacks의 ADB 실행 파일이 아직 설치되지 않았습니다.");
@@ -139,23 +157,24 @@ export function focusedAndroidPackage(dump: string) {
 }
 export async function currentAndroidPackage(dir:string,timeoutMs=20000){return focusedAndroidPackage(String((await adb(dir,["shell","dumpsys","window"],false,timeoutMs)).stdout));}
 // Passive observation never launches an app or changes the user's current screen.
-export async function readCurrentAndroidScreen(dir: string, packages: readonly string[]) {
+export async function readCurrentAndroidScreen(dir: string, packages: readonly string[], role?: ActiveRole) {
   return androidLock(async () => {
     const focus = () => currentAndroidPackage(dir);
     const packageName = await focus();
     if (!packageName || !packages.includes(packageName)) return;
     const xml = await hierarchyXml(dir);
     if (await focus() !== packageName) return;
-    return { packageName, xml, nodes: androidNodes(xml) };
-  });
+    return { packageName, xml, nodes: androidNodes(xml), target: targetFor(sessionConfig(dir)) };
+  }, {dir,role});
 }
 export async function readBoundAndroidConversation(dir:string,role:ActiveRole){
-  if(androidBusy())return;
+  if(androidBusy(dir,role))return;
   return androidLock(async()=>{
-    const config=androidConfig(dir),app=config.apps[role];
+    const config=sessionConfig(dir),app=config.apps[role];
     if(!app?.requiredMarkers?.length)return;
     const original=await currentAndroidPackage(dir);
-    const originalRole=Object.entries(config.apps).find(([,candidate])=>candidate?.package===original)?.[0] as ActiveRole|undefined;
+    const originalRole=Object.entries(config.apps).find(([key,candidate])=>
+      candidate?.package===original && sameTarget(androidDeviceConfig(dir,key as ActiveRole),targetFor(config)))?.[0] as ActiveRole|undefined;
     // Collect only the already-bound chats. A pending request takes the next lock.
     try{
       await openApp(dir,role);
@@ -163,15 +182,18 @@ export async function readBoundAndroidConversation(dir:string,role:ActiveRole){
       const xml=await hierarchyXml(dir),nodes=androidNodes(xml);
       verifyAndroidChat(nodes,app);
       if(await currentAndroidPackage(dir)!==app.package)return;
-      return {packageName:app.package,xml,nodes};
+      return {packageName:app.package,xml,nodes,target:targetFor(config)};
     }finally{
       if(originalRole&&originalRole!==role)await openApp(dir,originalRole);
     }
-  });
+  }, {dir,role});
 }
-export async function androidStatus(dir: string) {
-  const config = androidConfig(dir),
-    runtimes = await androidRuntimeList(),
+export function androidStatus(dir: string, role?: ActiveRole) {
+  const config = sessionConfig(dir, role);
+  return session.run({dir,config}, () => inspectAndroidStatus(dir,config));
+}
+async function inspectAndroidStatus(dir: string, config: AndroidConfig) {
+  const runtimes = await androidRuntimeList(),
     installed = !!runtimes.find(r=>r.id===(config.runtime ?? "app-player"))?.installed;
   let sdk: number | undefined, androidVersion: string | undefined;
   if (!installed)
@@ -223,7 +245,11 @@ export async function androidStatus(dir: string) {
     };
   }
 }
-export async function connectAndroid(dir: string, address: string, runtime: AndroidRuntime = androidConfig(dir).runtime ?? "app-player") {
+function sameTarget(first: AndroidTarget, second: AndroidTarget) {
+  return first.runtime === second.runtime && first.serial === second.serial;
+}
+export async function connectAndroid(dir: string, address: string, selection?: AndroidRuntime, role?: ActiveRole) {
+  const runtime = selection ?? targetFor(androidConfig(dir),role).runtime ?? "app-player";
   const target = serial(address);
   if (runtime === "desktop" && !/^127\.0\.0\.1:661\d$/.test(target)) throw Error("BlueStacks Desktop 설정의 127.0.0.1:6610~6619 주소를 입력하세요.");
   const path = await androidExecutable(runtime);
@@ -233,24 +259,50 @@ export async function connectAndroid(dir: string, address: string, runtime: Andr
     timeout: 15000,
     env: androidEnvironment(runtime),
   });
-  const prior = androidConfig(dir);
-  const changedDevice = target !== prior.serial || runtime !== (prior.runtime ?? "app-player");
-  writeTeamJson(dir, "android-bridge.json", { runtime, serial: target, apps: changedDevice ? {} : prior.apps });
-  return androidStatus(dir);
+  const endpoint = {runtime, serial:target};
+  const status = await session.run({dir,config:{...androidConfig(dir),...endpoint}}, () => androidStatus(dir));
+  if (!status.connected) throw Error(status.detail);
+  const prior = androidConfig(dir), apps = {...prior.apps};
+  if (role) {
+    if (!sameTarget(targetFor(prior,role),endpoint)) delete apps[role];
+    writeTeamJson(dir, "android-bridge.json", {...prior,apps,devices:{...prior.devices,[role]:endpoint}});
+  } else {
+    if (!sameTarget(targetFor(prior),endpoint)) {
+      for (const key of Object.keys(apps) as ActiveRole[]) if (!prior.devices?.[key]) delete apps[key];
+    }
+    writeTeamJson(dir, "android-bridge.json", {...prior,...endpoint,apps});
+  }
+  return {...status,config:androidDeviceConfig(dir,role)};
 }
-const host = globalThis as typeof globalThis & { androidBridgeTail?: Promise<void>; androidBridgeQueued?: number };
-export const androidBusy = () => (host.androidBridgeQueued || 0) > 0;
+export function useSharedAndroidDevice(dir: string, role: ActiveRole) {
+  const config = androidConfig(dir);
+  if (!config.devices?.[role]) return;
+  if (!sameTarget(targetFor(config,role),targetFor(config))) delete config.apps[role];
+  delete config.devices[role];
+  writeTeamJson(dir,"android-bridge.json",config);
+}
+type AndroidLane = { tail: Promise<void>; queued: number };
+const host = globalThis as typeof globalThis & { androidBridgeLanes?: Map<string,AndroidLane> };
+const deviceLanes = host.androidBridgeLanes ??= new Map<string,AndroidLane>();
+export const androidBusy = (dir?: string, role?: ActiveRole) => dir ?
+  deviceLanes.has(androidDeviceConfig(dir,role).serial) : deviceLanes.size > 0;
 export const androidForegroundChanged = "실제 앱 화면이 다른 창에 가려졌거나 전환 중입니다. 앱 화면을 확인하세요.";
-export async function androidLock<T>(action: () => Promise<T>): Promise<T> {
-  host.androidBridgeQueued = (host.androidBridgeQueued || 0) + 1;
-  const prior = host.androidBridgeTail ?? Promise.resolve();
+export async function androidLock<T>(action: () => Promise<T>, target: {dir:string;role?:ActiveRole}): Promise<T> {
+  const config = androidDeviceConfig(target.dir,target.role);
+  const key = config.serial;
+  const lane = deviceLanes.get(key) || {tail:Promise.resolve(),queued:0};
+  deviceLanes.set(key,lane);
+  const prior = lane.tail;
   let release!: () => void;
-  host.androidBridgeTail = new Promise<void>(resolve => { release = resolve; });
+  lane.tail = new Promise<void>(resolve => { release = resolve; });
+  lane.queued++;
   await prior;
   try {
-    return await action();
+    const current = androidDeviceConfig(target.dir,target.role);
+    if (!sameTarget(config,current)) throw Error("Android 기기 연결이 바뀌었습니다. 같은 기기로 다시 요청하세요.");
+    return await session.run({dir:target.dir,config:current}, action);
   } finally {
-    host.androidBridgeQueued!--;
+    if (--lane.queued === 0) deviceLanes.delete(key);
     release();
   }
 }
@@ -265,7 +317,7 @@ export async function mapAndroidApp(
     !/^[a-zA-Z]\w*(?:\.[\w]+)+$/.test(app.package)
   )
     throw Error("실제 설치된 앱을 선택하세요.");
-  const state = await androidStatus(dir);
+  const state = await androidStatus(dir, role);
   if (!state.packages.includes(app.package))
     throw Error("선택한 패키지가 Android에 설치되지 않았습니다.");
   for (const field of ["input", "send", "response"] as const) {
@@ -285,7 +337,7 @@ export async function mapAndroidApp(
   writeTeamJson(dir, "android-bridge.json", config);
 }
 async function openApp(dir: string, role: ActiveRole) {
-  const app = androidConfig(dir).apps[role];
+  const app = sessionConfig(dir,role).apps[role];
   if (!app) throw Error("먼저 실제 앱 패키지를 연결하세요.");
   await adb(dir, [
     "shell",
@@ -400,11 +452,13 @@ export async function sendAndroidMessage(
     return prior;
   }
   if (!contextMaySend(dir, origin?.runId,origin?.stepId)) throw new ContextSendDeferred();
+  const config = sessionConfig(dir,role);
   const app = await openApp(dir, role);
   let before = await waitAndroidChat(()=>hierarchy(dir),app);
   let input = element(verifyAndroidChat(before,app), app.input);
-  const artifact = androidConfig(dir).runtime === "desktop" ? androidInputArtifact() : undefined;
-  const held=androidJobs(dir).find(job=>job.role===role&&job.state==="prepared"&&job.origin&&!contextMaySend(dir,job.origin.runId,job.origin.stepId||job.id)&&job.wireText===input.text);
+  const artifact = config.runtime === "desktop" ? androidInputArtifact() : undefined;
+  const held=androidJobs(dir).find(job=>job.role===role&&job.state==="prepared"&&
+    jobIsOnDevice(job,config)&&job.origin&&!contextMaySend(dir,job.origin.runId,job.origin.stepId||job.id)&&job.wireText===input.text);
   if(held && artifact){
     const list=androidJobs(dir),saved=list.find(job=>job.id===held.id)!;
     saved.draftParked=true;
@@ -433,16 +487,9 @@ export async function sendAndroidMessage(
     at: new Date().toISOString(),
     state: "sending",
     ...(origin ? { origin } : {}),
-    device: { runtime: androidConfig(dir).runtime ?? "app-player", serial: androidConfig(dir).serial, package: app.package },
+    device: { runtime: config.runtime ?? "app-player", serial: config.serial, package: app.package },
   };
-  const save = () => {
-    const jobs = androidJobs(dir),
-      i = jobs.findIndex((j) => j.id === id);
-    if (i < 0) jobs.push(job);
-    else jobs[i] = job;
-    writeTeamJson(dir, "android-jobs.json", jobs);
-  };
-  save();
+  saveAndroidJob(dir,job);
   try {
     if (artifact) await pasteAndroidText(dir, artifact, app, job.wireText, inputLimit, args => adb(dir, args));
     else {
@@ -458,17 +505,27 @@ export async function sendAndroidMessage(
       throw Error("입력된 원문을 대조하지 못했습니다. 앱의 초안을 확인하세요.");
     job.state = "prepared";
     job.detail = "실제 앱에 원문 입력 확인 · 전송 버튼 연결 대기";
-    save();
+    saveAndroidJob(dir,job);
     if (app.send) return submitAndroidMessage(dir,id);
   } catch (e) {
     job.state = "uncertain";
     job.detail = (e as Error).message;
   }
-  save();
+  saveAndroidJob(dir,job);
   return job;
 }
+function saveAndroidJob(dir:string,job:AndroidJob) {
+  const jobs = androidJobs(dir), index = jobs.findIndex(row => row.id === job.id);
+  if (index < 0) jobs.push(job);
+  else jobs[index] = job;
+  writeTeamJson(dir,"android-jobs.json",jobs);
+}
+function jobIsOnDevice(job:AndroidJob,config:AndroidConfig) {
+  return job.device ? sameTarget(job.device,targetFor(config)) && job.device.package === config.apps[job.role]?.package :
+    !config.devices?.[job.role];
+}
 export function verifyJobDevice(job: AndroidJob, config: AndroidConfig) {
-  if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== config.apps[job.role]?.package))
+  if (!jobIsOnDevice(job,config))
     throw Error("이 요청을 전송했던 Android 기기와 앱을 먼저 다시 연결하세요.");
 }
 export async function submitAndroidMessage(dir: string, id: string) {
@@ -476,7 +533,7 @@ export async function submitAndroidMessage(dir: string, id: string) {
   if (!job) throw Error("앱에 준비한 요청을 선택하세요.");
   if (job.state!=="prepared") return job;
   if (!contextMaySend(dir, job.origin?.runId,job.origin?.stepId||job.id)) return job;
-  verifyJobDevice(job,androidConfig(dir));
+  verifyJobDevice(job,sessionConfig(dir,job.role));
   const app=await openApp(dir,job.role);
   try {
     let nodes=verifyAndroidChat(await hierarchy(dir),app);
@@ -493,21 +550,21 @@ export async function submitAndroidMessage(dir: string, id: string) {
     if (!contextMaySend(dir, job.origin?.runId,job.origin?.stepId||job.id)) return job;
     // Persist the ambiguous boundary before the irreversible send click.
     job.state="sending"; job.detail="실제 앱에서 전송 확인 중";
-    writeTeamJson(dir,"android-jobs.json",jobs);
+    saveAndroidJob(dir,job);
     await tap(dir,send);
     const after=verifyAndroidChat(await hierarchy(dir),app);
     if (element(after,app.input).text.trim()) throw Error("전송 버튼을 눌렀지만 입력칸이 비워지지 않았습니다.");
     if (!androidMessageVisible(after, app, job)) throw Error("입력칸은 비었지만 실제 대화의 전송 원문을 확인하지 못했습니다. 자동 재전송하지 않습니다.");
     job.state="submitted"; job.detail="실제 앱의 입력·전송 확인 · 서비스 답변 대기";
   } catch(error) {job.state="uncertain";job.detail=(error as Error).message;}
-  writeTeamJson(dir,"android-jobs.json",jobs);
+  saveAndroidJob(dir,job);
   return job;
 }
 export async function releaseOversizedDraft(dir:string, job:AndroidJob) {
   if (!job.origin || job.state!=="uncertain" || job.reply || !["Vooy","Pickle"].includes(job.role) || job.wireText.length<=8000) return false;
   const inputFailed = job.detail === "실제 앱에 원문을 입력했는지 확인하지 못했습니다. 앱 초안을 확인하세요.";
   if (!inputFailed && job.detail!=="채팅 요소를 현재 화면에서 하나로 확인하지 못했습니다.") return false;
-  const config=androidConfig(dir), art=androidInputArtifact();
+  const config=sessionConfig(dir,job.role), art=androidInputArtifact();
   if(config.runtime!=="desktop" || !art)return false;
   verifyJobDevice(job,config);
   const app=await openApp(dir,job.role), nodes=await waitAndroidChat(()=>hierarchy(dir),app);
@@ -532,7 +589,7 @@ export async function readAndroidReply(dir: string, id: string, interactivePoll 
   if (!job) throw Error("요청을 선택하세요.");
   const mayRead = () => !honorProjectPause || contextMaySend(dir, job.origin?.runId, job.origin?.stepId);
   if (!mayRead()) throw new ContextSendDeferred();
-  const config = androidConfig(dir);
+  const config = sessionConfig(dir,job.role);
   verifyJobDevice(job,config);
   const app = await openApp(dir, job.role);
   if (!app.response) throw Error("실제 답변 요소를 먼저 지정하세요.");
@@ -636,15 +693,16 @@ async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,i
     for(let i=0;i<Math.min(moved+2,fast?2:9)&&mayRead();i++)if(!await scroll(true,true) && i>=2)break;
   }
 }
-export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: AndroidNode[]) {
-  const config = androidConfig(dir), app = config.apps[role];
+export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: AndroidNode[], observed?: AndroidTarget) {
+  const config = androidDeviceConfig(dir,role), app = config.apps[role];
+  if (observed && !sameTarget(observed,targetFor(config))) return;
   if (!app?.response) return;
   verifyAndroidChat(nodes, app);
   const jobs = androidJobs(dir);
   const wires = jobs.map(job => job.wireText);
   let changed = false;
   for (const job of jobs.filter(j => j.role === role && j.state !== "prepared" && j.state !== "sending")) {
-    if (job.device && (job.device.runtime !== (config.runtime ?? "app-player") || job.device.serial !== config.serial || job.device.package !== app.package)) continue;
+    if (!jobIsOnDevice(job,config)) continue;
     if(job.origin && job.state==="reply" && job.reply && (/^AH-DONE [a-f0-9-]+ \w+\n[\s\S]*\nAH-END\s*$/.test(job.reply) || contextAcknowledged(job.reply,job.id)))continue;
     const reply = extractAndroidReply(nodes, app, job,wires);
     if (!reply || reply === job.reply) continue;

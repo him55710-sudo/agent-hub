@@ -21,7 +21,7 @@ PC에서 아래 SSH 연결을 열어 두면 로컬 포트 `15555`가 VM의 `127.
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15555:127.0.0.1:5555 ubuntu@VM_IP
 ```
 
-ADB와 scrcpy가 설치된 PC의 다른 터미널에서 Android 화면을 엽니다. Play 스토어에 로그인한 뒤 Pickle·Vooy·Dot을 설치하고 각 계정으로 로그인합니다. 앱별 설치·로그인 지원 여부는 실제 VM 화면에서 확인합니다. [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) · [scrcpy](https://github.com/Genymobile/scrcpy#get-the-app)
+ADB와 scrcpy가 설치된 PC의 다른 터미널에서 Android 화면을 엽니다. Play 스토어에 로그인한 뒤 이 기기에 배정할 Pickle, Vooy 또는 Cue 앱을 설치하고 서비스 계정으로 로그인합니다. 앱별 설치·로그인 지원 여부는 실제 VM 화면에서 확인합니다. [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) · [scrcpy](https://github.com/Genymobile/scrcpy#get-the-app)
 
 ```sh
 adb connect 127.0.0.1:15555
@@ -30,8 +30,10 @@ scrcpy -s 127.0.0.1:15555
 
 ## Agent Hub에서 ADB 주소 사용하기
 
-기존 브리지는 로컬 주소를 받습니다. 터널에 연결하는 PC에서 Hub를 실행할 때 `AGENT_HUB_ADB_PATH`에 사용할 `adb.exe`의 절대 경로를 지정하고, **BlueStacks 5 App Player** 연결 항목에 `127.0.0.1:15555`를 입력합니다. 이 항목의 ADB 경로 재정의를 쓰면 ReDroid에도 동일한 브리지를 사용할 수 있습니다.
+터널에 연결하는 PC에서 Hub를 실행할 때 `AGENT_HUB_ADB_PATH`에 Android Platform Tools의 `adb.exe` 절대 경로를 지정합니다. Hub의 **AI 팀 → Android · 실제 앱 연결**에서 **기기를 사용할 앱**을 선택하고 **BlueStacks 5 App Player / ADB 터널**에 `127.0.0.1:15555`를 넣습니다. 연결 후 실제 채팅의 입력·전송·답변 요소를 저장합니다.
 
-Hub를 VM에서 별도로 실행할 경우, Hub 프로세스에 `AGENT_HUB_ADB_PATH=/usr/bin/adb`를 지정하고 같은 항목에서 `127.0.0.1:5555`에 연결합니다. PC와 SSH 터널을 닫아도 VM의 Android는 계속 실행됩니다. Hub도 PC 없이 이용하려면 VM에서 Hub 프로세스를 별도로 실행해야 합니다.
+BlueStacks 5의 별도 인스턴스도 각 인스턴스가 표시하는 로컬 ADB 주소로 연결할 수 있습니다. 주소가 같은 앱은 순서대로 처리하고, 주소가 다른 기기는 병렬로 진행합니다. 한 기기는 한 주소로 등록하세요. 다른 기기로 앱을 옮기면 그 앱의 화면 연결을 다시 저장해야 합니다. 이미 보낸 요청의 초안·회신을 다시 확인하려면 당시 기기를 먼저 연결합니다. [BlueStacks 다중 인스턴스](https://support.bluestacks.com/hc/en-us/articles/360052834092-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-5) · [BlueStacks ADB 설정](https://support.bluestacks.com/hc/en-us/articles/23925869130381-How-to-enable-Android-Debug-Bridge-on-BlueStacks-5)
+
+PC와 SSH 터널을 닫아도 VM의 Android는 계속 실행됩니다. Windows Hub가 실행 중일 때 터널을 통해 요청과 회신을 처리합니다.
 
 부팅에 실패하면 VM에서 `sudo docker logs --tail 100 agenthub-redroid`로 확인합니다.

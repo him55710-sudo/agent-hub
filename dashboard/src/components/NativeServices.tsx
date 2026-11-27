@@ -32,6 +32,8 @@ type Services = {
   pokeConfigured: boolean;
   deliveries: { id: string; topic: string; state: string; threadId?: string }[];
 };
+const androidRoles = ["Cue", "Pickle", "Vooy"] as const;
+type AndroidScope = "" | typeof androidRoles[number];
 async function api(path: string, body?: object) {
   const r = await fetch(
     path,
@@ -63,34 +65,54 @@ export default function NativeServices() {
   const cueId = useRef<string | undefined>(undefined),
     phoneId = useRef<string | undefined>(undefined);
   const [runtime, setRuntime] = useState<AndroidRuntime>("app-player");
+  const [scope,setScope] = useState<AndroidScope>("");
+  const activeScope = useRef<AndroidScope>("");
   const initialized = useRef(false);
-  async function refresh() {
+  async function refresh(selected: AndroidScope = scope) {
     const [m, s] = await Promise.allSettled([
-      api("/api/android-bridge"),
+      api("/api/android-bridge"+(selected?"?role="+selected:"")),
       api("/api/service-control"),
     ]);
-    if (m.status === "fulfilled") {
+    if (m.status === "fulfilled" && activeScope.current === selected) {
       setMobile(m.value);
       if (!initialized.current) {
         initialized.current = true;
         const selected = m.value.config.runtime ?? (Object.keys(m.value.config.apps).length ? "app-player" : m.value.runtimes?.some((r: {id:string;installed:boolean})=>r.id==="desktop"&&r.installed) ? "desktop" : "app-player");
         setRuntime(selected);
         setAddress(selected === "desktop" && !m.value.config.runtime ? "127.0.0.1:6610" : m.value.config.serial);
+        const app = activeScope.current || (m.value.config.devices?.Pickle ?
+          androidRoles.find(key=>!m.value.config.devices?.[key]) : "Pickle");
+        if (app) {setRole(app);setPackage(m.value.config.apps[app]?.package || "");}
       }
     }
     if (s.status === "fulfilled") setServices(s.value);
   }
   useEffect(() => {
-    void refresh();
-    const t = setInterval(() => void refresh(), 10000);
+    void refresh(scope);
+    const t = setInterval(() => void refresh(scope), 10000);
     return () => clearInterval(t);
-  }, []);
+  }, [scope]);
+  function selectScope(selected: AndroidScope) {
+    activeScope.current=selected;
+    initialized.current=false;
+    setScope(selected);
+    setMobile(undefined);
+    setNodes([]);setShot(0);setPackage("");setSelectors({input:"",send:"",response:""});
+    phoneId.current=undefined;
+  }
+  async function connectDevice() {
+    const result = await act("/api/android-bridge",{action:"connect",serial:address,runtime,role:scope || undefined}) as Mobile | undefined;
+    if (!result) return;
+    setPackage(result.config.apps[scope || role]?.package || "");
+    setNodes([]);setShot(0);setSelectors({input:"",send:"",response:""});
+    phoneId.current=undefined;
+  }
   async function act(path: string, body: object) {
     setBusy(true);
     setError("");
     try {
       const r = await api(path, body);
-      await refresh();
+      await refresh(activeScope.current);
       return r;
     } catch (e) {
       setError((e as Error).message);
@@ -101,7 +123,8 @@ export default function NativeServices() {
   async function capture() {
     const r = await act("/api/android-bridge", {
       action: "capture",
-      role: mobile?.config.apps[role] ? role : undefined,
+      role,
+      open: !!mobile?.config.apps[role],
     });
     if (r) {
       setNodes(r.nodes);
@@ -233,21 +256,23 @@ export default function NativeServices() {
         </dl>
       </section>
       <section className="ops-card">
-        <h2>BlueStacks · 실제 앱 연결</h2>
+        <h2>Android · 실제 앱 연결</h2>
         <p>{mobile && runtime !== (mobile.config.runtime ?? "app-player") ? "선택한 Android 환경의 연결 버튼을 눌러 확인하세요." : mobile?.detail || "설치와 연결 상태 확인 중…"}</p>
         {mobile?.androidVersion && <p>현재 연결 기기: Android {mobile.androidVersion}</p>}
         <p className="ops-meta">
-          설치 → Google Play·앱 로그인 → BlueStacks 로컬 ADB 연결 → 실제 채팅
-          화면 연결 → 원문 전송·답변 확인
+          앱에 로그인한 뒤 로컬 ADB 주소와 실제 채팅 화면을 연결하세요.
         </p>
+        <label>
+          기기를 사용할 앱
+          <select value={scope} disabled={busy} onChange={e=>selectScope(e.target.value as AndroidScope)}>
+            <option value="">공용 기기</option>
+            {androidRoles.map(agent=><option value={agent} key={agent}>{agent} 전용 기기</option>)}
+          </select>
+        </label>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void act("/api/android-bridge", {
-              action: "connect",
-              serial: address,
-              runtime,
-            });
+            void connectDevice();
           }}
         >
           <label>
@@ -258,11 +283,11 @@ export default function NativeServices() {
               setAddress(selected === (mobile?.config.runtime ?? "app-player") ? mobile?.config.serial || "127.0.0.1:5555" : selected === "desktop" ? "127.0.0.1:6610" : "127.0.0.1:5555");
               setNodes([]);setShot(0);setPackage("");setSelectors({input:"",send:"",response:""});
             }}>
-              {(mobile?.runtimes || [{id:"app-player",label:"BlueStacks 5 App Player",installed:mobile?.installed}]).map(r=><option key={r.id} value={r.id}>{r.label}{r.installed ? "" : " · 설치 필요"}</option>)}
+              {(mobile?.runtimes || [{id:"app-player",label:"BlueStacks 5 App Player",installed:mobile?.installed}]).map(r=><option key={r.id} value={r.id}>{r.label}{r.id==="app-player"?" / ADB 터널":""}{r.installed ? "" : " · 설치 필요"}</option>)}
             </select>
           </label>
           <label>
-            BlueStacks 설정에 표시된 ADB 주소
+            로컬 ADB 주소
             <input
               value={address}
               onChange={(e) => setAddress(e.target.value)}
@@ -272,6 +297,11 @@ export default function NativeServices() {
             로컬 Android 연결
           </button>
         </form>
+        {scope && mobile?.config.devices?.[scope] && <button disabled={busy} onClick={async()=>{
+          initialized.current=false;
+          setNodes([]);setShot(0);setSelectors({input:"",send:"",response:""});
+          await act("/api/android-bridge",{action:"share-device",role:scope});
+        }}>공용 기기로 돌아가기</button>}
         <div className="ops-links">
           <a
             href={runtime === "desktop" ? "https://support.bluestacks.com/hc/en-us/articles/50160237316237-How-to-Use-BlueStacks-Desktop-with-AI-Agents" : "https://support.bluestacks.com/hc/en-us/articles/23925869130381-How-to-enable-Android-Debug-Bridge-on-BlueStacks-5"}
@@ -281,23 +311,26 @@ export default function NativeServices() {
             공식 ADB 설정 안내 ↗
           </a>
         </div>
-        {mobile?.connected && runtime === (mobile.config.runtime ?? "app-player") && (
+        {mobile?.connected && runtime === (mobile.config.runtime ?? "app-player") &&
+          (scope || !mobile.config.devices?.[role]) && (
           <>
             <label>
               실제 앱
               <select
                 value={role}
+                disabled={!!scope}
                 onChange={(e) => {
                   const r = e.target.value as ActiveRole;
                   setRole(r);
                   setPackage(mobile.config.apps[r]?.package || "");
                   setNodes([]);
                   setShot(0);
+                  setSelectors({input:"",send:"",response:""});
                   phoneId.current = undefined;
                 }}
               >
-                {AGENTS.map((a) => (
-                  <option key={a.key}>{a.key}</option>
+                {androidRoles.filter(agent=>scope ? agent === scope : !mobile.config.devices?.[agent]).map(agent => (
+                  <option key={agent}>{agent}</option>
                 ))}
               </select>
             </label>
@@ -328,7 +361,7 @@ export default function NativeServices() {
             {shot > 0 && (
               <div className="native-capture">
                 <img
-                  src={"/api/android-bridge?screenshot=" + shot}
+                  src={"/api/android-bridge?screenshot=" + shot + "&role=" + role}
                   alt="로컬 Android에서 직접 읽은 실제 앱 화면"
                   style={{ maxWidth: "100%", width: 340, borderRadius: 12 }}
                 />
@@ -413,6 +446,7 @@ export default function NativeServices() {
         )}
       </section>
       {mobile?.jobs
+        .filter(job=>scope ? job.role===scope : !mobile.config.devices?.[job.role])
         .slice()
         .reverse()
         .map((j) => (

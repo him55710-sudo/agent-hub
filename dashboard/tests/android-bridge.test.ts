@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { androidNodes, androidWireText, sendAndroidMessage, connectAndroid, androidLock, readAndroidReply, verifyAndroidChat, extractAndroidReply, selectAndroidElement, focusedAndroidPackage, observeAndroidReplies, androidJobs, androidMessageVisible, androidBusy, type AndroidJob } from "../src/lib/android-bridge";
+import { androidNodes, androidWireText, sendAndroidMessage, connectAndroid, androidLock, readAndroidReply, verifyAndroidChat, extractAndroidReply, selectAndroidElement, focusedAndroidPackage, observeAndroidReplies, androidJobs, androidMessageVisible, androidBusy, androidDeviceConfig, useSharedAndroidDevice, verifyJobDevice, type AndroidJob } from "../src/lib/android-bridge";
 import { androidEnvironment } from "../src/lib/android-runtime";
 import { androidInputArtifact } from "../src/lib/android-input";
 import { cueReplyGroups, cuePagedPacket, pickleReplyGroups, pickleReplyBlocks, picklePagedPacket, vooyReplyBlocks, mergeAndroidReplyPages, vooyPacket } from "../src/lib/android-bridge";
@@ -273,9 +273,10 @@ test("nonlocal ADB addresses are rejected before any connection", async () => {
 test("only one app manipulation runs at a time", async () => {
   let release!: () => void;
   const order: string[] = [];
-  const pending = androidLock(() => new Promise<void>(resolve => { order.push("first"); release = resolve; }));
-  const second = androidLock(async () => { order.push("second"); throw Error("expected"); });
-  const third = androidLock(async () => { order.push("third"); return "ready"; });
+  const target = {dir:tmpdir()};
+  const pending = androidLock(() => new Promise<void>(resolve => { order.push("first"); release = resolve; }),target);
+  const second = androidLock(async () => { order.push("second"); throw Error("expected"); },target);
+  const third = androidLock(async () => { order.push("third"); return "ready"; },target);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(androidBusy(),true);
   assert.deepEqual(order,["first"]);
@@ -285,6 +286,56 @@ test("only one app manipulation runs at a time", async () => {
   assert.equal(await third,"ready");
   assert.deepEqual(order,["first","second","third"]);
   assert.equal(androidBusy(),false);
+});
+
+test("separate devices progress together and an endpoint shared by two roles stays serial",async () => {
+  const dir=mkdtempSync(join(tmpdir(),"agenthub-adb-workers-"));
+  const path=join(dir,"android-bridge.json");
+  writeFileSync(path,JSON.stringify({runtime:"desktop",serial:"127.0.0.1:6610",apps:{},
+    devices:{Vooy:{runtime:"app-player",serial:"127.0.0.1:15555"}}}));
+  const order:string[]=[];
+  let release!:()=>void;
+  const cue=androidLock(()=>new Promise<void>(resolve=>{order.push("cue");release=resolve;}),{dir,role:"Cue"});
+  const pickle=androidLock(async()=>{order.push("pickle");},{dir,role:"Pickle"});
+  await new Promise(resolve=>setImmediate(resolve));
+  try {
+    assert.equal(androidBusy(dir,"Vooy"),false);
+    await androidLock(async()=>{order.push("vooy");},{dir,role:"Vooy"});
+    assert.deepEqual(order,["cue","vooy"]);
+    assert.equal(androidBusy(dir,"Cue"),true);
+    assert.equal(androidBusy(dir,"Pickle"),true);
+    assert.equal(androidBusy(dir,"Vooy"),false);
+  } finally {release(); await Promise.allSettled([cue,pickle]);rmSync(dir,{recursive:true,force:true});}
+  assert.deepEqual(order,["cue","vooy","pickle"]);
+  assert.equal(androidBusy(),false);
+});
+
+test("a reassigned role never adopts a prepared request or a screen from the old device", () => {
+  const dir=mkdtempSync(join(tmpdir(),"agenthub-adb-binding-"));
+  try {
+    const app={package:"com.pickle.client",response:{className:"android.widget.TextView",resource:"",description:""}};
+    const shared={runtime:"desktop" as const,serial:"127.0.0.1:6610"};
+    const dedicated={runtime:"app-player" as const,serial:"127.0.0.1:15555"};
+    writeFileSync(join(dir,"android-bridge.json"),JSON.stringify({...shared,apps:{Pickle:app},
+      devices:{Pickle:dedicated,Vooy:{runtime:"desktop",serial:"127.0.0.1:6611"}}}));
+    const old={id:"old",role:"Pickle",body:"old",wireText:androidWireText("old","old"),state:"prepared",
+      device:{...shared,package:app.package}} as AndroidJob;
+    const recent={...old,id:"new",body:"new",wireText:androidWireText("new","new"),state:"submitted",
+      device:{...dedicated,package:app.package}} as AndroidJob;
+    writeFileSync(join(dir,"android-jobs.json"),JSON.stringify([old,recent]));
+    assert.throws(()=>verifyJobDevice(old,androidDeviceConfig(dir,"Pickle")),/전송했던 Android 기기/);
+    assert.doesNotThrow(()=>verifyJobDevice(recent,androidDeviceConfig(dir,"Pickle")));
+    const nodes=androidNodes('<node package="com.pickle.client" class="android.widget.TextView" text="OK new"/>');
+    observeAndroidReplies(dir,"Pickle",nodes,shared);
+    assert.equal(androidJobs(dir)[1].state,"submitted");
+    observeAndroidReplies(dir,"Pickle",nodes,dedicated);
+    assert.equal(androidJobs(dir)[1].state,"reply");
+    useSharedAndroidDevice(dir,"Pickle");
+    assert.equal(androidDeviceConfig(dir,"Pickle").serial,shared.serial);
+    assert.equal(androidDeviceConfig(dir,"Pickle").apps.Pickle,undefined);
+    assert.equal(androidDeviceConfig(dir,"Vooy").serial,"127.0.0.1:6611");
+    assert.equal(androidJobs(dir)[0].state,"prepared");
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
 test("an empty composer alone is not evidence of a sent message",()=>{
