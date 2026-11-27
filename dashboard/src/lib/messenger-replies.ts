@@ -12,6 +12,7 @@ export const pokeTelegramWeb = "https://web.telegram.org/k/#@interaction_poke_bo
 export const isMessengerRole = (role: unknown): role is MessengerRole => role === "Instinct" || role === "Poke";
 type Capture = { body: string; stamp: string };
 type Reply = Capture & { id: string; at: string };
+export type PokeTelegramBubble = {id:string;body:string;at:string;incoming:boolean};
 type Saved = { enabled: boolean; replies: Reply[] };
 type Worker = { busy: boolean; revision: number; state: "waiting" | "reading" | "error"; checkedAt?: string };
 const registry = globalThis as typeof globalThis & { autossReplyWorkers?: Map<string, Worker>; autossReplyTimers?: Set<string> };
@@ -93,6 +94,36 @@ export function messengerState(dir: string, role: MessengerRole) {
 export function messengerEntries(dir: string, role: MessengerRole) {
   const channel = role === "Poke" ? "Telegram" : "WhatsApp";
   return saved(dir,role).replies.slice().reverse().map(r => ({...r, role, title: channel + " 답장 · " + r.stamp}));
+}
+export function assemblePokeTelegramReplies(bubbles: PokeTelegramBubble[]) {
+  const packets: Omit<Reply,"stamp">[] = [];
+  let parts: PokeTelegramBubble[] = [];
+  for (const bubble of bubbles) {
+    const {id, at, incoming} = bubble;
+    const body = bubble.body.replace(/\r\n/g,"\n").trim();
+    const timestamp = Date.parse(at);
+    const number = Number(id);
+    if (!incoming || !/^\d+$/.test(id) || !Number.isSafeInteger(number) || !Number.isFinite(timestamp) || !body) {
+      parts = [];
+      continue;
+    }
+    if (/^\[FROM:Poke\](?:\n|$)/.test(body)) parts = [];
+    else {
+      const last = parts.at(-1);
+      if (!last || Number(last.id) + 1 !== number || timestamp < Date.parse(last.at) ||
+          timestamp - Date.parse(parts[0].at) > 90_000 || parts.length >= 64 || /^\[FROM:/i.test(body)) {
+        parts = [];
+        continue;
+      }
+    }
+    parts.push({...bubble,body});
+    if (!/(?:^|\n)AH-END[ \t]*$/.test(body)) continue;
+    const packet = parts.map(item => item.body).join("\n");
+    if (packet.length <= 100_000 && /^\[FROM:Poke\][ \t]*\n+AH-DONE [\da-f-]{36} Poke[ \t]*(?:\n|$)/i.test(packet))
+      packets.push({id,body:packet,at});
+    parts = [];
+  }
+  return packets;
 }
 export function recordPokeWebReplies(dir:string,url:string,rows:{id:string;body:string;at:string}[]){
   if(url!==pokeTelegramWeb)return;

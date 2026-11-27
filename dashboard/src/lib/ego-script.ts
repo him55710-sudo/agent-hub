@@ -79,8 +79,14 @@ try {
      },input.action==='preview');
    }
    if(input.action==='poke-replies'){
-     const pokeReplies=await p.evaluate(()=>[...document.querySelectorAll('#column-center .chat.active .bubble.is-in[data-mid]:not(.is-out)')].map(e=>({id:e.getAttribute('data-mid'),body:e.querySelector('[data-message-text-source]')?.innerText||'',at:new Date(Number(e.getAttribute('data-timestamp'))*1000).toISOString()})).filter(r=>r.id&&r.body.includes('[FROM:Poke]')&&r.body.includes('AH-DONE')&&r.body.includes('AH-END')));
-     publish({ready:true,pokeReplies,pokeUrl:await p.url()});
+     const pokeBubbles=await p.evaluate(()=>[...document.querySelectorAll('#column-center .chat.active .bubble[data-mid]')].slice(-120).map(e=>{
+       const seconds=Number(e.getAttribute('data-timestamp'));
+       const incoming=e.classList.contains('is-in')&&!e.classList.contains('is-out');
+       return{id:e.getAttribute('data-mid'),body:incoming?(e.querySelector('[data-message-text-source]')?.innerText||''):'',
+         at:seconds>0&&Number.isFinite(seconds)?new Date(seconds*1000).toISOString():'',
+         incoming};
+     }));
+     publish({ready:true,pokeBubbles,pokeUrl:await p.url()});
    } else {
    await p.screenshot({path:input.screenshotPath,...(clip?{clip}:{})});
    const visibleMessages=input.previewUrl?[]:await p.evaluate(({role,url})=>globalThis.AgentHubBrowserDOM.inspect(document,location.href.split('#')[0],role,url).rows,{role:input.role,url:input.bindings[input.role].url});

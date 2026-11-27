@@ -8,7 +8,7 @@ import {egoScript,type EgoInput} from './ego-script';
 import {browserConfig,browserJobs,browserMaySend,browserPhase,browserReceive,browserReceiveEgoDotCompletion,claimBrowserJob,bindEgoBrowser,recoverMissingEgoSpace,canRecheckEgoDotDraft,browserMayRecheckEgoDraft,prepareRecheckedEgoDotDraft,egoExistingDraft,type BrowserJob,type BrowserRole} from './browser-bridge';
 import {writeTeamJson,readDotChatUrl} from './team-feed';
 import {recordBrowserObservations} from './conversation-observations';
-import {recordPokeWebReplies,messengerState,pokeTelegramWeb} from './messenger-replies';
+import {assemblePokeTelegramReplies,recordPokeWebReplies,messengerState,pokeTelegramWeb,type PokeTelegramBubble} from './messenger-replies';
 import {readRuns} from './project-store';
 import {activeSteps} from './project-plan';
 import {pendingPokeBallot,roundSteps,transportHeldContestRound} from './kirio';
@@ -17,7 +17,7 @@ const execute=promisify(execFile),roles:BrowserRole[]=['Dot','Instinct'];
 export type EgoState={lastSeen?:string;roles:Partial<Record<BrowserRole,{ready:boolean;detail:string;url?:string}>>};
 export const egoExecutable=()=>join(process.env.USERPROFILE||'','.local','share','ego','active_version_dir','ego-browser.exe');
 export function egoState(dir:string):EgoState{try{return JSON.parse(readFileSync(join(dir,'ego-browser-state.json'),'utf8'));}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return{roles:{}};throw error;}}
-type EgoResult={error?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:{body:string;messageId:string;url:string};receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeReplies?:{id:string;body:string;at:string}[]};
+type EgoResult={error?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:{body:string;messageId:string;url:string};receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
 export async function invokeEgo(dir:string,input:EgoInput):Promise<EgoResult>{
  const exe=egoExecutable();if(!existsSync(exe))throw Error('ego(lite)의 초기 설정과 Codex 연결을 먼저 완료하세요.');
  const folder=join(dir,'ego-runtime');mkdirSync(folder,{recursive:true});const stem=join(folder,randomUUID());
@@ -134,8 +134,8 @@ export function startEgoBridge(dir:string){
     nextPoke=Date.now()+5000;
     try{
      const result=await invokeEgo(dir,{spaceId:config.egoSpaceId,spaceName:config.egoSpaceName,bindings:config.bindings,action:'poke-replies',previewUrl:pokeTelegramWeb,allowClaim:false,existingOnly:!waitingPoke});
-     if(result.ready&&result.pokeUrl===pokeTelegramWeb&&Array.isArray(result.pokeReplies)){
-      recordPokeWebReplies(dir,result.pokeUrl,result.pokeReplies);
+     if(result.ready&&result.pokeUrl===pokeTelegramWeb&&Array.isArray(result.pokeBubbles)){
+      recordPokeWebReplies(dir,result.pokeUrl,assemblePokeTelegramReplies(result.pokeBubbles));
       state.poke={at:Date.now(),spaceId:config.egoSpaceId,spaceName:config.egoSpaceName};
      }
     }catch{delete state.poke;nextPoke=Date.now()+15000;}
