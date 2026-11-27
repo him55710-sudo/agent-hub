@@ -79,3 +79,45 @@ test("an older active policy starts checking prospectively and retains the thres
   assert.equal(verified.next.Cue?.trials?.at(-1)?.accepted,true);
   assert.ok(verified.next.Cue?.trials?.at(-1)?.checkedAt);
 });
+
+test("a time-specific threshold needs new jobs, follows their start hour and restores the common threshold after drift", () => {
+  const proposed = Date.parse("2026-11-26T07:10:00Z");
+  const history = [
+    ...Array.from({length:12},(_,i)=>receipt(i,proposed-(900-i)*minute,12)),
+    ...Array.from({length:12},(_,i)=>receipt(12+i,proposed-(70-i)*minute,4)),
+  ];
+  const first = inputs(history);
+  const proposal = makeOperationsReview([first.run],first.journal,{},proposed);
+  const role = proposal.report.roles[0];
+  assert.equal(role.policy.waitMinutes,12);
+  assert.deepEqual(role.periods[2].rule,{candidate:4,active:false,count:0,required:8});
+  assert.equal(role.periods[0].rule,undefined);
+  const newJobs=Array.from({length:8},(_,i)=>receipt(24+i,proposed+(10+i)*minute,4));
+  const late=receipt(32,proposed+2*minute,10);
+  const almost=inputs([...history,late,...newJobs.slice(0,7)]);
+  const monitoring = makeOperationsReview([almost.run],almost.journal,proposal.next,proposed+17*minute);
+  assert.deepEqual(monitoring.report.roles[0].periods[2].rule,{candidate:4,active:false,count:7,required:8});
+  const ready=inputs([...history,late,...newJobs]);
+  const enabled=makeOperationsReview([ready.run],ready.journal,monitoring.next,proposed+18*minute);
+  assert.equal(enabled.report.roles[0].periods[2].check?.state,"applied");
+  assert.equal(enabled.report.roles[0].periods[2].check?.count,8);
+  assert.equal(enabled.report.roles[0].periods[2].rule?.active,true);
+
+  const crossing=Date.parse("2026-11-26T09:05:00Z");
+  const waiting=(id:string,start:number)=>({
+    id,mode:"connected",stages:[{id,role:"Cue",status:"waiting",started:new Date(start).toISOString()}],
+  }) as ProjectRun;
+  const during=makeOperationsReview([ready.run,waiting("inside",crossing-8*minute),waiting("outside",crossing-5*minute)],
+    ready.journal,enabled.next,crossing);
+  assert.deepEqual(during.report.inbox.map(item=>[item.stepId,item.period]),[["inside",{startHour:12,limit:4}]]);
+  assert.deepEqual(during.next,enabled.next);
+
+  const drift=Date.parse("2026-11-27T06:30:00Z");
+  const later=inputs([...history,late,...newJobs,...Array.from({length:8},(_,i)=>receipt(33+i,drift-(18-i)*minute,12))]);
+  const restored=makeOperationsReview([later.run,waiting("after-rollback",drift-6*minute)],later.journal,enabled.next,drift);
+  assert.equal(restored.report.roles[0].periods[2].check?.state,"restored");
+  assert.equal(restored.report.roles[0].periods[2].rule,undefined);
+  assert.equal(restored.report.roles[0].policy.waitMinutes,12);
+  assert.deepEqual(restored.report.inbox,[]);
+  assert.deepEqual(makeOperationsReview([later.run],later.journal,restored.next,drift+minute).next,restored.next);
+});

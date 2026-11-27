@@ -20,7 +20,13 @@ const initial = () => ({ waitMinutes: initialWait, evaluated: 0 });
 type Trial = { before: number; candidate: number; baselineLoss: number; candidateLoss: number; holdout: number; accepted: boolean;
   mode?: "after-activation"; checkedAt?: number };
 type FollowUp = { previous: number; since: number };
-type Policy = ReturnType<typeof initial> & { through?: string; throughAt?: number; trials?: Trial[]; followUp?: FollowUp };
+type SampleCursor = { through?: string; throughAt?: number };
+type PeriodTrial = { candidate: number; since: number; active?: true };
+type PeriodCheck = { state: "applied" | "kept" | "rejected" | "restored"; at: number; count: number;
+  candidate: number; baselineLoss: number; candidateLoss: number };
+type PeriodPolicy = SampleCursor & { baseline: number; trial?: PeriodTrial; check?: PeriodCheck };
+type Policy = ReturnType<typeof initial> & SampleCursor & { trials?: Trial[]; followUp?: FollowUp;
+  periodsByHour?: Partial<Record<number,PeriodPolicy>>; periodZone?: string };
 type Sample = HandoffTiming & { duration: number; interrupted: boolean };
 type Cycle = { sample: Sample[]; newer: Sample[]; policy: Policy; split: number; now: number; trial?: Trial };
 type Ledger = Partial<Record<ActiveRole, Policy>>;
@@ -30,6 +36,7 @@ function percentile90(sample: Sample[]) {
   const ordered = sample.map(row => row.duration).sort((a, b) => a - b);
   return Math.ceil(ordered[Math.ceil(ordered.length * 0.9) - 1]);
 }
+const candidateWait = (sample: Sample[]) => Math.max(3, Math.min(30, percentile90(sample)));
 
 function loss(sample: Sample[], threshold: number) {
   // Alerting before a normal reply incurs a higher cost than displaying a short wait.
@@ -52,7 +59,7 @@ const reviewMachine = createMachine({
       entry: assign(({ context }) => {
         const split = context.split;
         const baseline = context.policy.waitMinutes;
-        const candidate = Math.max(3, Math.min(30, percentile90(context.sample.slice(0, split))));
+        const candidate = candidateWait(context.sample.slice(0, split));
         const holdout = context.sample.slice(split);
         // A recurring cycle only adopts a better candidate. It can never trigger a resend.
         const baselineLoss = loss(holdout, baseline);
@@ -94,7 +101,7 @@ const reviewMachine = createMachine({
 function actualSamples(runs: ProjectRun[], journal: ActivityEntry[], now: number): Sample[] {
   const receipts = new Map<string, ActivityEntry>();
   for (const row of journal) {
-    if (!row.runId || !row.stepId || row.direction !== "incoming" || row.reference ||
+    if (!row.runId || !row.stepId || row.direction !== "incoming" || row.reference || !(Date.parse(row.at) <= now) ||
         row.actor !== row.role + " 실제 서비스") continue;
     const key = `${row.runId}/${row.stepId}/${row.role}/${row.jobId || ""}`;
     const previous = receipts.get(key);
@@ -110,8 +117,7 @@ function actualSamples(runs: ProjectRun[], journal: ActivityEntry[], now: number
         .filter(Boolean).map(jobId => receipts.get(key + jobId)).find(Boolean) || receipts.get(key);
       const at = Date.parse(step.finished || "");
       const start = Date.parse(step.started || "");
-      const received = Date.parse(receipt?.at || "");
-      if (!receipt || !(received <= now) || !Number.isFinite(at) || !Number.isFinite(start) ||
+      if (!receipt || !Number.isFinite(at) || !Number.isFinite(start) ||
           at <= start || at > now || at < now - windowMs || at - start > 180 * minute) continue;
       const interrupted = Boolean(run.events?.some(event => {
         const when = Date.parse(event.at);
@@ -124,7 +130,7 @@ function actualSamples(runs: ProjectRun[], journal: ActivityEntry[], now: number
   return samples.sort((a, b) => a.at - b.at || a.stepId.localeCompare(b.stepId));
 }
 
-function validationStart(sample: Sample[], previous: Policy) {
+function validationStart(sample: Sample[], previous: SampleCursor) {
   if (sample.length < minimumExamples) return sample.length;
   const previousIndex = sample.findIndex(row => row.stepId === previous.through);
   if (previousIndex >= 0) return previousIndex + 1;
@@ -133,6 +139,35 @@ function validationStart(sample: Sample[], previous: Policy) {
     return firstNew === -1 ? sample.length : Math.max(8, firstNew);
   }
   return Math.floor(sample.length * 2 / 3);
+}
+
+function periodReview(sample: Sample[], baseline: number, now: number, prior?: PeriodPolicy) {
+  const previous = prior?.baseline === baseline ? prior : undefined;
+  const last = sample.at(-1);
+  const cursor = last ? { through:last.stepId, throughAt:last.at } : {};
+  const trial = previous?.trial;
+  if (trial && now - trial.since < windowMs) {
+    const fresh = sample.filter(row=>row.started >= trial.since);
+    if (fresh.length < followUpMinimum) return previous;
+    const baselineLoss = loss(fresh,baseline), candidateLoss = loss(fresh,trial.candidate);
+    const keep = trial.active ? candidateLoss < baselineLoss + minimumGain : candidateLoss + minimumGain <= baselineLoss;
+    let state: PeriodCheck["state"];
+    if (trial.active) state = keep ? "kept" : "restored";
+    else state = keep ? "applied" : "rejected";
+    return {
+      baseline, ...cursor,
+      check:{state,at:now,count:fresh.length,candidate:trial.candidate,baselineLoss,candidateLoss},
+      ...(keep ? {trial:{candidate:trial.candidate,since:now,active:true as const}} : {}),
+    };
+  }
+  // Expired candidates and overrides need a new out-of-sample result before use.
+  if (trial) return {baseline,...cursor};
+  const split = validationStart(sample,previous || {});
+  if (split < 8 || sample.length - split < 4) return previous;
+  const candidate = candidateWait(sample.slice(0,split)), holdout = sample.slice(split);
+  const canRecheck = candidate !== baseline && loss(holdout,candidate) + minimumGain <= loss(holdout,baseline);
+  return {baseline,...cursor,...(previous?.check ? {check:previous.check} : {}),
+    ...(canRecheck ? {trial:{candidate,since:now}} : {})};
 }
 
 function seedFollowUp(policy: Policy, now: number): Policy {
@@ -147,6 +182,7 @@ function seedFollowUp(policy: Policy, now: number): Policy {
 export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[], ledger: Ledger, now = Date.now(), timezone = "Asia/Seoul") {
   const samples = actualSamples(runs, journal, now);
   const formatHour = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hourCycle: "h23", hour: "2-digit" });
+  const periodIndex = (at: number) => Math.floor(Number(formatHour.format(at))/6);
   const active = runs.filter(run => run.mode === "connected").flatMap(run => activeSteps(run).map(step => ({ run, step })));
   const next: Ledger = { ...ledger };
   const roles = members.map(role => {
@@ -155,9 +191,8 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
     const followUp = prior.followUp;
     const newer = followUp ? own.filter(row => row.started >= followUp.since) : [];
     const actor = createActor(reviewMachine, { input: { sample: own, newer, policy: prior, split: validationStart(own, prior), now } }).start();
-    const policy = actor.getSnapshot().context.policy;
+    const {periodsByHour:_periodsByHour,periodZone:_periodZone,...rolePolicy} = actor.getSnapshot().context.policy;
     actor.stop();
-    next[role] = policy;
     const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, requests: 0, replies: 0 }));
     const counted = new Set<string>();
     for (const row of journal) {
@@ -172,20 +207,35 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
     const sources: Record<string, number> = {};
     for (const sample of own) sources[sample.source] = (sources[sample.source] || 0) + 1;
     const samplesByPeriod: Sample[][] = [[],[],[],[]];
-    for (const sample of own) samplesByPeriod[Math.floor(Number(formatHour.format(sample.started))/6)].push(sample);
-    const periods = samplesByPeriod.map((sample, index) => ({ startHour: index * 6, count: sample.length,
-      p90: sample.length >= followUpMinimum ? percentile90(sample) : null }));
+    for (const sample of own) samplesByPeriod[periodIndex(sample.started)].push(sample);
+    const periodsByHour: NonNullable<Policy["periodsByHour"]> = {};
+    const periods = samplesByPeriod.map((sample, index) => {
+      const startHour=index*6;
+      const result=periodReview(sample,rolePolicy.waitMinutes,now,
+        prior.periodZone === timezone ? prior.periodsByHour?.[startHour] : undefined);
+      if(result) periodsByHour[startHour]=result;
+      const trial=result?.trial;
+      return {startHour,count:sample.length,p90:sample.length >= followUpMinimum ? percentile90(sample) : null,
+        ...(trial ? {rule:{candidate:trial.candidate,active:!!trial.active,
+          count:sample.filter(row=>row.started>=trial.since).length,required:followUpMinimum}} : {}),
+        ...(result?.check ? {check:result.check} : {})};
+    });
+    const policy = Object.keys(periodsByHour).length ? {...rolePolicy,periodsByHour,periodZone:timezone} : rolePolicy;
+    next[role] = policy;
     return { role, hours, policy, sampleSize: own.length,
       sources, periods, followUp: policy.followUp ? {count:newer.length, required:followUpMinimum} : undefined,
       p90: own.length ? percentile90(own) : null };
   });
   const inbox = active.flatMap(({ run, step }) => {
-    const waiting = (now - Date.parse(step.started || "")) / minute;
-    const limit = next[step.role]?.waitMinutes ?? initialWait;
+    const started = Date.parse(step.started || ""), waiting = (now - started) / minute;
+    const startHour = Number.isFinite(started) ? periodIndex(started)*6 : undefined;
+    const policy = next[step.role], rule=startHour===undefined ? undefined : policy?.periodsByHour?.[startHour]?.trial;
+    const limit = rule?.active ? rule.candidate : policy?.waitMinutes ?? initialWait;
     if (step.status !== "attention" && (step.status !== "waiting" || !Number.isFinite(waiting) || waiting < limit)) return [];
     const reason = step.quota ? "사용량 한도" : step.status === "attention" ? "연결 또는 응답 형식 확인" : "응답 대기 기준 초과";
     return [{ role: step.role, runId: run.id, stepId: step.id, reason,
-      minutes: Number.isFinite(waiting) ? Math.max(0, Math.floor(waiting)) : null }];
+      minutes: Number.isFinite(waiting) ? Math.max(0, Math.floor(waiting)) : null,
+      ...(step.status==="waiting" && rule?.active ? {period:{startHour:startHour!,limit}} : {}) }];
   });
   const handoffs = runs.filter(run => run.mode === "connected" && !run.paused && !run.suspension).flatMap(run => {
     const council = run.council, round = council?.rounds.at(-1);

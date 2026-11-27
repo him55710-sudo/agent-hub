@@ -215,7 +215,8 @@ export default function ActivityDesk({
             <ul className="activity-filters" aria-label="확인할 작업">
               {data.review.inbox.map(item => (
                 <li key={item.stepId}>
-                  <a href={`#room/${item.runId}/${item.stepId}`}>{item.role} · {item.reason}{item.minutes !== null && ` · ${item.minutes}분`}</a>
+                  <a href={`#room/${item.runId}/${item.stepId}`}>{item.role} · {item.reason}{item.minutes !== null && ` · ${item.minutes}분`}
+                    {item.period && ` · ${item.period.startHour}~${item.period.startHour+6}시 기준 ${item.period.limit}분`}</a>
                 </li>
               ))}
             </ul>
@@ -262,6 +263,7 @@ export default function ActivityDesk({
           {data.review.roles.map(agent => {
             const trial = agent.policy.trials?.at(-1);
             const compared = agent.periods?.filter(period=>period.p90!==null) || [];
+            const rules = agent.periods?.filter(period=>period.rule || period.check) || [];
             const max = Math.max(1, ...agent.hours.map(item => item.requests + item.replies));
             return (
               <details key={agent.role}>
@@ -284,6 +286,13 @@ export default function ActivityDesk({
                   요청 시간대별 90% 회신 시간 · {compared.map(period=>
                     `${period.startHour}~${period.startHour+6}시 ${period.p90}분(${period.count}건)`).join(" · ")}
                 </p>}
+                {rules.length > 0 && <ul aria-label={`${agent.role} 시간대별 대기 기준`}>
+                  {rules.map(period=><li key={period.startHour}>
+                    {period.startHour}~{period.startHour+6}시 · {period.rule
+                      ? `${period.rule.candidate}분 ${period.rule.active ? "적용" : "후보"} · 새 업무 회신 ${period.rule.count}/${period.rule.required}건`
+                      : period.check?.state === "restored" ? "공통 기준 복원" : "후보 검증 미통과"}
+                  </li>)}
+                </ul>}
               </details>
             );
           })}

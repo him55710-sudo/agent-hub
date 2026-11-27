@@ -29,4 +29,13 @@ test("hosted storage accepts only six roles and aggregate metrics, dropping nest
   assert.equal(Object.hasOwn(clean!, "email"), false);
   assert.equal(decodeHostedSnapshot({ ...snapshot, roles: [...snapshot.roles.slice(0,-1), snapshot.roles[0]] }), undefined);
   assert.equal(decodeHostedSnapshot({ ...snapshot, at: new Date(Date.now() + 600_000).toISOString() }), undefined);
+  assert.equal(clean?.roles[0].periods,undefined);
+  const periods=[{startHour:0,count:9,p90:15,waitMinutes:10,reply:"private data"},
+    {startHour:6,count:6,p90:null,waitMinutes:null},{startHour:12,count:0,p90:null,waitMinutes:null},
+    {startHour:18,count:0,p90:null,waitMinutes:null}];
+  const withPeriods=(items:typeof periods)=>({...snapshot,roles:snapshot.roles.map(role=>({...role,periods:items}))});
+  assert.deepEqual(decodeHostedSnapshot(withPeriods(periods))?.roles[0].periods?.[0],
+    {startHour:0,count:9,p90:15,waitMinutes:10});
+  assert.equal(decodeHostedSnapshot(withPeriods([{...periods[0],startHour:6},...periods.slice(1)])),undefined);
+  assert.equal(decodeHostedSnapshot(withPeriods([{...periods[0],count:12},...periods.slice(1)])),undefined);
 });

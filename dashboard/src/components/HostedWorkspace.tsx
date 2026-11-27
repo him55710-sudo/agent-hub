@@ -34,6 +34,16 @@ export default async function HostedWorkspace() {
               <details className="rounded-xl border border-slate-800 bg-slate-900/50 p-4" key={item.role}>
                 <summary className="font-medium">{item.role} · 확인할 작업 {item.needsAttention}건</summary>
                 <p className="my-2 text-sm text-slate-400">비교 표본 {item.samples}건 · 대기 기준 {item.waitMinutes}분</p>
+                {item.periods?.some(period=>period.p90!==null || period.waitMinutes!==null) && <table className="my-3 w-full text-left text-sm">
+                  <thead><tr><th>요청 시간대</th><th>90% 회신</th><th>대기 기준</th></tr></thead>
+                  <tbody>{item.periods.map(period=>(
+                    <tr className="border-t border-slate-800" key={period.startHour}>
+                      <td>{period.startHour}~{period.startHour+6}시</td>
+                      <td>{period.p90===null ? "표본 부족" : period.p90+"분 ("+period.count+"건)"}</td>
+                      <td>{period.waitMinutes ?? item.waitMinutes}분</td>
+                    </tr>
+                  ))}</tbody>
+                </table>}
                 <table className="mt-2 w-full text-left text-sm">
                   <thead><tr><th>한국 시간</th><th>요청</th><th>회신</th></tr></thead>
                   <tbody>{item.hourly.map((bin, hour) => (
