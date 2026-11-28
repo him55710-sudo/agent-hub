@@ -19,6 +19,7 @@ import { AGENTS } from "@/lib/agents";
 import type { ActiveRole } from "@/lib/operating-guide";
 import { androidNotes, syncAndroidNotes } from "@/lib/android-notion";
 import { startAndroidSync } from "@/lib/bluestacks";
+import { ContextSendDeferred } from "@/lib/execution-context";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 function androidRole(value: unknown): ActiveRole | undefined {
@@ -97,9 +98,19 @@ export async function POST(req: Request) {
         const inspection = v.inspect === true && role === "Cue" ? {
           viewsRead:0,headerFound:false,nonceFound:false,endFound:false,pagesJoined:0,pagesWithoutOverlap:0,ambiguousOverlap:0,
         } : undefined;
-        const job = await readAndroidReply(dir, v.id, false, false, undefined, inspection);
+        const deadline = inspection ? Date.now() + 20_000 : Infinity;
+        const mayRead = () => !req.signal.aborted && Date.now() < deadline;
+        let job: Awaited<ReturnType<typeof readAndroidReply>>;
+        try {
+          job = await readAndroidReply(dir, v.id, !!inspection, false, mayRead, inspection);
+        } catch (error) {
+          if (!inspection || req.signal.aborted || !(error instanceof ContextSendDeferred)) throw error;
+          const current = androidJobs(dir).find(item => item.id === v.id && item.role === role);
+          if (!current) throw error;
+          job = current;
+        }
         void syncAndroidNotes(dir).catch(() => {});
-        return NextResponse.json({ job, inspection });
+        return NextResponse.json({ job, inspection, ...(inspection ? { inspectionLimitReached: Date.now() >= deadline } : {}) });
       }
       if (v.action === "submit" && typeof v.id === "string")
         return NextResponse.json({ job: await submitAndroidMessage(dir, v.id) });

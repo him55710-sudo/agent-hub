@@ -426,6 +426,7 @@ test("a paused project leaves its automatic Android reply untouched", async()=>{
   writeFileSync(join(dir,"android-jobs.json"),JSON.stringify([job]));
   writeFileSync(join(dir,"projects.json"),JSON.stringify([{id:"project",paused:true,stages:[]} ]));
   await assert.rejects(readAndroidReply(dir,"request",true,true),{name:"ContextSendDeferred"});
+  await assert.rejects(readAndroidReply(dir,"request",false,false,()=>false),{name:"ContextSendDeferred"});
   assert.deepEqual(androidJobs(dir),[job]);
  } finally {rmSync(dir,{recursive:true,force:true});}
 });
