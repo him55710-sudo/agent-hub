@@ -40,7 +40,9 @@ Hub의 **Dot 웹 · Instinct WhatsApp 연결**에서 같은 ego 작업공간을 
 .\scripts\windows\Test-FreeRuntime.ps1
 ```
 
-이 검사는 프로그램을 설치·실행하거나 계정에 로그인하지 않습니다. 브라우저 실행 명령과 로컬 Hub·ADB 연결 상태만 확인합니다.
+이 읽기 전용 검사는 브라우저 실행 명령, 로컬 Hub·ADB 상태, 앱별 기기 설정을 확인합니다.
+
+`androidConfiguredDevices`는 Hub에서 화면 요소까지 연결한 앱을 로컬 기기별로 보여 줍니다. `appPlayer`는 BlueStacks 5 다중 인스턴스 관리자의 설치 여부, 설정에 나타난 인스턴스 수, 실행 중인 플레이어 수, ADB 설정을 별도로 보여 줍니다. 새 기기를 연결할 때는 인스턴스에서 실제 앱을 열고 로그인과 입력·전송·회신을 확인한 뒤에 담당 앱을 옮깁니다. 이미 발송된 요청은 처음 발송한 기기에서 회신을 추적합니다. [BlueStacks 다중 인스턴스](https://support.bluestacks.com/hc/en-us/articles/360052834092-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-5)
 
 ## 공식 근거
 
