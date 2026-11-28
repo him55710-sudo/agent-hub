@@ -7,11 +7,13 @@ import { startProjectEngine, readRuns } from "@/lib/project-engine";
 import { readFolders } from "@/lib/project-folders";
 import { projectChoices } from "@/lib/project-plan";
 import { readTeamFeed } from "@/lib/team-feed";
+import {parkBrowserDraft,reviewBrowserDraft,restoreBrowserDraft,savedBrowserDrafts} from "@/lib/browser-draft-recovery";
 
 export const dynamic="force-dynamic";
 export async function GET(request: Request) {
   const dir=getConfig().localDir;
   if (!dir) return jsonError("local","연결된 실행기에서 확인하세요.",404);
+  try {
   startProjectEngine(dir);
   const state=readBus(dir), query=new URL(request.url).searchParams;
   const id=query.get("session"), project=query.get("project");
@@ -22,9 +24,10 @@ export async function GET(request: Request) {
   const metrics=busRouteMetrics({...state,messages},registry.ids()).map(row=>({...row,evidence:row.evidence.map(e=>({
     messageId:e.messageId,providerMessageId:e.receipt.providerMessageId,transport:e.receipt.transport,at:e.receipt.at,target:e.receipt.target,
   }))}));
-  return NextResponse.json({sessions:sessions.slice(-100),...(id?{messages}:{}),agents:await registry.status(),metrics,
+  return NextResponse.json({sessions:sessions.slice(-100),...(id?{messages,drafts:savedBrowserDrafts(dir).filter(row=>row.sessionId===id)}:{}),agents:await registry.status(),metrics,
     counts:{messages:messages.length,waiting:messages.filter(m=>m.work==="waiting").length,
       attention:messages.filter(m=>m.issue).length}}, {headers:{"Cache-Control":"no-store"}});
+  }catch{return jsonError("read","직접 대화 기록을 읽지 못했습니다. 실행기의 저장소 상태를 확인하세요.",500);}
 }
 export async function POST(request: Request) {
   const dir=getConfig().localDir;
@@ -35,6 +38,9 @@ export async function POST(request: Request) {
   if (!input || typeof input!=="object") return jsonError("input","대화 요청을 확인하세요.",400);
   try {
     const registry=directAgentRegistry(dir);
+    if(input.action==="draft-review")return NextResponse.json({draft:await reviewBrowserDraft(dir,input.messageId,input.id)});
+    if(input.action==="draft-park")return NextResponse.json({draft:await parkBrowserDraft(dir,input.id)});
+    if(input.action==="draft-restore")return NextResponse.json({draft:await restoreBrowserDraft(dir,input.id)});
     if (input.action === "create") {
       if (!Array.isArray(input.participants) || !input.participants.every((id:unknown)=>typeof id==="string"&&registry.has(id)))
         throw Error("연결할 실제 에이전트를 선택하세요.");

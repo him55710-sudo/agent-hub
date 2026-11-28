@@ -2,11 +2,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { BusMessage, BusSession } from "@/lib/agent-message-bus";
 import type { AgentHealth } from "@/lib/agent-registry";
+import type {SavedBrowserDraft} from "@/lib/browser-draft-recovery";
 import { portrait } from "@/lib/discussion";
 import "./agent-conversations.css";
 
 type Agent = {id:string;transport:string;health:AgentHealth};
-type Data = {sessions:BusSession[];messages?:BusMessage[];agents:Agent[];
+type Data = {sessions:BusSession[];messages?:BusMessage[];drafts?:SavedBrowserDraft[];agents:Agent[];
   metrics:{from:string;to:string;attempts:number;received:number;averageReplyMs:number|null;verification:string}[]};
 const deliveryNames:Record<BusMessage["delivery"],string>={queued:"전송 대기",dispatching:"전달 중",accepted:"연결에서 접수",
   delivered:"실제 대화에 전달",received:"실제 답변 수신",uncertain:"전송 여부 확인 중",attention:"확인 필요"};
@@ -14,7 +15,7 @@ const healthNames:Record<AgentHealth["state"],string>={ready:"연결 확인",unc
   unavailable:"연결 확인 필요",limited:"사용량 제한",unobserved:"대화 확인 대기"};
 async function post(body:unknown) {
   const response=await fetch("/api/agent-messages",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify(body),signal:AbortSignal.timeout(25000)});
+    body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});
   const data=await response.json(); if (!response.ok) throw Error(data.error||"요청 상태를 확인하지 못했습니다."); return data;
 }
 export default function AgentConversations({folders,selectedSession}:{folders:{id:string;title:string}[];selectedSession?:string}) {
@@ -23,6 +24,7 @@ export default function AgentConversations({folders,selectedSession}:{folders:{i
   const [participants,setParticipants]=useState(["Cue","Instinct","Poke","Dot","Pickle","Vooy"]);
   const [answers,setAnswers]=useState<Record<string,string>>({});
   const answerIds=useRef<Record<string,{body:string;id:string}>>({});
+  const draftIds=useRef<Record<string,string>>({});
   const pending=useRef<{signature:string;sessionId:string;messageId:string}|undefined>(undefined);
   const selected=data?.sessions.find(s=>s.id===selectedSession);
   useEffect(()=>{
@@ -77,6 +79,14 @@ export default function AgentConversations({folders,selectedSession}:{folders:{i
     }catch(error){setIssue(error instanceof Error?error.message:"답변 전달 상태를 확인하세요.");}
     finally{setBusy(false);}
   }
+  async function recoverDraft(message:BusMessage,action:"draft-review"|"draft-park"|"draft-restore",saved?:SavedBrowserDraft){
+    if(busy)return;setBusy(true);setIssue("");
+    try{
+      const id=saved?.id||(draftIds.current[message.id]??=crypto.randomUUID());
+      await post({action,id,messageId:message.id});setReload(n=>n+1);
+    }catch(error){setIssue(error instanceof Error?error.message:"초안 보관 상태를 확인하세요.");}
+    finally{setBusy(false);}
+  }
   const choices=selected?.participants||participants;
   return <section className="direct-workspace" aria-label="에이전트 직접 협업">
     <header className="direct-toolbar"><div><h2>{selected?.title||"직접 협업"}</h2>
@@ -92,11 +102,24 @@ export default function AgentConversations({folders,selectedSession}:{folders:{i
     {selected&&<div className="direct-messages" aria-label="실제 전달과 답변 기록">
       {!data?.messages?.length&&<p className="hub-empty">첫 요청을 보내면 이곳에 전달 상태와 실제 답변이 남습니다.</p>}
       {data?.messages?.map(m=><article className={"direct-message"+(m.from==="owner"?" direct-owner":"")} key={m.id}>
-        <header><strong>{m.from==="owner"?"나":m.from} → {m.to}</strong><span>{deliveryNames[m.delivery]}</span></header>
+        <header><strong>{m.control?"autoss · 전달 알림":m.from==="owner"?"나":m.from} → {m.to}</strong><span>{deliveryNames[m.delivery]}</span></header>
         <p>{m.body}</p>
         <footer><time dateTime={m.at}>{new Date(m.at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})}</time>
           <span>{m.work==="waiting"?"동료 답변을 기다리는 중":m.work==="done"?"작업 완료":m.work==="blocked"?"작업 보류":""}</span></footer>
         {m.issue&&<p className="direct-error" role="status">{m.issue}</p>}
+        {m.to==="Instinct"&&m.issue?.includes("기존 초안")&&!data?.drafts?.some(d=>d.messageId===m.id)&&
+          <button disabled={busy} onClick={()=>void recoverDraft(m,"draft-review")}>기존 초안 확인·보관</button>}
+        {data?.drafts?.filter(d=>d.messageId===m.id).map(d=><div className="direct-result" key={d.id}>
+          <strong>기존 초안 · {d.sourceTitle||"Instinct 대화"}</strong>
+          {d.sourceProjectId&&<p><a href={"#folder/"+d.sourceProjectId}>원래 프로젝트 보기</a></p>}
+          <p>{d.body.length.toLocaleString()}자 원문을 실행기에 보관했습니다. 이 초안은 전송하지 않습니다.</p>
+          <details><summary>보관한 초안 원문</summary><pre>{d.body}</pre></details>
+          {d.issue&&<p role="status">{d.issue}</p>}
+          {["reviewed","parking","uncertain"].includes(d.state)?<button disabled={busy||!selected.active}
+            onClick={()=>void recoverDraft(m,"draft-park",d)}>초안을 보관함으로 옮기고 이 요청 계속</button>:
+            d.state==="parked"?<><p>초안 보관 완료 · 같은 요청 번호로 이어갑니다.</p><button disabled={busy}
+              onClick={()=>void recoverDraft(m,"draft-restore",d)}>대화가 끝난 뒤 기존 초안 복원</button></>:<p>기존 초안을 입력칸에 복원했습니다.</p>}
+        </div>)}
         {m.ownerQuestion&&<div className="direct-result"><strong>{m.to} · 내 확인이 필요합니다</strong><p>{m.ownerQuestion.text}</p>
           {m.ownerQuestion.status==="open"?<form className="direct-compose" onSubmit={event=>void answerQuestion(m,event)}>
             <label>내 답변<textarea required value={answers[m.id]||""} disabled={busy||!selected.active} maxLength={4000}

@@ -16,7 +16,7 @@ function validate(message: BusMessage, session: BusSession, role: string) {
   if (message.to !== role || message.sessionId !== session.id || message.projectId !== session.projectId)
     throw Error("어댑터의 실제 수신자와 프로젝트가 다릅니다.");
 }
-function actualAdapter(dir: string, role: ActiveRole): AgentAdapter {
+function actualAdapter(dir: string, role: ActiveRole, routes=()=>agentTransports(dir)): AgentAdapter {
   const transport = role === "Poke" ? "api-telegram" : ["Dot","Instinct"].includes(role) ? "browser" : "android";
   const receipt = (message: BusMessage, raw: string, id: string, target: string, at: string): BusReceipt | undefined =>
     replyPacket(raw,message.id,role) ? {agent:role,requestId:message.id,providerMessageId:id,target,transport,at,raw} : undefined;
@@ -63,9 +63,9 @@ function actualAdapter(dir: string, role: ActiveRole): AgentAdapter {
   }
   return {
     id:role,transport,
-    async healthCheck() { const route=agentTransports(dir)[role]; return {state:route.state,detail:route.reason}; },
+    async healthCheck() { const route=routes()[role]; return {state:route.state,detail:route.reason}; },
     getCapabilities:()=>({messages:true,files:false,usage:false}),
-    async getUsage() {return {limited:agentTransports(dir)[role].state==="limited",remaining:null};},
+    async getUsage() {return {limited:routes()[role].state==="limited",remaining:null};},
     validateMessage(message,session) {
       validate(message,session,role);
       if(transport!=="android")return;
@@ -105,6 +105,9 @@ function actualAdapter(dir: string, role: ActiveRole): AgentAdapter {
 }
 export function directAgentRegistry(dir: string) {
   const registry = new AgentRegistry();
-  for (const role of ["Cue","Vooy","Pickle","Instinct","Dot","Poke"] as ActiveRole[]) registry.register(actualAdapter(dir,role));
+  let last=0,snapshot:ReturnType<typeof agentTransports>|undefined;
+  // One observation per status batch; send permissions and receipts remain fresh.
+  const routes=()=>{const now=Date.now();if(!snapshot||now-last>=500){snapshot=agentTransports(dir);last=now;}return snapshot;};
+  for (const role of ["Cue","Vooy","Pickle","Instinct","Dot","Poke"] as ActiveRole[]) registry.register(actualAdapter(dir,role,routes));
   return registry;
 }

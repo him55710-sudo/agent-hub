@@ -1,7 +1,7 @@
 import type {BrowserJob,BrowserRole} from './browser-bridge';
 import {dotRenderedLinkPattern} from './dot-outgoing';
 export type EgoBinding={url:string;recipient:string};
-export type EgoInput={spaceId:number;spaceName?:string;action:'check'|'prepare'|'send'|'observe'|'finish'|'preview'|'poke-ready'|'poke-replies';role?:BrowserRole;job?:BrowserJob;bindings:Partial<Record<BrowserRole,EgoBinding>>;allowClaim?:boolean;screenshotPath?:string;previewUrl?:string;existingOnly?:boolean;instinctContact?:string;restoreInstinct?:boolean};
+export type EgoInput={spaceId:number;spaceName?:string;action:'check'|'prepare'|'send'|'observe'|'finish'|'preview'|'poke-ready'|'poke-replies'|'draft-read'|'draft-park'|'draft-restore';role?:BrowserRole;job?:BrowserJob;bindings:Partial<Record<BrowserRole,EgoBinding>>;allowClaim?:boolean;screenshotPath?:string;previewUrl?:string;existingOnly?:boolean;instinctContact?:string;restoreInstinct?:boolean;manualControl?:boolean;expectedDraft?:string};
 export function egoScript(input:EgoInput,domSource:string,resultFile?:string){
  const outgoingLinkPattern = input.job?.role === 'Dot' ? dotRenderedLinkPattern(input.job.body) : undefined;
  const resultWriter = resultFile
@@ -98,7 +98,7 @@ try {
    let clip;
    if(input.previewUrl==='https://web.telegram.org/k/#@interaction_poke_bot'){
      await p.waitForFunction(()=>!!document.querySelector('#column-center .chat.active .chat-info'),undefined,{timeout:10000});
-     const latest=await p.evaluate(()=>{const button=document.querySelector('#column-center button[aria-label="Go to latest message"]');return !!button&&getComputedStyle(button).visibility!=='hidden'&&getComputedStyle(button).display!=='none'&&button.getBoundingClientRect().width>0;});
+   const latest=(input.action!=='preview'||!input.existingOnly)&&await p.evaluate(()=>{const button=document.querySelector('#column-center button[aria-label="Go to latest message"]');return !!button&&getComputedStyle(button).visibility!=='hidden'&&getComputedStyle(button).display!=='none'&&button.getBoundingClientRect().width>0;});
      if(latest)await p.click('#column-center button[aria-label="Go to latest message"]',{label:'Show latest actual Poke replies'});
      clip=await p.evaluate(preview=>{
        if(location.href!=='https://web.telegram.org/k/#@interaction_poke_bot')throw Error('Poke 대화가 아닌 화면은 표시하지 않습니다.');
@@ -121,6 +121,29 @@ try {
    const visibleMessages=input.previewUrl?[]:await p.evaluate(({role,url,instinctContact})=>globalThis.AgentHubBrowserDOM.inspect(document,location.href.split('#')[0],role,url,instinctContact).rows,{role:input.role,url:input.bindings[input.role].url,instinctContact});
    publish({ready:true,visibleMessages});
    }
+ }
+ else if(['draft-read','draft-park','draft-restore'].includes(input.action)){
+   if(!input.manualControl||input.role!=='Instinct')throw Error('오너가 선택한 Instinct 초안만 확인할 수 있습니다.');
+   let {p,state}=await inspect(input.role);
+   const editor='#main [data-testid="conversation-compose-box-input"][contenteditable="true"][aria-label="Instinct에 메시지를 입력하세요"]';
+   const readDraft=()=>p.evaluate(({url,instinctContact})=>{
+     const snapshot=globalThis.AgentHubBrowserDOM.inspect(document,location.href.split('#')[0],'Instinct',url,instinctContact);
+     return typeof snapshot.editor.innerText==='string'?snapshot.editor.innerText:snapshot.editor.textContent||'';
+   },{url:input.bindings.Instinct.url,instinctContact});
+   let draft=await readDraft();
+   if(input.action==='draft-park'){
+     if(!input.expectedDraft||draft!==input.expectedDraft)throw Error('확인한 이후 초안이 바뀌었습니다. 원문을 다시 확인하세요.');
+     await p.fill('loc=css:'+editor,'');draft=await readDraft();
+     if(draft)throw Error('초안 보관 뒤 빈 입력칸을 확인하지 못했습니다. 자동으로 다시 지우지 않습니다.');
+   }
+   if(input.action==='draft-restore'){
+     if(typeof input.expectedDraft!=='string'||!input.expectedDraft)throw Error('보관한 초안 원문이 필요합니다.');
+     if(draft&&draft!==input.expectedDraft)throw Error('다른 초안이 있어 복원하지 않습니다.');
+     if(!draft)await p.fill('loc=css:'+editor,input.expectedDraft);
+     draft=await readDraft();
+     if(draft!==input.expectedDraft)throw Error('복원된 원문을 확인하지 못했습니다. 전송하지 않습니다.');
+   }
+   publish({ready:true,url:state.url,draft});
  }
  else if(input.action==='check'){const roles={},observations=[];for(const role of Object.keys(input.bindings)){try{const {state}=await inspect(role);roles[role]={ready:true,detail:state.draft?'실제 대화 확인 · 기존 초안 보존':'실제 대화와 빈 입력칸 확인',url:state.url};observations.push({role,rows:state.visibleMessages});}catch(e){roles[role]={ready:false,detail:e.message};}}publish({roles,observations,spaceName:entry.name});}
  else {const job=input.job;if(!job||job.role!==input.role||job.target!==input.bindings[input.role]?.url)throw Error('요청의 수신자와 실제 대화가 다릅니다.');let {p,state}=await inspect(input.role,job);

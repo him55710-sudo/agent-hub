@@ -1,6 +1,6 @@
 import { androidDeviceConfig, recentAndroidChat } from "./android-bridge";
 import { managedAndroidReady } from "./android-runtime";
-import { browserPokePrivateState, browserStatus } from "./browser-bridge";
+import { browserAutomationHeld, browserPokePrivateState, browserStatus } from "./browser-bridge";
 import { cueWebhookConfig } from "./cue-webhook";
 import { egoPokePrivateReady } from "./ego-bridge";
 import { pokeReady } from "./poke";
@@ -24,7 +24,9 @@ export function agentTransports(dir: string, now = Date.now()) {
   };
 
   const browser = browserStatus(dir, false);
+  const manual=browserAutomationHeld(dir,now);
   const web = (role: "Dot" | "Instinct") => {
+    if(manual)return route("browser","paused","수동 조작 중");
     if (!browser.paired || !browser.bindings[role]) return route("browser", "unconfigured", "chat-binding");
     if (browser.paused) return route("browser", "paused");
     if (!browser.connected) return route("browser", "unavailable", "browser-session");
@@ -34,6 +36,7 @@ export function agentTransports(dir: string, now = Date.now()) {
   };
 
   const poke = () => {
+    if(manual)return route("poke-telegram","paused","수동 조작 중");
     if (!pokeReady()) return route("poke-telegram", "unconfigured", "api-credential");
     const signal = readPokeSignal(dir);
     if (signal?.state === "limited") return route("poke-telegram", "limited", "api-response");

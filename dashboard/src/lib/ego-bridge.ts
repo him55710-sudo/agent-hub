@@ -15,13 +15,15 @@ import {waitingPokeReceiptSteps} from './project-messenger';
 import {pendingPokeBallot,roundSteps,transportHeldContestRound} from './kirio';
 import {contestDeadline} from './contest-desk';
 import {busMaySend,pendingBusReplies} from './agent-message-bus';
+import {browserAutomationHeld} from './browser-bridge';
 const execute=promisify(execFile),roles:BrowserRole[]=['Dot','Instinct'];
 export type EgoState={lastSeen?:string;roles:Partial<Record<BrowserRole,{ready:boolean;detail:string;url?:string;checkedAt?:string}>>};
 export const egoExecutable=()=>join(process.env.USERPROFILE||'','.local','share','ego','active_version_dir','ego-browser.exe');
 export function egoState(dir:string):EgoState{try{return JSON.parse(readFileSync(join(dir,'ego-browser-state.json'),'utf8'));}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return{roles:{}};throw error;}}
 type OutgoingProof={body:string;messageId:string;url:string};
-type EgoResult={error?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:OutgoingProof;pending?:OutgoingProof;receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
+type EgoResult={error?:string;url?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:OutgoingProof;pending?:OutgoingProof;receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
 export async function invokeEgo(dir:string,input:EgoInput):Promise<EgoResult>{
+ if(browserAutomationHeld(dir)&&!input.manualControl)throw Error('브라우저 수동 조작 중 · 자동 제어를 잠시 보류합니다.');
  const exe=egoExecutable();if(!existsSync(exe))throw Error('ego(lite)의 초기 설정과 Codex 연결을 먼저 완료하세요.');
  const folder=join(dir,'ego-runtime');mkdirSync(folder,{recursive:true});const stem=join(folder,randomUUID());
  const file=stem+'.mjs', resultFile=stem+'.json';
@@ -29,7 +31,7 @@ export async function invokeEgo(dir:string,input:EgoInput):Promise<EgoResult>{
  const instinctContact=input.bindings.Instinct?.recipient==='Instinct'?readInstinctUrl(dir):undefined;
  writeFileSync(file,egoScript({...input,instinctContact},source,resultFile),'utf8');
  try{
-  try{await execute(exe,['nodejs','-e',`await import(${JSON.stringify(pathToFileURL(file).href)})`],{windowsHide:true,timeout:input.action==='poke-ready'?10000:25000,maxBuffer:1024*1024});}
+  try{await execute(exe,['nodejs','-e',`await import(${JSON.stringify(pathToFileURL(file).href)})`],{windowsHide:true,timeout:input.action==='poke-ready'?10000:input.action.startsWith('draft-')?14000:25000,maxBuffer:1024*1024});}
   catch(error){if(!existsSync(resultFile))throw Error('ego 응답을 확인하지 못했습니다. 실제 작업공간과 전송 여부를 확인하세요. 자동으로 다시 보내지 않습니다.',{cause:error});}
   const result=JSON.parse(readFileSync(resultFile,'utf8'));if(result.error)throw Error(result.error);
  if(input.role&&Array.isArray(result.visibleMessages))recordBrowserObservations(dir,input.role,result.visibleMessages);
@@ -118,7 +120,7 @@ export function startEgoBridge(dir:string){
  let nextObservation=0,nextPoke=0,nextIdlePoke=0,nextPokeOpen=0,nextDraftCheck=0,nextInstinctRestore=0;
  async function tick(){
   if(state.busy||(globalThis as {screenCaptureBusy?:boolean}).screenCaptureBusy)return;
-  const config=browserConfig(dir);if(config.transport!=='ego'||!config.egoSpaceId)return;
+  const config=browserConfig(dir);if(config.transport!=='ego'||!config.egoSpaceId||(config.manualUntil||0)>Date.now())return;
   const active=browserJobs(dir).filter(job=>job.driver==='ego'&&(!['reply','attention'].includes(job.state)||
     (Date.now()>=nextDraftCheck&&browserMayRecheckEgoDraft(dir,job))));
   const observing=new Set(active.filter(awaitingEgoReply).map(job=>job.id));

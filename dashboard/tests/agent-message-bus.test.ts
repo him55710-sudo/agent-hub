@@ -101,7 +101,9 @@ test("unknown recipients, duplicates and a return dependency cycle enqueue no pa
   try {
     const root=enqueueOwnerMessage(dir,session.id,"Cue","요청",randomUUID()); answer(dir,root,"[TO: Instinct]\n질문\n[END]");
     answer(dir,readBus(dir).messages.at(-1)!,"[TO: Cue]\n서로 기다리는 질문\n[END]");
-    assert.equal(readBus(dir).messages.length,2); assert.match(readBus(dir).messages.at(-1)!.issue!,/순환/);
+    assert.equal(readBus(dir).messages.length,3);
+    assert.match(readBus(dir).messages.find(m=>m.to==="Instinct")!.issue!,/순환/);
+    assert.equal(readBus(dir).messages.at(-1)!.from,"autoss");
   } finally {cleanup();}
 });
 test("all thirty directed routes preserve the requester and project in isolated transport fixtures",()=>{
@@ -177,4 +179,47 @@ test("slow replies warn without asserting a quota failure or changing delivery e
     assert.equal(busReplyWarning({...claimed,delivery:"received"},start+replyWarningAfterMs),undefined);
     assert.equal(readBus(dir).messages[0].delivery,"dispatching");
   }finally{cleanup();}
+});
+
+test("an independent owner turn may ask the same question without replaying the older task",()=>{
+ const {dir,session,cleanup}=fixture();try{
+  for(let turn=0;turn<2;turn++){
+   const root=enqueueOwnerMessage(dir,session.id,"Cue","현재 상태를 다시 확인",randomUUID());
+   answer(dir,root,"[TO: Instinct]\n현재 상태를 확인해 주세요.\n[END]");
+   const child=readBus(dir).messages.at(-1)!;assert.equal(child.to,"Instinct");
+   assert.equal(child.parentTaskId,root.id);answer(dir,child,"현재 상태 확인 "+turn);
+   answer(dir,readBus(dir).messages.at(-1)!,"현재 확인 결과 "+turn);
+   assert.equal(readBus(dir).messages.find(m=>m.id===root.id)!.work,"done");
+  }
+ }finally{cleanup();}
+});
+
+test("a blocked child returns an explicit router notice rather than an invented agent answer",()=>{
+ const {dir,session,cleanup}=fixture();try{
+  const root=enqueueOwnerMessage(dir,session.id,"Cue","동료와 확인",randomUUID());
+  answer(dir,root,"[TO: Instinct]\n추가 확인\n[END]");
+  const child=readBus(dir).messages.at(-1)!;
+  answer(dir,child,"[TO: MissingAgent]\n확인\n[END]");
+  const notice=readBus(dir).messages.at(-1)!;
+  assert.equal(notice.from,"autoss");assert.equal(notice.to,"Cue");assert.equal(notice.type,"BLOCKED");
+  assert.equal(notice.control?.sourceMessageId,child.id);assert.equal(notice.receipt,undefined);
+  assert.match(busWireMessage(notice,session),/Hub의 전달 오류 알림/);
+  answer(dir,notice,"동료 전달이 막혀 필요한 확인 사항을 정리했습니다.");
+  assert.equal(readBus(dir).messages.find(m=>m.id===root.id)!.answer,"동료 전달이 막혀 필요한 확인 사항을 정리했습니다.");
+ }finally{cleanup();}
+});
+
+test("all parallel peer replies must be processed before the parent task is completed",()=>{
+ const {dir,session,cleanup}=fixture();try{
+  const root=enqueueOwnerMessage(dir,session.id,"Cue","두 동료와 확인",randomUUID());
+  answer(dir,root,"[TO: Instinct]\n첫 확인\n[END]\n[TO: Poke]\n두 번째 확인\n[END]");
+  const children=readBus(dir).messages.filter(m=>m.parentTaskId===root.id);
+  for(const child of children)answer(dir,child,child.to+"의 실제 답");
+  const returns=readBus(dir).messages.filter(m=>m.taskId===root.id&&m.id!==root.id);
+  answer(dir,returns[0],"첫 답변만 확인했습니다.");
+  assert.equal(readBus(dir).messages.find(m=>m.id===root.id)!.work,"waiting");
+  assert.equal(readBus(dir).messages.find(m=>m.id===root.id)!.answer,undefined);
+  answer(dir,returns[1],"두 동료의 답을 확인했습니다.");
+  assert.equal(readBus(dir).messages.find(m=>m.id===root.id)!.work,"done");
+ }finally{cleanup();}
 });

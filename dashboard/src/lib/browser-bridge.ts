@@ -17,7 +17,7 @@ export type BrowserReceipt={role:BrowserRole;direction:"received";body:string;me
 type BrowserOutgoing = { body: string; messageId: string; url: string; at: string };
 export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;driver?:"ego"|"extension";state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:BrowserOutgoing;providerPending?:BrowserOutgoing;reply?:BrowserReceipt};
 type Bindings=Partial<Record<BrowserRole,{url:string;recipient:string}>>;
-type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;transport?:"ego"|"extension";egoSpaceId?:number;egoSpaceName?:string;pokeReplies?:boolean;bindings:Bindings;priorEgoBindings?:Bindings};
+type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;manualUntil?:number;transport?:"ego"|"extension";egoSpaceId?:number;egoSpaceName?:string;pokeReplies?:boolean;bindings:Bindings;priorEgoBindings?:Bindings};
 type Ready={ready:boolean;detail:string;url:string;at:number};
 type PokeProbe={id:string;at:number;collect:boolean;existingOnly?:true};
 type Client={socket:WebSocket;extensionId:string;hash:string;roles:Partial<Record<BrowserRole,Ready>>;seen:number;pokeReadyAt?:number;pokeProbe?:PokeProbe;nextPokeAt?:number;nextIdlePokeAt?:number};
@@ -29,6 +29,12 @@ const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 const norm=(value:string)=>value.replace(/\s+/g," ").trim();
 function read<T>(dir:string,file:string,fallback:T):T {try{return JSON.parse(readFileSync(join(dir,file),"utf8"));}catch(error){if((error as NodeJS.ErrnoException).code==="ENOENT")return fallback;throw error;}}
 export const browserConfig=(dir:string)=>read<Config>(dir,"browser-bridge.json",{bindings:{}});
+export const browserAutomationHeld=(dir:string,now=Date.now())=>(browserConfig(dir).manualUntil||0)>now;
+export function holdBrowserAutomation(dir:string,hold:boolean){
+ const config=browserConfig(dir);
+ if(hold)config.manualUntil=Date.now()+120000;else delete config.manualUntil;
+ writeTeamJson(dir,"browser-bridge.json",config);
+}
 export const browserJobs=(dir:string)=>read<BrowserJob[]>(dir,"browser-jobs.json",[]);
 export function browserTarget(role:BrowserRole,value:unknown) {
  if(typeof value!=="string")return false;
@@ -123,9 +129,11 @@ function editableJob(dir:string,id:unknown,edit:(job:BrowserJob)=>void) {
  if(!uuid(id))throw Error("브라우저 요청 번호가 필요합니다.");const jobs=browserJobs(dir),job=jobs.find(j=>j.id===id);if(!job)throw Error("브라우저 요청을 찾지 못했습니다.");edit(job);writeTeamJson(dir,"browser-jobs.json",jobs);return job;
 }
 export function browserMaySend(dir:string,job:BrowserJob) {
- const config=browserConfig(dir),run=readRuns(dir).find(r=>r.id===job.origin.runId);
+ const config=browserConfig(dir);
+ if((config.manualUntil||0)>Date.now())return false;
  if(job.origin.runId.startsWith("bus:"))return !config.paused && (job.driver||"extension")===(config.transport||"extension") &&
    config.bindings[job.role]?.url===job.target && busMaySend(dir,job.origin.runId,job.id,{role:job.role,body:job.body});
+ const run=readRuns(dir).find(r=>r.id===job.origin.runId);
  if(config.paused||(job.driver||"extension")!==(config.transport||"extension")||config.bindings[job.role]?.url!==job.target||!run||run.paused)return false;
  const step=activeSteps(run).find(s=>s.id===job.origin.stepId);
  if(!step)return false;
@@ -140,6 +148,14 @@ export function claimBrowserJob(dir:string,id:string){return editableJob(dir,id,
 export const egoDraftMismatch = "입력한 원문을 대조하지 못했습니다. 자동 전송하지 않습니다.";
 export const browserPhaseMismatch = "실제 전송 근거 또는 현재 전송 단계를 확인하세요. 자동 재전송하지 않습니다.";
 export const egoExistingDraft = "기존 초안이 있어 전송을 보류했습니다. 초안을 덮어쓰지 않습니다.";
+export function resumeUnsentBrowserDraft(dir:string,id:string){
+ return editableJob(dir,id,job=>{
+  if(job.outgoing||job.providerPending||job.reply)throw Error("실제 전송 근거가 있어 재전송하지 않습니다.");
+  if(job.state==="queued")return;
+  if(job.state!=="attention"||job.detail!==egoExistingDraft)throw Error("기존 초안 때문에 발송 전에 멈춘 요청만 이어갈 수 있습니다.");
+  job.state="queued";delete job.detail;
+ });
+}
 export const egoDraftCleared = "기존 초안이 비워져 발송 전 요청을 다시 준비합니다.";
 export function canRecheckEgoDotDraft(job: BrowserJob) {
   return job.driver === "ego" && job.role === "Dot" && job.state === "attention" &&
@@ -339,6 +355,7 @@ export function startBrowserBridge(dir:string) {
  const lastObserved=new Map<string,number>(),preferObservation=new Set<BrowserRole>();
  const runtime:Runtime={server,clients,port,timer:setInterval(()=>{
   if(!clients.size)return;
+  if(browserAutomationHeld(dir))return;
   const jobs=browserJobs(dir).filter(job=>job.driver!=="ego");
   const awaiting=new Set(jobs.filter(observingBrowserState).map(job=>job.id));
   for(const id of lastObserved.keys())if(!awaiting.has(id))lastObserved.delete(id);
