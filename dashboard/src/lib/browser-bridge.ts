@@ -1,5 +1,5 @@
 import {createHash,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
-import {readFileSync} from "node:fs";
+import {readLocalJson} from "./local-json";
 import {join} from "node:path";
 import {WebSocketServer,WebSocket} from "ws";
 import {writeTeamJson,readDotChatUrl,readInstinctUrl} from "./team-feed";
@@ -27,7 +27,7 @@ const roles:BrowserRole[]=["Dot","Instinct"];
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(v);
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 const norm=(value:string)=>value.replace(/\s+/g," ").trim();
-function read<T>(dir:string,file:string,fallback:T):T {try{return JSON.parse(readFileSync(join(dir,file),"utf8"));}catch(error){if((error as NodeJS.ErrnoException).code==="ENOENT")return fallback;throw error;}}
+function read<T>(dir:string,file:string,fallback:T):T {return readLocalJson(join(dir,file),fallback);}
 export const browserConfig=(dir:string)=>read<Config>(dir,"browser-bridge.json",{bindings:{}});
 export const browserAutomationHeld=(dir:string,now=Date.now())=>(browserConfig(dir).manualUntil||0)>now;
 export function holdBrowserAutomation(dir:string,hold:boolean){

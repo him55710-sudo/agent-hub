@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {completeScreenPng} from "./screen-image";
 import { promisify } from "node:util";
-import { readFileSync } from "node:fs";
+import { readLocalJson } from "./local-json";
 import { join } from "node:path";
 import { writeTeamJson } from "./team-feed";
 import type { ActiveRole } from "./operating-guide";
@@ -67,12 +67,7 @@ export type AndroidJob = {
   origin?: { runId: string; stepId?: string; title: string; from: "owner" | "Cue" | "team" };
 };
 function read<T>(dir: string, file: string, fallback: T): T {
-  try {
-    return JSON.parse(readFileSync(join(dir, file), "utf8"));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
-    throw e;
-  }
+  return readLocalJson(join(dir,file),fallback);
 }
 export function androidConfig(dir: string): AndroidConfig {
   return read(dir, "android-bridge.json", {
