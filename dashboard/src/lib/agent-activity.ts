@@ -397,6 +397,8 @@ export function activitySnapshot(dir: string) {
     jobs = androidJobs(dir),
     browser = browserJobs(dir),
     projects = projectChoices(readTeamFeed(dir).tasks,readFolders(dir));
+  const bus=readBus(dir),directSessions=new Map(bus.sessions.map(session=>[session.id,session]));
+  const activeDirect=bus.messages.filter(message=>directSessions.get(message.sessionId)?.active&&message.work!=="done");
   const agents = members.map((role) => {
     const rows = records.filter((row) => row.role === role),
       replies = rows.filter(
@@ -425,7 +427,11 @@ export function activitySnapshot(dir: string) {
             status: step.status==="done"?"waiting":step.status,
             detail: step.status==="done"?"독립 투표 제출 · 개표 대기":step.detail,
           })),
-      );
+      ).concat(activeDirect.filter(message=>message.to===role).map(message=>({
+        runId:"bus:"+message.sessionId,title:directSessions.get(message.sessionId)!.title,stepId:message.id,
+        status:message.work==="blocked"||message.delivery==="attention"?"attention":message.delivery==="queued"?"pending":
+          message.delivery==="dispatching"?"working":"waiting",detail:message.issue||"프로젝트 동료와 직접 협업 중",
+      })));
     return {
       role,
       requests: new Set(
@@ -441,7 +447,8 @@ export function activitySnapshot(dir: string) {
       ).size,
       completedTasks: runs
         .flatMap((run) => run.stages)
-        .filter((s) => s.role === role && s.status === "done").length,
+        .filter((s) => s.role === role && s.status === "done").length+
+          bus.messages.filter(message=>message.to===role&&message.id===message.taskId&&message.work==="done"&&message.receipt).length,
       lastReplyAt: latest,
       idleMinutes: latest
         ? Math.floor((Date.now() - Date.parse(latest)) / 60000)
@@ -452,6 +459,10 @@ export function activitySnapshot(dir: string) {
   const active = runs.flatMap(run => activeSteps(run).map(step => ({run, step})));
   const knownAndroidJobs = new Set(jobs.map(job => job.id));
   const running = [
+    ...activeDirect.filter(message=>message.attemptAt&&!["queued","received","attention"].includes(message.delivery)).map(message=>({
+      role:message.to,runId:"bus:"+message.sessionId,requestId:message.id,state:message.delivery,
+      channel:"에이전트 직접 협업",body:message.body,at:message.attemptAt!,
+    })),
     ...jobs
       .filter((j) =>
         ["sending", "prepared", "submitted", "uncertain"].includes(j.state),
@@ -515,6 +526,7 @@ export function activitySnapshot(dir: string) {
     review: operationsReview(dir, records, runs),
     running,
     projects: projects.map(({id,title})=>({id,title})),
+    directSessions:bus.sessions.map(({id,title,projectId})=>({id,title,projectId})),
     records: records.map(row=>({...row,project:row.directSessionId?row.project:runs.find(run=>run.id===row.runId)?.project ||
       inferProject(row.title+"\n"+row.body.slice(0,4000),projects)}))
       .sort((a,b)=>b.at.localeCompare(a.at)),

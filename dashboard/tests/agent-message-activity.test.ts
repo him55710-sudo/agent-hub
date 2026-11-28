@@ -46,6 +46,9 @@ test("Poke API acceptance and its real Telegram receipt remain separate and shar
   assert.equal(collectActivity(dir).length,0);
   claimBusMessage(dir,message.id);markBusDelivery(dir,message.id,"accepted");
   const accepted=collectActivity(dir);assert.equal(accepted.length,1);assert.equal(accepted[0].direction,"outgoing");
+  const working=activitySnapshot(dir);
+  assert.equal(working.agents.find(agent=>agent.role==="Poke")!.assigned.length,1);
+  assert.equal(working.running.find(item=>item.requestId===message.id)!.state,"accepted");
   const raw=`AH-DONE ${message.id} Poke\nrequest_id: ${message.id}\nreal reply\nAH-END`,at=new Date().toISOString();
   writeTeamJson(dir,"messenger-replies-Poke.json",{enabled:true,replies:[{id:"actual-telegram-reply",body:raw,at,stamp:at}]});
   receiveBusReceipt(dir,message.id,{agent:"Poke",requestId:message.id,providerMessageId:"actual-telegram-reply",target:pokeTelegramWeb,transport:"api-telegram",at,raw});
@@ -53,5 +56,9 @@ test("Poke API acceptance and its real Telegram receipt remain separate and shar
   assert.ok(received.every(row=>row.project===session.projectId&&row.directSessionId===session.id));
   assert.equal(received.find(row=>row.direction==="incoming")!.body,raw);
   assert.equal(collectActivity(dir).length,2);
+  const finished=activitySnapshot(dir);
+  assert.equal(finished.agents.find(agent=>agent.role==="Poke")!.assigned.length,0);
+  assert.equal(finished.agents.find(agent=>agent.role==="Poke")!.completedTasks,1);
+  assert.equal(finished.running.length,0);
  }finally{assert.ok(dir.startsWith(join(tmpdir(),"autoss-bus-poke-activity-")));rmSync(dir,{recursive:true,force:true});}
 });

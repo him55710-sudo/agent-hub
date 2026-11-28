@@ -17,6 +17,7 @@ import { syncAndroidNotes } from "./android-notion";
 import { checkCodex } from "./local-codex";
 import { advanceCouncil, advanceTransportHeldContest, applySharedNotionProof, ballotFormatRecoveryTarget, continuityArtifact, extendMeeting, isBallot, openMeeting, openScopedFinal, recoverContestRound, reopenMeeting, proposePlanAmendment, proposeRevisionWorkflow, reconcileBallotFormat, resumeContestCouncil, scopedFinalSource, selectPrivatePokeBallot, members, roundSteps, sharedProofWaiting, sharesNotionEvidence, startContestProduction, transportHeldContestRound, transportHeldRound, type Council, type Meeting } from "./kirio";
 import { randomUUID } from "node:crypto";
+import {performance} from "node:perf_hooks";
 import { join } from "node:path";
 import { readLocalJson } from "./local-json";
 
@@ -603,6 +604,9 @@ const runtime = globalThis as typeof globalThis & {
     startedAt: number;
     lastSuccessfulTick?: number;
     failedTicks: number;
+    lastTickMs?:number;
+    maxTickMs?:number;
+    lastTickPhases?:Record<string,number>;
   };
 };
 export function projectEngineHealth(now = Date.now()) {
@@ -615,6 +619,9 @@ export function projectEngineHealth(now = Date.now()) {
     lastSuccessfulTick: tick ? new Date(tick).toISOString() : null,
     failedTicks: engine.failedTicks,
     busyJobs: engine.busy.size,
+    lastTickMs:engine.lastTickMs,
+    maxTickMs:engine.maxTickMs,
+    lastTickPhases:engine.lastTickPhases,
   };
 }
 function localStep(dir: string, run: ProjectRun, i: number) {
@@ -1035,7 +1042,10 @@ export function startProjectEngine(dir: string) {
     const config = androidDeviceConfig(dir, role), app = config.apps[role];
     return androidSyncEnabled(dir) && !!(config.serial && app?.input && app.send && app.response);
   }
+  let tickPhases:Record<string,number>={};
   function tick() {
+    tickPhases={};let phaseAt=performance.now();
+    const phase=(name:string)=>{const now=performance.now();tickPhases[name]=Math.round((now-phaseAt)*100)/100;phaseAt=now;};
     if(!checkingContests && Date.now()>=nextContestCheck) {
       checkingContests=true;
       nextContestCheck=Date.now()+60000;
@@ -1054,7 +1064,9 @@ export function startProjectEngine(dir: string) {
       if (!gatewayConfig(dir)) void syncHostedSnapshot(dir, report).catch(() => {});
       void Promise.allSettled([syncProjectServiceNotes(dir), syncAndroidNotes(dir), syncActivityNotes(dir)]);
     }
+    phase("maintenance");
     const runs = readRuns(dir);
+    phase("read-projects");
     const claimed = new Set<string>();
     const now = Date.now();
     const late = now >= nextHeldReceiptCheck ? reconcileHeldContestReceipts(dir, runs, now) : undefined;
@@ -1109,6 +1121,7 @@ export function startProjectEngine(dir: string) {
       (a.contest && b.contest ? contestDispatchRank(a.contest,a.council?.rounds.at(-1))-contestDispatchRank(b.contest,b.council?.rounds.at(-1)) ||
         contestRunPriority(a,now)-contestRunPriority(b,now) ||
         (a.contest.latestStart ?? Date.parse(a.contest.deadline||a.at))-(b.contest.latestStart ?? Date.parse(b.contest.deadline||b.at)) : 0));
+    phase("reconcile");
     for (const run of ordered) {
       if (run.paused || run.suspension || (contestDeadline(run.contest)<=now && !run.stages.some(s=>s.started&&["waiting","working"].includes(s.status)))) continue;
       if (run.council?.state === "complete" && run.council.sharedEvidenceAfter) {
@@ -1329,16 +1342,24 @@ export function startProjectEngine(dir: string) {
           .finally(() => busy.delete(s.id));
       }
     }
+    phase("schedule");
     checkHeldAndroid(ordered,now);
+    phase("held-replies");
   }
-  const engine = { startedAt: Date.now(), failedTicks: 0, busy, lastSuccessfulTick: undefined as number | undefined };
+  const engine = { startedAt: Date.now(), failedTicks: 0, busy, lastSuccessfulTick: undefined as number | undefined,
+    lastTickMs:0,maxTickMs:0,lastTickPhases:{} as Record<string,number> };
   function runTick() {
+    const start=performance.now();
     try {
       tick();
       engineState.lastSuccessfulTick = Date.now();
       engineState.failedTicks = 0;
     } catch {
       engineState.failedTicks++;
+    }finally{
+      engineState.lastTickMs=Math.round((performance.now()-start)*100)/100;
+      engineState.maxTickMs=Math.max(engineState.maxTickMs,engineState.lastTickMs);
+      engineState.lastTickPhases=tickPhases;
     }
   }
   const timer = setInterval(runTick, 1000);

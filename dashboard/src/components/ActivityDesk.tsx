@@ -18,6 +18,8 @@ const deliveryState: Record<string, string> = {
   attention: "발송 보류",
   reply: "같은 요청의 회신 확인",
   accepted: "API 접수 · 회신 대기",
+  dispatching:"전달 준비 중",
+  delivered:"실제 대화 전달 · 회신 대기",
 };
 const stamp = (at?: string) =>
   at
@@ -127,7 +129,7 @@ export default function ActivityDesk({
       (row) =>
         (role === "all" || row.role === role) &&
         (scope === "all" || row.scope === scope) &&
-        (context === "all" || row.runId === context) &&
+        (context === "all" || row.runId === context || "direct:"+row.directSessionId===context) &&
         (projectFilter==="all" || (projectFilter==="unassigned" ? !row.project : row.project===projectFilter)),
     ) || [];
   const candidates =
@@ -167,7 +169,7 @@ export default function ActivityDesk({
               </summary>
               <p>{item.body}</p>
               <small>연결 번호 {item.requestId}</small>
-              <a href={"#kirio/" + item.runId}>프로젝트로 이동</a>
+              <a href={item.runId.startsWith("bus:")?"#direct/"+item.runId.slice(4):"#kirio/"+item.runId}>프로젝트로 이동</a>
             </details>
           ))}
         </div>
@@ -480,6 +482,9 @@ export default function ActivityDesk({
                 {c.title.slice(0, 65)}
               </option>
             ))}
+            {data?.directSessions?.map(session=><option key={"direct:"+session.id} value={"direct:"+session.id}>
+              직접 협업 · {session.title.slice(0,65)}
+            </option>)}
           </select>
         </label>
         <span>{filtered.length}건 보관</span>
@@ -503,6 +508,7 @@ export default function ActivityDesk({
               {row.scope === "personal" ? "개인 1:1" : "프로젝트"}
               {row.reference ? " · 참고 자료" : ""}
             </small>
+            {row.directSessionId&&<a href={"#direct/"+row.directSessionId}>이 협업 대화 보기</a>}
             <details>
               <summary>
                 {displayBody(row)
