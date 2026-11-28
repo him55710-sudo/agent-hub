@@ -11,7 +11,7 @@ Windows x64에서 각자 로그인한 에이전트로 협업 프로젝트를 운
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\Install-AgentHub.ps1 -Portable
    ```
 
-3. **Agent Hub**를 실행합니다. 다른 탭에서 접근하려면 [이 PC의 작업실](http://127.0.0.1:39217/#kirio)을 엽니다. 연결 설정과 실제 대화는 각 서비스의 **1:1 대화 → 원본·연동**에서 확인합니다.
+3. **Agent Hub → 서비스 설정**에서 각 에이전트의 **설정**을 엽니다. 로그인과 연결을 마치면 **대화 열기**에서 확인용 요청을 보낼 수 있습니다. 최근 실제 회신 시각은 **내 에이전트 연결**에 표시됩니다. [이 PC의 서비스 설정](http://127.0.0.1:39217/#services)
 
 팀 Gmail이나 전용 회신 주소를 쓰는 경우 같은 설치 명령에 `-TeamEmail`, `-CueEmail`, `-InstinctEmail` 중 실제 쓰는 항목만 붙입니다. 로그인은 서비스에서 직접 합니다. 기존 설치를 갱신하려면 새 압축을 풀고 같은 명령을 다시 실행합니다. 사용자 데이터는 `%LOCALAPPDATA%\Agent Hub`에 저장됩니다.
 

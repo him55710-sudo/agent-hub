@@ -1,24 +1,34 @@
-.native-services .ops-card dl {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+.service-setup-head,
+.service-setup-actions,
+.service-setup-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
-.native-services .ops-card dl > div {
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #fafaf8;
+.service-setup-head { justify-content: space-between; margin-bottom: 8px; }
+.service-setup-head p { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.service-setup-list { margin: 0; padding: 0; list-style: none; }
+.service-setup-list .service-setup-row {
+  display: grid;
+  grid-template-columns: minmax(84px, .85fr) minmax(140px, 1.5fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
 }
-.native-services .ops-card dt {
-  color: var(--ink, #242425);
-  font-size: 15px;
-  margin-bottom: 8px;
-}
-.native-services .ops-card dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.native-services .ops-card dd p { color: var(--muted); font-size: 13px; }
+.service-setup-row > div { min-width: 0; }
+.service-setup-row b,
+.service-setup-row small { display: block; overflow-wrap: anywhere; }
+.service-setup-row small { font-variant-numeric: tabular-nums; }
+.service-setup-row [data-state="ready"] { color: #2c6240; }
+.service-setup-row [data-state="attention"],
+.service-setup-row [data-state="limited"] { color: #8c441e; }
+.service-setup-actions { justify-content: flex-end; }
+.service-setup-actions > a,
+.service-setup-actions > button,
+.service-setup-error > button { min-height: 36px; display: inline-flex; align-items: center; }
+.service-setup-error { padding: 8px 0; color: #8c441e; font-size: 14px; }
 .native-services button:disabled { opacity: .5; cursor: not-allowed; }
 .native-services pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .native-chat > header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
@@ -36,9 +46,13 @@
 .native-chat textarea { width:100%; min-height:95px; resize:vertical; border:1px solid var(--line); border-radius:12px; padding:14px; background:var(--paper,#fff); color:inherit; font:inherit; }
 .native-chat form > button { justify-self:end; }
 .native-chat button:disabled { opacity:.5; cursor:not-allowed; }
-@media (max-width: 1000px) {
-  .native-services .ops-card dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 650px) {
-  .native-services .ops-card dl { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 620px) {
+  .service-setup-list .service-setup-row {
+    grid-template-columns: minmax(72px, .7fr) minmax(0, 1fr);
+    gap: 4px 10px;
+  }
+  .service-setup-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .service-setup-actions > a,
+  .service-setup-actions > button,
+  .service-setup-error > button { min-height: 44px; }
 }
