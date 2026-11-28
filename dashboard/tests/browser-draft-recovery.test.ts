@@ -85,3 +85,19 @@ test("the real draft script verifies Instinct, preserves changed drafts and neve
   assert.equal(document.querySelector("[contenteditable]")!.textContent,scenario.clears?"":"old draft");
  }
 });
+
+test("a blank contenteditable placeholder LF reconciles without losing nonempty draft whitespace",async()=>{
+ const target="https://web.whatsapp.com/",dom=readFileSync("../browser-extension/dom.js","utf8");
+ for(const original of ["\n"," \noriginal draft\n "]){
+  const {document}=parseHTML('<div id="main"><span data-testid="conversation-info-header-chat-title">Instinct</span><div data-testid="conversation-compose-box-input" contenteditable="true" aria-label="Instinct에 메시지를 입력하세요"></div></div>');
+  const editor=document.querySelector('[contenteditable]')!;
+  Object.defineProperty(editor,'innerText',{get:()=>original});
+  const context={document,location:{href:target},argument:undefined as unknown};
+  const page={url:async()=>target,evaluate:async(fn:Function|string,arg:unknown)=>{context.argument=arg;return runInNewContext(typeof fn==='string'?fn:`(${fn.toString()})(argument)`,context);}};
+  const output:string[]=[];
+  await runInNewContext('(async()=>{'+egoScript({spaceId:7,action:'draft-read',role:'Instinct',manualControl:true,bindings:{Instinct:{url:target,recipient:'Instinct'}}},dom)+'})()',
+   {listTaskSpaces:async()=>[{id:7,ownership:'agent'}],taskSpace:async()=>({pages:async()=>[page]}),console:{log:(line:string)=>output.push(line)},process:{exitCode:0}});
+  const result=JSON.parse(output[0].replace('AH_EGO_JSON ',''));
+  assert.equal(result.draft,original==='\n'?'':original);
+ }
+});

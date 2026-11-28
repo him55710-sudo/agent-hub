@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve,sep} from 'node:path';import {randomUUID} from 'node:crypto';import {runInNewContext} from 'node:vm';import {parseHTML} from 'linkedom';
-import {bindEgoBrowser,queueBrowserJob,browserJobs,browserMaySend,configureBrowser,egoDraftMismatch} from '../src/lib/browser-bridge';import {advanceEgoJob,selectEgoJob} from '../src/lib/ego-bridge';import {egoScript} from '../src/lib/ego-script';import {writeTeamJson} from '../src/lib/team-feed';import {browserProjectStep} from '../src/lib/project-browser';import type {ProjectRun} from '../src/lib/project-plan';
+import {bindEgoBrowser,queueBrowserJob,browserJobs,browserMaySend,configureBrowser,egoDraftMismatch} from '../src/lib/browser-bridge';import {advanceEgoJob,selectEgoJob,EgoInvocationHeld} from '../src/lib/ego-bridge';import {egoScript} from '../src/lib/ego-script';import {writeTeamJson} from '../src/lib/team-feed';import {browserProjectStep} from '../src/lib/project-browser';import type {ProjectRun} from '../src/lib/project-plan';
 import {waitingPokeReceiptSteps} from '../src/lib/project-messenger';
 import {browserReceive,egoExistingDraft,egoDraftCleared} from '../src/lib/browser-bridge';
 import {openMeeting,recoverContestRound,transportTimeout} from '../src/lib/kirio';
@@ -96,6 +96,34 @@ test('a stale unconfirmed send cannot starve a current project or get sent a sec
  } finally {clean(dir);}
 });
 const url='https://chatgpt.com/dots/test~actual';
+
+test('a live direct peer request precedes queued background work but not a prepared composer',()=>{
+ const {dir,job}=fixture();try{
+  const direct={...job,id:'direct-peer',origin:{...job.origin,runId:'bus:active-test'}};
+  const prepared={...job,id:'prepared',state:'prepared' as const};
+  const ids=new Set([job.id,direct.id]),priority=new Set([job.id]);
+  assert.equal(selectEgoJob([job,direct],'Dot',ids,()=>true,new Map(),true,priority,true),direct);
+  assert.equal(selectEgoJob([prepared,job,direct],'Dot',ids,()=>true,new Map(),true,priority,true),prepared);
+  assert.equal(selectEgoJob([job,direct],'Dot',ids,j=>j.id!==direct.id,new Map(),true,priority,true),job);
+ }finally{clean(dir);}
+});
+
+test('a manual hold before SDK invocation retains prepared state; a real send still occurs once after release',async()=>{
+ const {dir,id,job}=fixture();try{
+  await advanceEgoJob(dir,id,async()=>({draftMatches:true}));
+  await advanceEgoJob(dir,id,async()=>{throw new EgoInvocationHeld();});
+  assert.equal(browserJobs(dir)[0].state,'prepared');
+  assert.equal(browserJobs(dir)[0].outgoing,undefined);
+  let sends=0;
+  await advanceEgoJob(dir,id,async(_dir,input)=>{
+   assert.equal(input.action,'send');sends++;
+   return {outgoing:{body:job.body,messageId:'actual-once',url}};
+  });
+  assert.equal(sends,1);assert.equal(browserJobs(dir)[0].state,'sent');
+  await advanceEgoJob(dir,id,async(_dir,input)=>{assert.equal(input.action,'observe');return {};});
+  assert.equal(sends,1);
+ }finally{clean(dir);}
+});
 
 test('ego alternates pending sends with observations of the least recently checked current job',()=>{
  const {dir,job}=fixture();

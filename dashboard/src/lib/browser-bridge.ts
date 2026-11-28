@@ -148,6 +148,12 @@ export function claimBrowserJob(dir:string,id:string){return editableJob(dir,id,
 export const egoDraftMismatch = "입력한 원문을 대조하지 못했습니다. 자동 전송하지 않습니다.";
 export const browserPhaseMismatch = "실제 전송 근거 또는 현재 전송 단계를 확인하세요. 자동 재전송하지 않습니다.";
 export const egoExistingDraft = "기존 초안이 있어 전송을 보류했습니다. 초안을 덮어쓰지 않습니다.";
+export function deferUninvokedBrowserSend(dir:string,id:string){
+ return editableJob(dir,id,job=>{
+  if(job.state!=="sending"||job.outgoing||job.providerPending||job.reply)throw Error("이미 호출한 전송은 준비 상태로 되돌리지 않습니다.");
+  job.state="prepared";delete job.detail;
+ });
+}
 export function resumeUnsentBrowserDraft(dir:string,id:string){
  return editableJob(dir,id,job=>{
   if(job.outgoing||job.providerPending||job.reply)throw Error("실제 전송 근거가 있어 재전송하지 않습니다.");

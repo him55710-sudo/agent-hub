@@ -128,7 +128,10 @@ try {
    const editor='#main [data-testid="conversation-compose-box-input"][contenteditable="true"][aria-label="Instinct에 메시지를 입력하세요"]';
    const readDraft=()=>p.evaluate(({url,instinctContact})=>{
      const snapshot=globalThis.AgentHubBrowserDOM.inspect(document,location.href.split('#')[0],'Instinct',url,instinctContact);
-     return typeof snapshot.editor.innerText==='string'?snapshot.editor.innerText:snapshot.editor.textContent||'';
+     const raw=typeof snapshot.editor.innerText==='string'?snapshot.editor.innerText:snapshot.editor.textContent||'';
+     // Chromium can render an empty contenteditable's placeholder BR as one LF.
+     // Preserve every character of nonempty drafts, including leading/trailing whitespace.
+     return raw==='\\n'&&snapshot.draft===''?'':raw;
    },{url:input.bindings.Instinct.url,instinctContact});
    let draft=await readDraft();
    if(input.action==='draft-park'){

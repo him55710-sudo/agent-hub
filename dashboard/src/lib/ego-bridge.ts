@@ -16,6 +16,8 @@ import {pendingPokeBallot,roundSteps,transportHeldContestRound} from './kirio';
 import {contestDeadline} from './contest-desk';
 import {busMaySend,pendingBusReplies} from './agent-message-bus';
 import {browserAutomationHeld} from './browser-bridge';
+import {deferUninvokedBrowserSend} from './browser-bridge';
+export class EgoInvocationHeld extends Error {constructor(){super('브라우저 수동 조작 중 · 자동 제어를 잠시 보류합니다.');}}
 const execute=promisify(execFile),roles:BrowserRole[]=['Dot','Instinct'];
 export type EgoState={lastSeen?:string;roles:Partial<Record<BrowserRole,{ready:boolean;detail:string;url?:string;checkedAt?:string}>>};
 export const egoExecutable=()=>join(process.env.USERPROFILE||'','.local','share','ego','active_version_dir','ego-browser.exe');
@@ -23,7 +25,7 @@ export function egoState(dir:string):EgoState{try{return JSON.parse(readFileSync
 type OutgoingProof={body:string;messageId:string;url:string};
 type EgoResult={error?:string;url?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:OutgoingProof;pending?:OutgoingProof;receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
 export async function invokeEgo(dir:string,input:EgoInput):Promise<EgoResult>{
- if(browserAutomationHeld(dir)&&!input.manualControl)throw Error('브라우저 수동 조작 중 · 자동 제어를 잠시 보류합니다.');
+ if(browserAutomationHeld(dir)&&!input.manualControl)throw new EgoInvocationHeld();
  const exe=egoExecutable();if(!existsSync(exe))throw Error('ego(lite)의 초기 설정과 Codex 연결을 먼저 완료하세요.');
  const folder=join(dir,'ego-runtime');mkdirSync(folder,{recursive:true});const stem=join(folder,randomUUID());
  const file=stem+'.mjs', resultFile=stem+'.json';
@@ -89,7 +91,12 @@ export async function advanceEgoJob(dir:string,id:string,invoke:typeof invokeEgo
   if(result.receipt&&(result.outgoing||current.outgoing||result.pending||current.providerPending))browserReceive(dir,id,result.receipt);
   else if(result.receipt&&current.role==='Dot'&&!send)browserReceiveEgoDotCompletion(dir,current,result.receipt);
   return true;
- }catch(error){const now=browserJobs(dir).find(row=>row.id===id)!;browserPhase(dir,id,['sending','sent','uncertain'].includes(now.state)?'uncertain':'attention',undefined,(error as Error).message);throw error;}
+ }catch(error){const now=browserJobs(dir).find(row=>row.id===id)!;
+  if(error instanceof EgoInvocationHeld){
+   if(current.state==='prepared'&&now.state==='sending')deferUninvokedBrowserSend(dir,id);
+   return false;
+  }
+  browserPhase(dir,id,['sending','sent','uncertain'].includes(now.state)?'uncertain':'attention',undefined,(error as Error).message);throw error;}
 }
 const awaitingEgoReply=(job:BrowserJob)=>['sending','sent','uncertain'].includes(job.state);
 export function selectEgoJob(jobs:BrowserJob[],role:BrowserRole,currentJobIds:Set<string>,canSend:(job:BrowserJob)=>boolean,
@@ -99,6 +106,8 @@ export function selectEgoJob(jobs:BrowserJob[],role:BrowserRole,currentJobIds:Se
  const current=candidates.filter(job=>currentJobIds.has(job.id));
  const draft=candidates.find(job=>['prepared','claimed'].includes(job.state)&&canSend(job));
  if(draft)return draft;
+ const direct=current.find(job=>job.origin.runId.startsWith('bus:')&&job.state==='queued'&&canSend(job));
+ if(direct)return direct;
  const priority=current.find(job=>job.state==='queued'&&priorityJobIds.has(job.id)&&canSend(job));
  if(priority)return priority;
  const recheck=current.find(job=>canRecheckEgoDotDraft(job)&&canSend(job));
@@ -177,6 +186,7 @@ export function startEgoBridge(dir:string){
     if(!active.length)return;
    }
    for(const role of roles){
+    if(browserAutomationHeld(dir))break;
     const job=selectEgoJob(active,role,currentJobIds,
       job=>canRecheckEgoDotDraft(job)?browserMayRecheckEgoDraft(dir,job):browserMaySend(dir,job),
       lastObserved,checkAfterSend.has(role),priorityJobIds,(nextBackground.get(role)??0)<=Date.now());
