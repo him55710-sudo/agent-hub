@@ -591,6 +591,8 @@ export type AndroidReplyInspection = {
   pagesJoined: number;
   pagesWithoutOverlap: number;
   ambiguousOverlap: number;
+  olderSwipes: number;
+  newerSwipes: number;
 };
 export async function readAndroidReply(dir: string, id: string, interactivePoll = false, honorProjectPause = false, readAllowed?: () => boolean, inspection?: AndroidReplyInspection) {
   const jobs = androidJobs(dir),
@@ -604,14 +606,17 @@ export async function readAndroidReply(dir: string, id: string, interactivePoll 
   if (!app.response) throw Error("실제 답변 요소를 먼저 지정하세요.");
   const nodes = await waitAndroidChat(() => guardedReplyHierarchy(dir, mayRead), app);
   const wires=jobs.map(item=>item.wireText);
-  if (inspection) inspectCueView(nodes,wires,job,inspection);
+  if (inspection) inspectAndroidReplyView(nodes,app,wires,job,inspection);
   const visible=extractAndroidReply(nodes,app,job,wires);
   const tail = hasPagedAndroidReply(nodes,app,job,wires);
   let reply=visible || (job.origin && (!isContextPart(job.body) || contextCompletionId(job)) && tail ? await readPagedAndroidPacket(dir,app,job,nodes,wires,mayRead,inspection) : undefined);
   const fast=interactivePoll || /개인 1:1 대화|Telegram 6인 팀 대화/.test(job.body);
+  const now=Date.now(), age=now-Date.parse(job.at);
+  // An old contest still uses the short search. Only its search frequency is reduced.
+  const historyInterval=fast && (!interactivePoll || age<5*60_000) ? 20_000 : 120_000;
   if (!reply && mayRead() && job.origin && ["ai.manus.agents","com.pickle.client","com.vooy.mobile"].includes(app.package) &&
-      Date.now()-Date.parse(job.at)>(fast?5000:60000) && (recentSearch.get(job.id)||0)<Date.now()) {
-    recentSearch.set(job.id,Date.now()+(fast?20000:120000));
+      age>(fast?5000:60000) && (inspection || (recentSearch.get(job.id)||0)<now)) {
+    recentSearch.set(job.id,now+historyInterval);
     reply=await findRecentAndroidReply(dir,app,job,nodes,wires,mayRead,fast,inspection);
   }
   if (reply) {
@@ -655,11 +660,16 @@ export function conversationScrollX(nodes:AndroidNode[],view:AndroidNode){
     .filter((b):b is number[]=>!!b&&b[2]>b[0]&&b[3]>box[1]&&b[1]<box[3]).sort((a,b)=>(b[2]-b[0])-(a[2]-a[0]));
   const message=messages[0];return Math.round(message?Math.max(box[0]+10,Math.min(box[2]-10,(message[0]+message[2])/2)):(box[0]+box[2])/2);
 }
+export function replyScrollX(nodes: AndroidNode[], view: AndroidNode, app: Pick<AndroidApp, "package">, bounds: number[]) {
+  const useMessageColumn = app.package === "com.pickle.client" || (app.package === "com.vooy.mobile" && view.description === "대화 내용");
+  return (useMessageColumn ? conversationScrollX(nodes, view) : undefined) ?? Math.round((bounds[0] + bounds[2]) / 2);
+}
 
 // A service can append its scheduled report below the reply to our project.
 // Look only in the already-bound chat and accept the same authenticated packet as the live reader.
 async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,initial:AndroidNode[],wires:string[],mayRead:()=>boolean,fast=false,inspection?:AndroidReplyInspection) {
-  const deadline=fast?Date.now()+15000:Infinity;
+  const oldVooyRequest = fast && app.package === "com.vooy.mobile" && Date.now() - Date.parse(job.at) > 60000;
+  const deadline=fast?Date.now()+(oldVooyRequest ? 24000 : 15000):Infinity;
   let nodes=initial, moved=0;
   const bounds=(n:AndroidNode)=>n.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
   const signature=()=>nodes.filter(n=>n.packageName===app.package && !n.editable).map(n=>n.text||n.description).filter(Boolean).join("\n");
@@ -672,11 +682,12 @@ async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,i
     if(!area || !field)return false;
     const bottom=Math.min(area[3],field[1])-40, top=Math.max(area[1]+135,bottom-(seekLatest?950:440));
     if(bottom-top<90)return false;
-    const x=app.package==="com.pickle.client"?conversationScrollX(own,view)!:Math.round((area[0]+area[2])/2), before=signature();
+    const x=replyScrollX(own,view,app,area), before=signature();
     if(await currentAndroidPackage(dir)!==app.package || !mayRead())return false;
     await adb(dir,["shell","input","swipe",String(x),String(newer?bottom:top),String(x),String(newer?top:bottom),seekLatest?"90":"360"]);
+    if (inspection) inspection[newer ? "newerSwipes" : "olderSwipes"]++;
     nodes=verifyAndroidChat(await guardedReplyHierarchy(dir,mayRead),app);
-    if (inspection) inspectCueView(nodes,wires,job,inspection);
+    if (inspection) inspectAndroidReplyView(nodes,app,wires,job,inspection);
     return before!==signature();
   };
   const current=async()=>{
@@ -689,7 +700,7 @@ async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,i
     // Android may expose identical text throughout a many-screen outgoing bubble.
     // Two physically distinct flings can be needed before any new text appears.
     let unchanged=0;
-    for(let page=0;page<(fast?2:7)&&Date.now()<deadline&&mayRead();page++) {
+    for(let page=0;page<(oldVooyRequest?1:fast?2:7)&&Date.now()<deadline&&mayRead();page++) {
       const found=await current();
       if(found)return found;
       unchanged=await scroll(true,true)?0:unchanged+1;
@@ -703,7 +714,10 @@ async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,i
     }
     return await current();
   } finally {
-    for(let i=0;i<Math.min(moved+2,fast?2:9)&&mayRead();i++)if(!await scroll(true,true) && i>=2)break;
+    // A navigation change during restoration cannot invalidate an observed receipt.
+    try {
+      for(let i=0;i<Math.min(moved+2,fast?2:9)&&mayRead();i++)if(!await scroll(true,true) && i>=2)break;
+    } catch { /* Restoring the viewport is best effort. */ }
   }
 }
 export function observeAndroidReplies(dir: string, role: ActiveRole, nodes: AndroidNode[], observed?: AndroidTarget) {
@@ -999,11 +1013,13 @@ export function mergeCueReplyPages(older: string[], newer: string[]) {
       second.indexOf(line) === second.lastIndexOf(line))) return merged;
 }
 
-function inspectCueView(nodes: AndroidNode[], wires: string[], job: AndroidJob, inspection: AndroidReplyInspection) {
-  const groups = cuePacketGroups(nodes,wires);
+function inspectAndroidReplyView(nodes: AndroidNode[], app: AndroidApp, wires: string[], job: AndroidJob, inspection: AndroidReplyInspection) {
+  const cue = app.package === "ai.manus.agents";
+  const groups = cue ? cuePacketGroups(nodes,wires) : [vooyReplyBlocks(nodes)];
+  const root = cue ? cuePacketRoot(job) : contextCompletionId(job) || job.origin?.stepId || job.id;
   const lines = groups.flatMap(group => group.join("\n").split(/\r?\n/));
   inspection.viewsRead++;
-  inspection.headerFound ||= lines.includes(`AH-DONE ${cuePacketRoot(job)} Cue`);
+  inspection.headerFound ||= lines.includes(`AH-DONE ${root} ${job.role}`);
   inspection.nonceFound ||= lines.some(line => cueNonceLine(line) === "request_id: " + (contextCompletionId(job)||job.id));
   inspection.endFound ||= groups.some(cueEndVisible);
 }
@@ -1028,10 +1044,11 @@ async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: Android
     const box=views[0].bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
     if(!box)return false;
     const input=element(own,app.input), inputTop=Number(input.bounds.match(/^\[\d+,(\d+)\]/)?.[1]);
-    const bottom=Math.min(box[3],inputTop)-40, top=Math.max(box[1]+160,bottom-280), x=pickle?conversationScrollX(own,views[0])!:Math.round((box[0]+box[2])/2);
+    const bottom=Math.min(box[3],inputTop)-40, top=Math.max(box[1]+160,bottom-280), x=replyScrollX(own,views[0],app,box);
     if(!Number.isFinite(bottom)||bottom-top<80)return false;
     if(await currentAndroidPackage(dir)!==app.package || !mayRead())return false;
     await adb(dir,["shell","input","swipe",String(x),String(down?bottom:top),String(x),String(down?top:bottom),"450"]);
+    if (inspection) inspection[down ? "newerSwipes" : "olderSwipes"]++;
     nodes=await waitAndroidChat(()=>guardedReplyHierarchy(dir,mayRead),app);
     return true;
   };
@@ -1043,7 +1060,7 @@ async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: Android
       if(!await swipe(forward))break;
       moved++;
       const pages=groupsFor(nodes);
-      if (inspection) inspectCueView(nodes,wires,job,inspection);
+      if (inspection) inspectAndroidReplyView(nodes,app,wires,job,inspection);
       const merge=cue?mergeCueReplyPages:mergePickleReplyPages;
       const matches=pages.map(page=>forward ? merge(blocks,fromHeader(page)) : merge(page,blocks)).filter((m):m is string[]=>!!m);
       if(matches.length!==1){

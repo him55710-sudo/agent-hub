@@ -8,7 +8,7 @@ import { androidEnvironment } from "../src/lib/android-runtime";
 import { androidInputArtifact } from "../src/lib/android-input";
 import { cueReplyGroups, cuePacketGroups, cuePagedPacket, mergeCueReplyPages, pickleReplyGroups, pickleReplyBlocks, picklePagedPacket, vooyReplyBlocks, mergeAndroidReplyPages, vooyPacket } from "../src/lib/android-bridge";
 import { waitAndroidChat } from "../src/lib/android-bridge";
-import {conversationScrollX,hasPagedAndroidReply,mergePickleReplyPages} from "../src/lib/android-bridge";
+import {conversationScrollX,hasPagedAndroidReply,mergePickleReplyPages,replyScrollX} from "../src/lib/android-bridge";
 import {contextAcknowledged} from "../src/lib/android-bridge";
 
 test("an unrelated completed Cue bubble does not hold the device for paged history scanning",()=>{
@@ -107,6 +107,21 @@ test("Pickle receipt preserves the whole message without including adjacent mess
   assert.equal(picklePagedPacket(receipt,splitRequest),receipt.join("\n"));
 });
 
+test("Vooy reply scrolling uses the bound message column on a wide desktop viewport", () => {
+  const p = "com.vooy.mobile";
+  const nodes = androidNodes(`<node package="${p}" class="android.widget.FrameLayout">
+    <node package="${p}" class="android.widget.TextView" text="Unrelated screen chrome" bounds="[0,48][1600,110]"/>
+    <node package="${p}" class="android.widget.ScrollView" content-desc="대화 내용" scrollable="true" bounds="[0,48][1600,900]">
+      <node package="${p}" class="android.widget.Button" content-desc="Scheduled reminder" bounds="[24,601][658,658]">
+        <node package="${p}" class="android.widget.TextView" text="Scheduled reminder" bounds="[42,613][640,646]"/>
+      </node>
+    </node>
+  </node>`);
+  const view = nodes.find(node => node.description === "대화 내용")!;
+  assert.equal(replyScrollX(nodes, view, {package:p}, [0,48,1600,900]), 341);
+  assert.equal(replyScrollX(nodes, {...view,description:"Other area"}, {package:p}, [0,48,1600,900]), 800);
+  assert.equal(replyScrollX(nodes, view, {package:"ai.manus.agents"}, [0,48,1600,900]), 800);
+});
 test("a paged Cue reply requires an overlapping message, its header, nonce and exact end",()=>{
  const group=(chunks:string[])=>androidNodes('<node package="ai.manus.agents" class="android.widget.ScrollView"><node package="ai.manus.agents" class="android.view.View">'+chunks.map(t=>'<node package="ai.manus.agents" class="android.view.View" text="'+t.replaceAll("\n","&#10;")+'"/>').join("")+"</node></node>");
  const job={id:"abc-123"} as AndroidJob;
