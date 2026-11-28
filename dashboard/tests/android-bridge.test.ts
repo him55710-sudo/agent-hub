@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { androidNodes, androidWireText, sendAndroidMessage, connectAndroid, androidLock, readAndroidReply, verifyAndroidChat, extractAndroidReply, selectAndroidElement, focusedAndroidPackage, observeAndroidReplies, androidJobs, androidMessageVisible, androidBusy, androidDeviceConfig, useSharedAndroidDevice, verifyJobDevice, type AndroidJob } from "../src/lib/android-bridge";
 import { androidEnvironment } from "../src/lib/android-runtime";
 import { androidInputArtifact } from "../src/lib/android-input";
-import { cueReplyGroups, cuePacketGroups, cuePagedPacket, pickleReplyGroups, pickleReplyBlocks, picklePagedPacket, vooyReplyBlocks, mergeAndroidReplyPages, vooyPacket } from "../src/lib/android-bridge";
+import { cueReplyGroups, cuePacketGroups, cuePagedPacket, mergeCueReplyPages, pickleReplyGroups, pickleReplyBlocks, picklePagedPacket, vooyReplyBlocks, mergeAndroidReplyPages, vooyPacket } from "../src/lib/android-bridge";
 import { waitAndroidChat } from "../src/lib/android-bridge";
 import {conversationScrollX,hasPagedAndroidReply,mergePickleReplyPages} from "../src/lib/android-bridge";
 import {contextAcknowledged} from "../src/lib/android-bridge";
@@ -140,6 +140,20 @@ test("Cue can put the review and its end marker in adjacent reply bubbles across
     [[header],["사용자가 입력한 말"],[tail]]);
   assert.deepEqual(cuePacketGroups(view(row(header,0),row("known quoted outgoing",120),row(tail,240)),["known quoted outgoing"]),
     [[header],[tail]]);
+});
+test("Cue joins a unique unchanged line when a scroll changes its accessibility node boundaries", () => {
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const job = {id,role:"Cue",body:"검토"} as AndroidJob;
+  const header = `AH-DONE ${id} Cue\n[request_id: ${id}]`;
+  const shared = "VERIFIED: 동일 문장을 두 화면에서 다시 확인했으며 날짜와 데이터 항목과 요청 범위를 대조해 검토 대상과 공모전에서 사용할 수 있는 근거를 별도로 기록했습니다.";
+  const before = [header, "첫 번째 검토 결과\n" + shared];
+  const after = [shared, "마지막 확인 항목\nAH-END"];
+  assert.equal(mergeAndroidReplyPages(before,after),undefined);
+  assert.equal(cuePagedPacket(mergeCueReplyPages(before,after)!,job),
+    [header,"첫 번째 검토 결과",shared,"마지막 확인 항목","AH-END"].join("\n"));
+  assert.equal(mergeCueReplyPages([header,"다른 원문\n동일"],["동일","종료\nAH-END"]),undefined);
+  assert.equal(mergeCueReplyPages([header,shared+"\n"+shared],after),undefined);
+  assert.equal(mergeCueReplyPages(before,[shared.replace("동일 문장","수정 문장"),after[1]]),undefined);
 });
 test("Pickle's separate paragraph bubbles are ordered on screen and bounded by the exact receipt",()=>{
  const id="12345678-1234-1234-1234-123456789abc",job={id,role:"Pickle",body:"request"} as AndroidJob;

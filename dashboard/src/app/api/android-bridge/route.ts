@@ -94,9 +94,12 @@ export async function POST(req: Request) {
           job: await sendAndroidMessage(dir, v.id, role, v.body.trim()),
         });
       if (v.action === "reply" && typeof v.id === "string") {
-        const job = await readAndroidReply(dir, v.id);
+        const inspection = v.inspect === true && role === "Cue" ? {
+          viewsRead:0,headerFound:false,nonceFound:false,endFound:false,pagesJoined:0,pagesWithoutOverlap:0,ambiguousOverlap:0,
+        } : undefined;
+        const job = await readAndroidReply(dir, v.id, false, false, undefined, inspection);
         void syncAndroidNotes(dir).catch(() => {});
-        return NextResponse.json({ job });
+        return NextResponse.json({ job, inspection });
       }
       if (v.action === "submit" && typeof v.id === "string")
         return NextResponse.json({ job: await submitAndroidMessage(dir, v.id) });

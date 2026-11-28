@@ -583,11 +583,20 @@ export async function releaseOversizedDraft(dir:string, job:AndroidJob) {
   await pasteAndroidText(dir,art,app,"",undefined,args=>adb(dir,args),draft);
   return element(verifyAndroidChat(await hierarchy(dir),app),app.input).text==="";
 }
-export async function readAndroidReply(dir: string, id: string, interactivePoll = false, honorProjectPause = false) {
+export type AndroidReplyInspection = {
+  viewsRead: number;
+  headerFound: boolean;
+  nonceFound: boolean;
+  endFound: boolean;
+  pagesJoined: number;
+  pagesWithoutOverlap: number;
+  ambiguousOverlap: number;
+};
+export async function readAndroidReply(dir: string, id: string, interactivePoll = false, honorProjectPause = false, readAllowed?: () => boolean, inspection?: AndroidReplyInspection) {
   const jobs = androidJobs(dir),
     job = jobs.find((j) => j.id === id);
   if (!job) throw Error("요청을 선택하세요.");
-  const mayRead = () => !honorProjectPause || contextMaySend(dir, job.origin?.runId, job.origin?.stepId);
+  const mayRead = () => (!readAllowed || readAllowed()) && (!honorProjectPause || contextMaySend(dir, job.origin?.runId, job.origin?.stepId));
   if (!mayRead()) throw new ContextSendDeferred();
   const config = sessionConfig(dir,job.role);
   verifyJobDevice(job,config);
@@ -595,14 +604,15 @@ export async function readAndroidReply(dir: string, id: string, interactivePoll 
   if (!app.response) throw Error("실제 답변 요소를 먼저 지정하세요.");
   const nodes = await waitAndroidChat(() => guardedReplyHierarchy(dir, mayRead), app);
   const wires=jobs.map(item=>item.wireText);
+  if (inspection) inspectCueView(nodes,wires,job,inspection);
   const visible=extractAndroidReply(nodes,app,job,wires);
   const tail = hasPagedAndroidReply(nodes,app,job,wires);
-  let reply=visible || (job.origin && (!isContextPart(job.body) || contextCompletionId(job)) && tail ? await readPagedAndroidPacket(dir,app,job,nodes,wires,mayRead) : undefined);
+  let reply=visible || (job.origin && (!isContextPart(job.body) || contextCompletionId(job)) && tail ? await readPagedAndroidPacket(dir,app,job,nodes,wires,mayRead,inspection) : undefined);
   const fast=interactivePoll || /개인 1:1 대화|Telegram 6인 팀 대화/.test(job.body);
   if (!reply && mayRead() && job.origin && ["ai.manus.agents","com.pickle.client","com.vooy.mobile"].includes(app.package) &&
       Date.now()-Date.parse(job.at)>(fast?5000:60000) && (recentSearch.get(job.id)||0)<Date.now()) {
     recentSearch.set(job.id,Date.now()+(fast?20000:120000));
-    reply=await findRecentAndroidReply(dir,app,job,nodes,wires,mayRead,fast);
+    reply=await findRecentAndroidReply(dir,app,job,nodes,wires,mayRead,fast,inspection);
   }
   if (reply) {
     recentSearch.delete(job.id);
@@ -648,7 +658,7 @@ export function conversationScrollX(nodes:AndroidNode[],view:AndroidNode){
 
 // A service can append its scheduled report below the reply to our project.
 // Look only in the already-bound chat and accept the same authenticated packet as the live reader.
-async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,initial:AndroidNode[],wires:string[],mayRead:()=>boolean,fast=false) {
+async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,initial:AndroidNode[],wires:string[],mayRead:()=>boolean,fast=false,inspection?:AndroidReplyInspection) {
   const deadline=fast?Date.now()+15000:Infinity;
   let nodes=initial, moved=0;
   const bounds=(n:AndroidNode)=>n.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
@@ -666,13 +676,14 @@ async function findRecentAndroidReply(dir:string,app:AndroidApp,job:AndroidJob,i
     if(await currentAndroidPackage(dir)!==app.package || !mayRead())return false;
     await adb(dir,["shell","input","swipe",String(x),String(newer?bottom:top),String(x),String(newer?top:bottom),seekLatest?"90":"360"]);
     nodes=verifyAndroidChat(await guardedReplyHierarchy(dir,mayRead),app);
+    if (inspection) inspectCueView(nodes,wires,job,inspection);
     return before!==signature();
   };
   const current=async()=>{
     const direct=extractAndroidReply(nodes,app,job,wires);
     if(direct)return direct;
     if(mayRead() && hasPagedAndroidReply(nodes,app,job,wires))
-      return readPagedAndroidPacket(dir,app,job,nodes,wires,mayRead);
+      return readPagedAndroidPacket(dir,app,job,nodes,wires,mayRead,inspection);
   };
   try {
     // Android may expose identical text throughout a many-screen outgoing bubble.
@@ -945,19 +956,42 @@ export function picklePagedPacket(group:string[],job:AndroidJob){
   if(packet && new RegExp("\\brequest_id\\s*:?\\s*"+(contextCompletionId(job)||job.id)+"\\b","i").test(packet) && !packet.includes("Agent Hub owner request"))return packet;
 }
 const cuePacketTail=(group:string[],job:AndroidJob)=>group.some(t=>t.includes("request_id: "+(contextCompletionId(job)||job.id))) && cueEndVisible(group);
+function cuePacketRoot(job: AndroidJob) {
+  return [...(job.body || "").matchAll(/최종 회신은 첫 줄 AH-DONE ([a-f\d-]{36}) Cue/g)].at(-1)?.[1] || job.id;
+}
+const cueNonceLine = (line: string) => line.trim().replace(/^\[(request_id\s*:[^\]]+)\]$/i,"$1");
 export function cuePagedPacket(group:string[],job:AndroidJob){
   if(!cuePacketTail(group,job))return;
-  const root = [...(job.body || "").matchAll(/최종 회신은 첫 줄 AH-DONE ([a-f\d-]{36}) Cue/g)].at(-1)?.[1] || job.id;
   const lines = group.join("\n").trimEnd().split(/\r?\n/);
-  const start = lines.findIndex(line => line === `AH-DONE ${root} Cue`);
+  const start = lines.findIndex(line => line === `AH-DONE ${cuePacketRoot(job)} Cue`);
   if (start < 0) return;
   const body = lines.slice(start + 1,-1);
-  const ids = body.map(line => line.trim()).filter(line => /^request_id\s*:/i.test(line));
+  const ids = body.map(cueNonceLine).filter(line => /^request_id\s*:/i.test(line));
   if (ids.length !== 1 || ids[0] !== "request_id: " + (contextCompletionId(job)||job.id) ||
       body.some(line => /^\s*(?:AH-DONE\b|AH-END\s*$)/.test(line) || line.includes("Agent Hub owner request"))) return;
   return lines.slice(start).join("\n");
 }
-async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: AndroidJob, initial: AndroidNode[],wires:string[],mayRead:()=>boolean) {
+export function mergeCueReplyPages(older: string[], newer: string[]) {
+  const byBubble = mergeAndroidReplyPages(older,newer);
+  if (byBubble) return byBubble;
+  // Cue may split an unchanged paragraph into separate accessibility nodes after scrolling.
+  const first = older.join("\n").split(/\r?\n/), second = newer.join("\n").split(/\r?\n/);
+  const merged = mergeAndroidReplyPages(first,second);
+  if (!merged) return;
+  const shared = first.slice(-(first.length + second.length - merged.length));
+  if (shared.some(line => line.trim().length >= 72 && first.indexOf(line) === first.lastIndexOf(line) &&
+      second.indexOf(line) === second.lastIndexOf(line))) return merged;
+}
+
+function inspectCueView(nodes: AndroidNode[], wires: string[], job: AndroidJob, inspection: AndroidReplyInspection) {
+  const groups = cuePacketGroups(nodes,wires);
+  const lines = groups.flatMap(group => group.join("\n").split(/\r?\n/));
+  inspection.viewsRead++;
+  inspection.headerFound ||= lines.includes(`AH-DONE ${cuePacketRoot(job)} Cue`);
+  inspection.nonceFound ||= lines.some(line => cueNonceLine(line) === "request_id: " + (contextCompletionId(job)||job.id));
+  inspection.endFound ||= groups.some(cueEndVisible);
+}
+async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: AndroidJob, initial: AndroidNode[],wires:string[],mayRead:()=>boolean,inspection?:AndroidReplyInspection) {
   const cue=app.package==="ai.manus.agents",pickle=app.package==="com.pickle.client";
   const groupsFor=(screen: AndroidNode[])=>cue?cuePacketGroups(screen,wires):pickle?[pickleReplyBlocks(screen,wires)]:[vooyReplyBlocks(screen)];
   const groups=groupsFor(initial);
@@ -989,9 +1023,17 @@ async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: Android
       if(!await swipe(forward))break;
       moved++;
       const pages=groupsFor(nodes);
-      const merge=cue?mergeAndroidReplyPages:mergePickleReplyPages;
+      if (inspection) inspectCueView(nodes,wires,job,inspection);
+      const merge=cue?mergeCueReplyPages:mergePickleReplyPages;
       const matches=pages.map(page=>forward ? merge(blocks,fromHeader(page)) : merge(page,blocks)).filter((m):m is string[]=>!!m);
-      if(matches.length!==1)break;
+      if(matches.length!==1){
+        if(inspection){
+          if(matches.length) inspection.ambiguousOverlap++;
+          else inspection.pagesWithoutOverlap++;
+        }
+        break;
+      }
+      if (inspection) inspection.pagesJoined++;
       const merged=matches[0];
       if(merged.length===blocks.length && merged.every((value,index)=>value===blocks[index])){
         if (++unchanged >= 3) break;
