@@ -9,7 +9,8 @@ export const agentId = (v: unknown): v is string => typeof v === "string" && /^[
 export const messageId = (v: unknown): v is string => typeof v === "string" && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(v);
 export type MessageType = "ASK" | "DELEGATE" | "REPLY" | "DONE" | "BLOCKED";
 export type BusReceipt = { agent: string; requestId: string; providerMessageId: string; target: string;
-  transport: "android" | "browser" | "api-telegram"; at: string; raw: string };
+  transport: "android" | "browser" | "api-telegram" | "native-observed"; at: string; raw: string;
+  observation?: { app: string; conversation: string; method: "operator-cua"; evidenceHash: string } };
 export type BusMessage = {
   id: string; sessionId: string; projectId: string; from: string; to: string; type: MessageType;
   taskId: string; parentTaskId?: string; replyTo?: string; body: string; at: string;
@@ -18,7 +19,7 @@ export type BusMessage = {
   attemptAt?: string; deliveredAt?: string; receivedAt?: string; issue?: string;
   receipt?: BusReceipt; answer?: string; fingerprint: string;
   ownerQuestion?: { text: string; status: "open" | "answered"; answerMessageId?: string; answer?: string };
-  control?: {kind:"delivery-blocked";sourceMessageId:string;reason:string};
+  control?: {kind:"delivery-blocked"|"return-format";sourceMessageId:string;reason:string};
 };
 export type BusSession = { id: string; projectId: string; title: string; participants: string[]; active: boolean;
   at: string; limits: { messages: number; depth: number; delegates: number } };
@@ -131,10 +132,14 @@ export function replyPacket(raw: string, id: string, role: string) {
   const original = raw.replace(/\r\n/g,"\n").trim();
   // Android's existing extractor returns AH-DONE..AH-END. Browser replies
   // may retain the optional FROM line. Identity still comes from the binding.
-  const body = original.startsWith(`[FROM:${role}]\n`) ? original.slice(`[FROM:${role}]\n`.length) : original;
-  const prefix = `AH-DONE ${id} ${role}\nrequest_id: ${id}\n`;
-  if (!body.startsWith(prefix) || !body.endsWith("\nAH-END")) return;
-  const result = body.slice(prefix.length, -"\nAH-END".length);
+  // WhatsApp renders separate paragraphs with blank lines. Only the spacing
+  // between exact envelope headers is flexible; the receipt raw stays intact.
+  const lines=original.split("\n");let at=0;
+  if(lines[at]===`[FROM:${role}]`){at++;while(at<lines.length&&!lines[at].trim())at++;}
+  if(lines[at++]!==`AH-DONE ${id} ${role}`)return;
+  while(at<lines.length&&!lines[at].trim())at++;
+  if(lines[at++]!==`request_id: ${id}`||lines.at(-1)!=="AH-END")return;
+  const result=lines.slice(at,-1).join("\n");
   if (!result.trim() || /^AH-DONE |^request_id:|^AH-END$/m.test(result)) return;
   return result;
 }
@@ -202,7 +207,7 @@ function ancestorTasks(state: BusState, task: BusMessage) {
   return chain;
 }
 function notifyBlockedRequester(state:BusState,task:BusMessage,reason:string){
-  if(task.from==="owner"||task.from===busRouter||state.messages.some(m=>m.control?.sourceMessageId===task.id))return;
+  if(task.from==="owner"||task.from===busRouter||state.messages.some(m=>m.control?.kind==="delivery-blocked"&&m.control.sourceMessageId===task.id))return;
   const parent=state.messages.find(m=>m.id===task.parentTaskId&&m.sessionId===task.sessionId);
   const session=sessionIn(state,task.sessionId);
   if(!parent||parent.to!==task.from||!session.active)return;
@@ -221,10 +226,14 @@ export function receiveBusReceipt(dir: string, id: string, receipt: BusReceipt) 
     }
     if (!session.active) throw Error("중지된 대화의 전달 지시는 실행하지 않습니다.");
     if (!message.attemptAt || receipt.agent !== message.to || receipt.requestId !== id ||
-      !receipt.providerMessageId || !receipt.target || !["android","browser","api-telegram"].includes(receipt.transport) ||
+      !receipt.providerMessageId || !receipt.target || !["android","browser","api-telegram","native-observed"].includes(receipt.transport) ||
       !Number.isFinite(Date.parse(receipt.at)) || Date.parse(receipt.at) < Date.parse(message.attemptAt) - 5000 ||
       typeof receipt.raw !== "string" || receipt.raw.length > 100000)
       throw Error("실제 브리지의 발신자·요청 번호·수신 근거가 일치하지 않습니다.");
+    if(receipt.transport==="native-observed"&&(!receipt.observation?.app||
+      receipt.observation.conversation!==receipt.target||receipt.observation.method!=="operator-cua"||
+      !/^[a-f\d]{64}$/.test(receipt.observation.evidenceHash)))
+      throw Error("수동 확인한 앱·대화·원문 증거를 함께 보관하세요.");
     const body = replyPacket(receipt.raw,id,message.to);
     if (!body) throw Error("실제 회신의 요청 번호와 완료 봉투가 일치하지 않습니다.");
     if (state.messages.some(m => m.id !== id && m.to === message.to && m.receipt?.transport === receipt.transport &&
@@ -246,6 +255,16 @@ export function receiveBusReceipt(dir: string, id: string, receipt: BusReceipt) 
       commands = parsePeerCommands(body);
       const chain = ancestorTasks(state,task);
       const outstanding = state.messages.filter(m => m.parentTaskId === task.id && ["open","waiting"].includes(m.work));
+      if(message.type==="REPLY"&&task.parentTaskId&&commands.length===1&&commands[0].type==="ASK"&&
+        commands[0].to===task.from&&!outstanding.length&&
+        !state.messages.some(m=>m.taskId===task.id&&m.control?.kind==="return-format")&&
+        budgetUsed(state,session)+1<=session.limits.messages){
+        const reason="최초 요청자에게 결과를 반환할 형식을 확인합니다. 새 동료 질문으로 해석하지 않습니다.";
+        const correction=insert(state,session,{from:busRouter,to:task.to,type:"REPLY",taskId:task.id,replyTo:message.id,
+          body:`Hub 회신 형식 안내 · 작업 ${task.id}\n${task.from}는 이 작업의 원래 요청자이며 이미 결과를 기다리고 있습니다. 방금 제출한 원문과 실제 동료 회신은 그대로 보관했습니다.\n원래 작업의 결과를 반환하려는 경우 [TO:]·[END] 블록 없이 이 요청의 완료 봉투 본문에 실제 결과를 쓰세요. Hub가 ${task.from}에게 자동으로 전달합니다. 동료에게 다시 같은 작업을 요청하거나 확인하지 않은 답을 만들지 마세요. 추가 승인이 필요하면 실제 질문을 남기세요. 이 안내는 Hub가 보낸 형식 확인이며 동료의 새 업무 답변이 아닙니다.`});
+        correction.control={kind:"return-format",sourceMessageId:message.id,reason};
+        message.work="done";message.issue=reason;task.work="waiting";return message;
+      }
       if (commands.length + outstanding.length > session.limits.delegates) throw Error("동시 동료 질문 한도를 초과했습니다.");
       if (commands.length && chain.length >= session.limits.depth) throw Error("동료 질문의 최대 깊이에 도달했습니다.");
       if (budgetUsed(state,session) + commands.length * 2 > session.limits.messages) throw Error("회신을 포함한 메시지 예산을 초과했습니다.");

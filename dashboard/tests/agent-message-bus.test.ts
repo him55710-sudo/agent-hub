@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { busOwnerQuestions, busReplyWarning, replyWarningAfterMs } from "../src/lib/agent-message-bus";
+import { busOwnerQuestions, busReplyWarning, replyWarningAfterMs,replyPacket } from "../src/lib/agent-message-bus";
 import { readQuestions } from "../src/lib/question-inbox";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,6 +49,53 @@ test("nested peer questions return Poke to Instinct and then Cue without a mail 
     assert.equal(state.messages.every(m=>m.projectId==="project-a" && m.delivery==="received"),true);
   } finally {cleanup();}
 });
+
+test("WhatsApp paragraph spacing preserves the raw receipt and exact sender/request checks",()=>{
+ const {dir,session,cleanup}=fixture();try{
+  const root=enqueueOwnerMessage(dir,session.id,"Instinct","직접 동료 질문",randomUUID());
+  const claimed=claimBusMessage(dir,root.id)!;
+  const peer="[TO: Poke]\n\n검증 원문  그대로\n\n[END]";
+  const raw=`[FROM:Instinct]\n\nAH-DONE ${root.id} Instinct\n\nrequest_id: ${root.id}\n\n${peer}\n\nAH-END`;
+  assert.equal(replyPacket(raw,root.id,'Instinct'),`\n${peer}\n`);
+  assert.equal(replyPacket(raw,randomUUID(),'Instinct'),undefined);
+  assert.equal(replyPacket(raw,root.id,'Cue'),undefined);
+  assert.equal(replyPacket('quoted\n'+raw,root.id,'Instinct'),undefined);
+  assert.equal(replyPacket(raw.replace(peer,peer+'\nrequest_id: '+root.id),root.id,'Instinct'),undefined);
+  const proof={...receipt(claimed,'unused'),raw};
+  receiveBusReceipt(dir,root.id,proof);
+  const state=readBus(dir);
+  assert.equal(state.messages[0].receipt!.raw,raw);
+  assert.equal(state.messages.at(-1)!.from,'Instinct');
+  assert.equal(state.messages.at(-1)!.to,'Poke');
+  assert.equal(state.messages.at(-1)!.body,'\n검증 원문  그대로\n');
+ }finally{cleanup();}
+});
+
+test("a continuation asking its waiting requester gets one explicit format correction, never a guessed answer or cycle",()=>{
+ const {dir,session,cleanup}=fixture();try{
+  const root=enqueueOwnerMessage(dir,session.id,'Cue','같은 프로젝트의 왕복',randomUUID());
+  answer(dir,root,'[TO: Instinct]\nPoke에게 실제 답을 받아 주세요.\n[END]');
+  const task=readBus(dir).messages.at(-1)!;
+  answer(dir,task,'[TO: Poke]\n실제 검증 결과를 주세요.\n[END]');
+  const peer=readBus(dir).messages.at(-1)!;
+  answer(dir,peer,'ACTUAL_PEER_RESULT');
+  const back=readBus(dir).messages.at(-1)!;
+  answer(dir,back,'[TO: Cue]\nACTUAL_PEER_RESULT\n[END]');
+  let state=readBus(dir),correction=state.messages.at(-1)!;
+  assert.equal(correction.from,'autoss');assert.equal(correction.to,'Instinct');
+  assert.equal(correction.control!.kind,'return-format');assert.equal(correction.taskId,task.id);
+  assert.equal(state.messages.filter(m=>m.to==='Cue').length,1);
+  assert.equal(state.messages.find(m=>m.id===task.id)!.work,'waiting');
+  assert.match(state.messages.find(m=>m.id===back.id)!.receipt!.raw,/\[TO: Cue\]/);
+  assert.equal(state.messages.some(m=>m.control?.kind==='delivery-blocked'),false);
+  answer(dir,correction,'ACTUAL_PEER_RESULT');
+  const final=readBus(dir).messages.at(-1)!;
+  assert.equal(final.from,'Instinct');assert.equal(final.to,'Cue');assert.equal(final.body,'ACTUAL_PEER_RESULT');
+  answer(dir,final,'ACTUAL_PEER_RESULT');
+  state=readBus(dir);assert.equal(state.messages.find(m=>m.id===root.id)!.work,'done');
+  assert.equal(state.messages.filter(m=>m.control?.kind==='return-format').length,1);
+ }finally{cleanup();}
+});
 test("restart preserves an ambiguous send and does not make it eligible for sending again",()=>{
   const {dir,session,cleanup}=fixture();
   try {
@@ -88,6 +135,20 @@ test("quoted examples do not become commands, and forwarded question bodies reta
   assert.deepEqual(parsePeerCommands("[TO: Vooy]\n"+text+"\n[END]"),[{to:"Vooy",type:"ASK",body:text}]);
   assert.throws(()=>parsePeerCommands("[TO: Unknown human]\n대상 불명\n[END]"));
   assert.throws(()=>parsePeerCommands("[TO: Poke]\n끝나지 않은 스트림"));
+});
+
+test("operator observed native receipts retain their separate provenance and binding checks",()=>{
+ const {dir,session,cleanup}=fixture();try{
+  const root=enqueueOwnerMessage(dir,session.id,"Cue","native fixture",randomUUID());claimBusMessage(dir,root.id);
+  const proof:BusReceipt={...receipt(root,"실제 앱에서 확인한 결과"),transport:"native-observed"};
+  assert.throws(()=>receiveBusReceipt(dir,root.id,proof),/원문 증거/);
+  proof.observation={app:"test-native-app",conversation:proof.target,method:"operator-cua",evidenceHash:"a".repeat(64)};
+  assert.throws(()=>receiveBusReceipt(dir,root.id,{...proof,agent:"Vooy"}),/일치하지/);
+  assert.throws(()=>receiveBusReceipt(dir,root.id,{...proof,observation:{...proof.observation!,conversation:"other"}}),/원문 증거/);
+  receiveBusReceipt(dir,root.id,proof);
+  assert.deepEqual(readBus(dir).messages[0].receipt,proof);
+  assert.equal(readBus(dir).messages[0].work,"done");
+ }finally{cleanup();}
 });
 test("unknown recipients, duplicates and a return dependency cycle enqueue no partial subset",()=>{
   for (const body of ["[TO: Poke]\n질문\n[END]\n[TO: Unknown]\n질문\n[END]",
