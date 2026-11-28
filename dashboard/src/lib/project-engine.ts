@@ -1034,7 +1034,8 @@ export function startProjectEngine(dir: string) {
       const inFlightMail = held && roundSteps(run, held).find(step => step.instinctMailFallback && step.status === "waiting" &&
         (step.threadId || deliveries(dir).some(delivery => delivery.id === step.id && delivery.state !== "failed")));
       const runnable = (inFlightMail ? [inFlightMail] : activeSteps(run)).sort((left, right) =>
-        Number(right.status === "pending") - Number(left.status === "pending"));
+        Number(right.status === "pending") - Number(left.status === "pending") ||
+        (left.nextCheck ?? 0) - (right.nextCheck ?? 0));
       for (const s of runnable) {
         if (!contestCanStart(run,s,ordered,claimed)) continue;
         if (busy.has(s.id)) {claimed.add(s.role); continue;}
