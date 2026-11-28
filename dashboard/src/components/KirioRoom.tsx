@@ -5,6 +5,7 @@ import {
   ballot,
   canResumeContestCouncil,
   councilResult,
+  isBallot,
   isWorking,
   trackProjects,
   members,
@@ -415,27 +416,35 @@ export default function KirioRoom({
                     <pre>{r.material}</pre>
                   </details>
                 )}
-                {roundSteps(run, r).map((s) => (
-                  <details key={s.id}>
-                    <summary>
-                      {s.role} ·{" "}
-                      {sealed(run, s)
-                        ? "개표 전"
-                        : ballot(s.result) || stageState(s)}
-                    </summary>
-                    <pre>
-                      {sealed(run, s)
-                        ? "회차 종료 후 공개"
-                        : responseText(s) || s.detail || "회신 대기"}
-                    </pre>
-                    {!sealed(run, s) && s.notionReviewDraft && s.notionReviewDraft.jobId === s.androidJobId && (
-                      <p>
-                        같은 요청 번호의 보조 검토 기록 · {time(s.notionReviewDraft.checkedAt)} ·{" "}
-                        <a href={"https://www.notion.so/" + s.notionReviewDraft.pageId.replaceAll("-", "")} target="_blank" rel="noreferrer">Notion 원문</a>
-                      </p>
-                    )}
-                  </details>
-                ))}
+                {roundSteps(run, r).map((s) => {
+                  const privateReply = sealed(run, s);
+                  const vote = isBallot(r.agenda) && ballot(s.result);
+                  const note = noteFor(s, notes);
+                  return (
+                    <details key={s.id}>
+                      <summary>
+                        {s.role} ·{" "}
+                        {privateReply ? "개표 전" : vote || stageState(s)}
+                      </summary>
+                      <pre>
+                        {privateReply
+                          ? "회차 종료 후 공개"
+                          : responseText(s) || s.detail || "회신 대기"}
+                      </pre>
+                      {!privateReply && s.status === "done" && note?.state === "saved" && note.pageId && (
+                        <p>
+                          <a href={"https://www.notion.so/" + note.pageId.replaceAll("-", "")} target="_blank" rel="noreferrer">Notion에 기록된 실제 회신 ↗</a>
+                        </p>
+                      )}
+                      {!privateReply && s.notionReviewDraft && s.notionReviewDraft.jobId === s.androidJobId && (
+                        <p>
+                          같은 요청 번호의 보조 검토 기록 · {time(s.notionReviewDraft.checkedAt)} ·{" "}
+                          <a href={"https://www.notion.so/" + s.notionReviewDraft.pageId.replaceAll("-", "")} target="_blank" rel="noreferrer">Notion 원문</a>
+                        </p>
+                      )}
+                    </details>
+                  );
+                })}
               </details>
             ))}
           {run && canResumeContestCouncil(run) ? (
