@@ -1,16 +1,71 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { androidProjectStep, completedAndroidContestReply, usesNativeProjectStep, nativeContextParts, referenceDeliveredToApp, recoverableAndroidForeground } from "../src/lib/project-android";
-import { androidForegroundChanged, androidWireText } from "../src/lib/android-bridge";
+import { androidProjectStep, canReadHeldAndroidReceipt, completedAndroidContestReply, heldAndroidReceipts, usesNativeProjectStep, nativeContextParts, referenceDeliveredToApp, recoverableAndroidForeground } from "../src/lib/project-android";
+import { androidForegroundChanged, androidReplyInspectionBudget, androidWireText } from "../src/lib/android-bridge";
 import type { AndroidJob } from "../src/lib/android-bridge";
 import type { ProjectRun } from "../src/lib/project-plan";
 import { nativeJobQuestions } from "../src/lib/android-questions";
-import { openMeeting } from "../src/lib/kirio";
+import { openMeeting, transportTimeout } from "../src/lib/kirio";
 const run = (): ProjectRun => ({id:"run",project:"hub",title:"연결 검증",brief:"작업",context:"",mode:"connected",at:"now",paused:false,stages:[{id:"step-id",role:"Pickle",work:"검수",status:"pending"}]});
 const transport = (job?: AndroidJob) => {
  let sends=0, reads=0, text="";
  return { configured:()=>true,find:()=>job,send:async(_dir:string,id:string,role:AndroidJob["role"],body:string)=>{sends++;text=body;return {id,role,body,wireText:"",state:"submitted" as const,at:"now"};},reply:async()=>{reads++;return job!;},lock:async<T>(action:()=>Promise<T>)=>action(),stats:()=>({sends,reads,text}) };
 };
+test("held native receipt lookup accepts only the still-open round's submitted request", () => {
+ const r=run(), now=Date.now(), started=new Date(now-3600_000).toISOString();
+ r.stages=[];
+ r.contest={kind:"entry",key:"held-native-receipt",deadline:new Date(now+60_000).toISOString()};
+ r.council={track:"contest",state:"active",rounds:[],continuous:false,allowCode:false};
+ openMeeting(r,"roleVote","작업 분담",1);
+ const step=r.stages.find(row=>row.role==="Cue")!;
+ Object.assign(step,{status:"waiting",started});
+ const job:AndroidJob={role:"Cue",id:step.id,state:"submitted",body:"원래 요청",wireText:"원래 요청",
+  at:started,origin:{runId:r.id,stepId:step.id,title:r.title,from:"team"}};
+ assert.equal(canReadHeldAndroidReceipt(r,step,job,now),false);
+ r.council.state="hold";
+ r.council.reason=transportTimeout;
+ assert.equal(canReadHeldAndroidReceipt(r,step,job,now),true);
+ assert.equal(canReadHeldAndroidReceipt({...r,paused:true},step,job,now),false);
+ assert.equal(canReadHeldAndroidReceipt(r,{...step,roundId:"a retired round"},job,now),false);
+ assert.equal(canReadHeldAndroidReceipt(r,step,{...job,state:"uncertain"},now),false);
+ assert.equal(canReadHeldAndroidReceipt(r,step,{...job,origin:{...job.origin!,runId:"another run"}},now),false);
+ assert.equal(canReadHeldAndroidReceipt(r,step,job,now+60_000),false);
+ r.council.rounds.at(-1)!.closed=started;
+ assert.equal(canReadHeldAndroidReceipt(r,step,job,now),false);
+});
+
+test("held Android receipts keep independently routable jobs and give old requests a full inspection window", () => {
+  const now = Date.now();
+  const fixture = (id: string, role: "Vooy" | "Cue", serial: string, state: AndroidJob["state"] = "submitted") => {
+    const project: ProjectRun = { ...run(), id, stages: [] };
+    project.contest = { kind: "entry", key: id, deadline: new Date(now + 60_000).toISOString() };
+    project.council = { track: "contest", state: "active", rounds: [], continuous: false, allowCode: false };
+    openMeeting(project, "evidence", "공동 근거 확인", 1);
+    const step = project.stages.find(row => row.role === role)!;
+    const started = new Date(now - 30 * 60_000).toISOString();
+    Object.assign(step, { status: "waiting", started });
+    project.council.state = "hold";
+    project.council.reason = transportTimeout;
+    const job: AndroidJob = { id: step.id, role, body: "검토 요청", wireText: "", state, at: started,
+      device: { serial, runtime: "app-player", package: role === "Vooy" ? "com.vooy.mobile" : "ai.manus.agents" },
+      origin: { runId: id, stepId: step.id, title: project.title, from: "team" } };
+    return { project, job };
+  };
+  const vooy = fixture("vooy", "Vooy", "127.0.0.1:15555");
+  const cue = fixture("cue", "Cue", "127.0.0.1:6610");
+  const unknown = fixture("unknown", "Cue", "127.0.0.1:6610", "uncertain");
+  const runs = [cue.project, unknown.project, vooy.project];
+  const jobs = [cue.job, unknown.job, vooy.job];
+  const due = (checks: ReadonlyMap<string, number>) => heldAndroidReceipts(runs, jobs, checks, now)
+    .map(({ job }) => [job.role, job.device?.serial, androidReplyInspectionBudget(job.role)]);
+  assert.deepEqual(due(new Map([[cue.job.id, now - 5 * 60_000]])), [
+    ["Vooy", "127.0.0.1:15555", 30_000], ["Cue", "127.0.0.1:6610", 20_000],
+  ]);
+  assert.deepEqual(due(new Map([[vooy.job.id, now - 600]])), [["Cue", "127.0.0.1:6610", 20_000]]);
+  vooy.project.paused = true;
+  assert.deepEqual(due(new Map()), [["Cue", "127.0.0.1:6610", 20_000]]);
+});
+
 test("reference delivery to a verified app is distinct from a real completed task or an uncertain send",()=>{
  const r=run(),step=r.stages[0],j={id:"reference",role:step.role,origin:{runId:r.id,stepId:step.id,title:r.title,from:"team"},state:"submitted",wireFormat:"readable",device:{runtime:"desktop",serial:"127.0.0.1:6610",package:"com.pickle.client"},detail:"실제 앱의 입력·전송 확인 · 서비스 답변 대기"} as AndroidJob;
  assert.equal(referenceDeliveredToApp(j,r,step),true);assert.equal(j.reply,undefined);

@@ -583,6 +583,12 @@ export async function releaseOversizedDraft(dir:string, job:AndroidJob) {
   await pasteAndroidText(dir,art,app,"",undefined,args=>adb(dir,args),draft);
   return element(verifyAndroidChat(await hierarchy(dir),app),app.input).text==="";
 }
+export function androidReplyInspectionBudget(role?: ActiveRole) {
+  if (role === "Vooy") return 30_000;
+  if (role === "Cue") return 20_000;
+  return 15_000;
+}
+
 export type AndroidReplyInspection = {
   viewsRead: number;
   headerFound: boolean;

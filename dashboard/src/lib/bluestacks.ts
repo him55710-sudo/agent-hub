@@ -26,6 +26,7 @@ function monitor(dir: string) {
   return entries.get(dir)!;
 }
 const settings = (dir: string) => localJson<Settings>(dir, "bluestacks-sync.json", { enabled: false });
+export const androidSyncEnabled = (dir: string) => settings(dir).enabled;
 export const androidRecords = (dir: string) => localJson<Snapshot[]>(dir, filename, []);
 export function androidQuestions(records: Snapshot[]): AgentQuestion[] {
   const found = new Map<string, AgentQuestion>();

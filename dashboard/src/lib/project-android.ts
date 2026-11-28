@@ -4,7 +4,7 @@ import { completedPacket, makeHandoff, type ProjectRun, type Step } from "./proj
 import { quotaNotice } from "./discussion";
 import { contextMayUseAndroid } from "./execution-context";
 import { syncAndroidNotes } from "./android-notion";
-import { acceptsEvidenceReply } from "./kirio";
+import { acceptsEvidenceReply, roundSteps, transportHeldContestRound } from "./kirio";
 
 export const nativeProjectRole = (role: string) => role === "Cue" || role === "Pickle" || role === "Vooy";
 type Transport = {
@@ -123,6 +123,27 @@ function evidenceFollowUp(run: ProjectRun, step: Step, job: AndroidJob): Partial
   }
   return { nativeReply:job.reply, status:"attention", detail:"실제 회신에서 이번 안건의 검증 근거를 확인해야 합니다." };
 }
+export function canReadHeldAndroidReceipt(run: ProjectRun, step: Step, job: AndroidJob, now: number) {
+  const round = transportHeldContestRound(run, now);
+  return !!round && step.roundId === round.id && usesNativeProjectStep(run, step) &&
+    step.status === "waiting" && !!step.started && !step.quota && job.state === "submitted" &&
+    job.id === (step.androidJobId || step.id) && job.role === step.role &&
+    job.origin?.runId === run.id && job.origin.stepId === step.id;
+}
+export function heldAndroidReceipts(runs: ProjectRun[], jobs: AndroidJob[], checked: ReadonlyMap<string, number>, now: number) {
+  const byId = new Map(jobs.map(job => [job.id, job]));
+  const lastChecked = (job: AndroidJob) => checked.get(job.id) ?? 0;
+  return runs.flatMap(run => {
+    const round = transportHeldContestRound(run, now);
+    if (!round) return [];
+    return roundSteps(run, round).flatMap(step => {
+      const job = byId.get(step.androidJobId || step.id);
+      return job && canReadHeldAndroidReceipt(run, step, job, now) && now - lastChecked(job) >= 5 * 60_000
+        ? [{ run, step, job }] : [];
+    });
+  }).sort((left, right) => lastChecked(left.job) - lastChecked(right.job));
+}
+
 export async function androidProjectStep(dir: string, run: ProjectRun, index: number, transport: Transport = actual): Promise<Partial<Step>> {
   const step = run.stages[index], id = step.androidJobId || step.id;
   const link = { androidJobId: id, transport: "android" as const };

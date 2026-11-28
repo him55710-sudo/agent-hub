@@ -1,7 +1,7 @@
 import {startTelegramHub} from "./telegram-hub";
 import { contestTick, contestCanStart, contestDeadline, contestDispatchRank, contestRunPriority, editDesk, type ContestJob } from "./contest-desk";
 import { readFolders } from "./project-folders";
-import { startAndroidSync } from "./bluestacks";
+import { androidSyncEnabled, startAndroidSync } from "./bluestacks";
 import { contextMaySend, ContextSendDeferred, saveTurnContext } from "./execution-context";
 import { collectActivity, syncActivityNotes } from "./agent-activity";
 import { operationsReview } from "./operations-review";
@@ -42,8 +42,8 @@ import {
 } from "./project-plan";
 
 import { readRuns, runsFile as file } from "./project-store";
-import { androidProjectStep, completedAndroidContestReply, usesNativeProjectStep, nativeCanContinue, recoverableAndroidForeground } from "./project-android";
-import { androidBusy, androidForegroundChanged, androidJobs } from "./android-bridge";
+import { androidProjectStep, canReadHeldAndroidReceipt, completedAndroidContestReply, heldAndroidReceipts, usesNativeProjectStep, nativeCanContinue, recoverableAndroidForeground } from "./project-android";
+import { androidBusy, androidDeviceConfig, androidForegroundChanged, androidJobs, androidLock, androidReplyInspectionBudget, readAndroidReply } from "./android-bridge";
 import { syncProjectServiceNotes } from "./project-notion";
 import { messengerEntries,startMessengerSync } from "./messenger-replies";
 import { projectMessengerReply } from "./project-messenger";
@@ -850,6 +850,8 @@ export function startProjectEngine(dir: string) {
   const busy = new Set<string>();
   const codeChecks=new Map<string,number>();
   const proofChecks = new Map<string,number>();
+  const heldAndroidChecks = new Map<string, number>();
+  let nextHeldAndroidCheck = 0;
   let nextNotes=0;
   let nextActivity=0;
   let nextContextCheck=0;
@@ -862,6 +864,38 @@ export function startProjectEngine(dir: string) {
       browserJobs(dir).some(job => job.origin.runId === run.id && steps.has(job.origin.stepId)) ||
       cueWebhookJobs(dir).some(job => job.origin.runId === run.id && steps.has(job.origin.stepId));
   };
+  function androidReserved(runs: ProjectRun[], role: ActiveRole, now: number) {
+    const serial = androidDeviceConfig(dir,role).serial;
+    return runs.some(run => contestDeadline(run.contest) > now && activeSteps(run).some(step =>
+      usesNativeProjectStep(run,step) && !step.quota && step.status !== "attention" &&
+      androidDeviceConfig(dir,step.role).serial === serial));
+  }
+  function checkHeldAndroid(runs: ProjectRun[], now: number) {
+    if (now < nextHeldAndroidCheck || !androidSyncEnabled(dir)) return;
+    nextHeldAndroidCheck = now + 15_000;
+    const due = heldAndroidReceipts(runs, androidJobs(dir), heldAndroidChecks, now);
+    for (const { run, step, job } of due) {
+      const config = androidDeviceConfig(dir, step.role);
+      const key = "android:held-reply:" + config.serial;
+      if (!config.serial || busy.has(key) ||
+          androidBusy(dir, step.role) || androidReserved(runs, step.role, now)) continue;
+      const end = Date.now() + androidReplyInspectionBudget(step.role);
+      const mayRead = () => {
+        const at = Date.now();
+        if (at >= end || !androidSyncEnabled(dir)) return false;
+        const current = readRuns(dir);
+        const savedRun = current.find(item => item.id === run.id);
+        const savedStep = savedRun?.stages.find(item => item.id === step.id);
+        return !!savedRun && !!savedStep && canReadHeldAndroidReceipt(savedRun, savedStep, job, at) &&
+          !androidReserved(current, step.role, at);
+      };
+      heldAndroidChecks.set(job.id, now);
+      busy.add(key);
+      // The regular receipt reconciler advances only after a complete match.
+      void androidLock(() => readAndroidReply(dir, job.id, true, false, mayRead), { dir, role: step.role })
+        .catch(() => {}).finally(() => busy.delete(key));
+    }
+  }
   function tick() {
     if(!checkingContests && Date.now()>=nextContestCheck) {
       checkingContests=true;
@@ -1119,6 +1153,7 @@ export function startProjectEngine(dir: string) {
           .finally(() => busy.delete(s.id));
       }
     }
+    checkHeldAndroid(ordered, now);
   }
   const engine = { startedAt: Date.now(), failedTicks: 0, busy, lastSuccessfulTick: undefined as number | undefined };
   function runTick() {

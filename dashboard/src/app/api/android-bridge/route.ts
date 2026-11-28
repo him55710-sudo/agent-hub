@@ -10,6 +10,7 @@ import {
   connectAndroid,
   mapAndroidApp,
   readAndroidReply,
+  androidReplyInspectionBudget,
   screenshotAndroid,
   sendAndroidMessage,
   submitAndroidMessage,
@@ -98,7 +99,7 @@ export async function POST(req: Request) {
         const inspection = v.inspect === true && (role === "Cue" || role === "Vooy") ? {
           viewsRead:0,headerFound:false,nonceFound:false,endFound:false,pagesJoined:0,pagesWithoutOverlap:0,ambiguousOverlap:0,olderSwipes:0,newerSwipes:0,
         } : undefined;
-        const deadline = inspection ? Date.now() + (role === "Vooy" ? 30_000 : 20_000) : Infinity;
+        const deadline = inspection ? Date.now() + androidReplyInspectionBudget(role) : Infinity;
         const mayRead = () => !req.signal.aborted && Date.now() < deadline;
         let job: Awaited<ReturnType<typeof readAndroidReply>>;
         try {
