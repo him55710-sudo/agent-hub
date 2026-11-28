@@ -98,6 +98,39 @@ test('ego checks the latest Instinct messages when an in-flight request is below
  const output:string[]=[];await runInNewContext('(async()=>{'+egoScript({spaceId:2,action:'observe',role:'Instinct',job,bindings:{Instinct:{url:target,recipient:'Instinct'}}},readFileSync('../browser-extension/dom.js','utf8'))+'})()',{listTaskSpaces:async()=>[{id:2,ownership:'agent'}],taskSpace:async()=>({pages:async()=>[page]}),console:{log:(line:string)=>output.push(line)},process:{exitCode:0}});
  const actual=JSON.parse(output[0].slice(12));assert.equal(clicks.length,1);assert.equal(actual.outgoing.body,body);assert.equal(actual.receipt.messageId,'actual-reply');assert.match(actual.receipt.body,/VOTE: NO/);
 });
+test('ego dismisses the WhatsApp notification prompt only for the same Instinct draft', async () => {
+ const id=randomUUID(),body=`request_id: ${id} original draft`,target='https://web.whatsapp.com/';
+ const job={id,role:'Instinct' as const,body,target,origin:{runId:id,stepId:id,title:'Test'},at:'now',state:'sending' as const};
+ const dom=readFileSync('../browser-extension/dom.js','utf8');
+ for (const scenario of [
+   {title:'What App 알림 받기',newDraft:body,expected:['later','send']},
+   {title:'What App 알림 받기',newDraft:'An edited draft',expected:['later']},
+   {title:'Other confirmation',newDraft:body,expected:[]},
+ ]) {
+   const {document}=parseHTML(`<html><body><div id="main"><span data-testid="conversation-info-header-chat-title">Instinct</span><div data-testid="conversation-compose-box-input" contenteditable="true" aria-label="Instinct에 메시지를 입력하세요">${body}</div><button aria-label="보내기">Send</button></div><div role="dialog"><h2>${scenario.title}</h2><button>나중에 하기</button></div></body></html>`);
+   for(const node of document.querySelectorAll('[role="dialog"],button'))Object.defineProperty(node,'getBoundingClientRect',{value:()=>({height:30})});
+   const pageContext={document,location:{href:target},argument:undefined as unknown};
+   const evaluate=async(fn:Function|string,arg?:unknown)=>{pageContext.argument=arg;return runInNewContext(typeof fn==='string'?fn:`(${fn.toString()})(argument)`,pageContext);};
+   const clicks:string[]=[];
+   const page={url:async()=>target,evaluate,waitForFunction:async(fn:Function)=>assert.ok(await evaluate(fn)),click:async(selector:string)=>{
+     const editor=document.querySelector('[contenteditable]')!;
+     if(selector.includes('나중에 하기')){
+       clicks.push('later');document.querySelector('[role="dialog"]')!.remove();editor.textContent=scenario.newDraft;
+     }else{
+       assert.match(selector,/#main button/);clicks.push('send');editor.textContent='';
+       const message=document.createElement('div');message.setAttribute('data-id','outgoing');
+       message.innerHTML=`<span data-pre-plain-text="[00:00] Owner: ">${body}</span>`;document.querySelector('#main')!.append(message);
+     }
+   }};
+   const output:string[]=[];
+   const input={spaceId:2,action:'send' as const,role:'Instinct' as const,job,bindings:{Instinct:{url:target,recipient:'Instinct'}}};
+   await runInNewContext('(async()=>{'+egoScript(input,dom)+'})()',{listTaskSpaces:async()=>[{id:2,ownership:'agent'}],taskSpace:async()=>({pages:async()=>[page]}),console:{log:(line:string)=>output.push(line)},process:{exitCode:0}});
+   assert.deepEqual(clicks,scenario.expected);
+   const result=JSON.parse(output[0].slice(12));
+   if(scenario.expected.includes('send'))assert.equal(result.outgoing.body,body);
+   else assert.match(result.error,/확인/);
+ }
+});
 function fixture(){const dir=mkdtempSync(join(tmpdir(),'agenthub-ego-test-')),id=randomUUID(),run:ProjectRun={id:randomUUID(),title:'ego transport boundary',brief:'Synthetic test',context:'',project:'hub',at:new Date().toISOString(),mode:'connected',paused:false,stages:[{id,role:'Dot',work:'Test',status:'waiting',phase:'contribution'}]};writeTeamJson(dir,'projects.json',[run]);bindEgoBrowser(dir,2,{Dot:{url,recipient:'Dot'},Instinct:{url:'https://web.whatsapp.com/',recipient:'Instinct'}});const job=queueBrowserJob(dir,{id,role:'Dot',body:`Synthetic owner request\nrequest_id: ${id}`,origin:{runId:run.id,stepId:id,title:run.title}});return{dir,id,run,job};}
 function clean(dir:string){const target=resolve(dir);assert.ok(target.startsWith(resolve(tmpdir())+sep)&&target.split(sep).at(-1)?.startsWith('agenthub-ego-test-'));rmSync(target,{recursive:true,force:true});}
 test('ego binds a complete Dot receipt to the original send when the outgoing row is absent', async () => {

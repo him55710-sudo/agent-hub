@@ -97,7 +97,31 @@ try {
  else {const job=input.job;if(!job||job.role!==input.role||job.target!==input.bindings[input.role]?.url)throw Error('요청의 수신자와 실제 대화가 다릅니다.');let {p,state}=await inspect(input.role,job);
  const editor=input.role==='Dot'?'[contenteditable="true"][role="textbox"][aria-label="메시지"]':'#main [data-testid="conversation-compose-box-input"][contenteditable="true"][aria-label="Instinct에 메시지를 입력하세요"]';
  if(input.action==='prepare'){if(state.draft)throw Error('기존 초안이 있어 전송을 보류했습니다. 초안을 덮어쓰지 않습니다.');await p.fill('loc=css:'+editor,job.body);state=(await inspect(input.role,job)).state;if(!state.draftMatches)throw Error('입력한 원문을 대조하지 못했습니다. 자동 전송하지 않습니다.');}
- if(input.action==='send'){if(!state.draftMatches||!state.sendReady)throw Error('전송 직전 원문과 보내기 버튼을 확인하지 못했습니다.');await p.click('loc=css:button[aria-label="보내기"]',{label:'send verified agent request'});state=(await inspect(input.role,job)).state;}
+ if(input.action==='send'){
+   if(!state.draftMatches||!state.sendReady)throw Error('전송 직전 원문과 보내기 버튼을 확인하지 못했습니다.');
+   if(input.role==='Instinct'){
+     if(state.outgoing||state.pending||state.receipt)throw Error('같은 Instinct 요청의 전송 기록을 먼저 확인하세요.');
+     const modal=await p.evaluate(()=>{
+       const visible=element=>element.getBoundingClientRect().height>0;
+       const dialogs=[...document.querySelectorAll('[role="dialog"],dialog')].filter(visible);
+       if(!dialogs.length)return 'none';
+       const known=dialogs.length===1&&/What.?App 알림 받기|Get WhatsApp notifications/i.test(dialogs[0].innerText)&&
+         [...dialogs[0].querySelectorAll('button,[role="button"]')].filter(b=>visible(b)&&b.innerText.trim()==='나중에 하기').length===1;
+       return known?'notification':'other';
+     });
+     if(modal==='other')throw Error('Instinct 대화에서 열려 있는 창을 먼저 확인하세요.');
+     if(modal==='notification'){
+       await p.click('loc=css::is([role="dialog"],dialog) :is(button,[role="button"]):text-is("나중에 하기")',{label:'dismiss WhatsApp notification prompt'});
+       await p.waitForFunction(()=>![...document.querySelectorAll('[role="dialog"],dialog')].some(d=>d.getBoundingClientRect().height>0),undefined,{timeout:3000});
+       state=(await inspect(input.role,job)).state;
+       if(!state.draftMatches||!state.sendReady||state.outgoing||state.pending||state.receipt)
+         throw Error('알림을 닫은 뒤 같은 Instinct 원문과 전송 상태를 확인하지 못했습니다.');
+     }
+   }
+   const send=input.role==='Instinct'?'#main button[aria-label="보내기"]':'button[aria-label="보내기"]';
+   await p.click('loc=css:'+send,{label:'send verified agent request'});
+   state=(await inspect(input.role,job)).state;
+ }
  publish(state);}
  }
 }catch(e){publish({error:String(e.message||e).slice(0,500),code:e.code});process.exitCode=1;}`;
