@@ -495,9 +495,14 @@ test("an explicit empty risk is distinct from a minority objection on a second l
   );
   advanceCouncil(clear);
   assert.equal(clear.council!.rounds.at(-1)?.agenda, "roleVote");
+  const empty = make();
+  replies(empty, members.map(() => "제안\nRISK: \nBLOCK: "));
+  advanceCouncil(empty);
+  assert.equal(empty.council!.rounds.at(-1)?.agenda, "roleVote");
   for (const line of [
     "RISK: 없음. 다만 기록이 사라졌습니다.",
     "RISK: 없음\nRISK: 기록이 누락됐습니다.",
+    "RISK: 없음\n기록이 누락됐습니다.",
   ]) {
     const run = make();
     replies(
@@ -507,6 +512,28 @@ test("an explicit empty risk is distinct from a minority objection on a second l
     advanceCouncil(run);
     assert.equal(run.council!.rounds.at(-1)?.agenda, "evidence");
   }
+});
+test("a repeated shared role ballot carries the six independent verification results", () => {
+  const run = make();
+  const council = run.council!;
+  council.sharedEvidenceAfter = council.rounds[0].id;
+  replies(run, members.map(role => `${role} 역할 제안`));
+  advanceCouncil(run);
+  const first = council.rounds.at(-1)!;
+  first.notionEvidence = members.map(role => `${role} · 서비스 원문과 Notion 본문 일치 · proposal`).join("\n");
+  replies(run, members.map(role => role === "Cue" ? "VOTE: YES\nBLOCK: 제출 요건 원문을 확인해야 합니다." : "VOTE: YES"));
+  advanceCouncil(run);
+  const evidence = council.rounds.at(-1)!;
+  assert.equal(evidence.agenda, "evidence");
+  evidence.notionEvidence = members.map(role => `${role} · 서비스 원문과 Notion 본문 일치 · original-vote`).join("\n");
+  replies(run, members.map(role => `VERIFIED: ${role}의 제출 요건 확인 결과\nRISK:\nBLOCK:`));
+  advanceCouncil(run);
+  const repeated = council.rounds.at(-1)!;
+  assert.equal(repeated.agenda, "roleVote");
+  assert.equal(repeated.sourceId, evidence.id);
+  assert.ok(!repeated.locked);
+  for (const role of members) assert.match(repeated.material, new RegExp(`${role}의 제출 요건 확인 결과`));
+  assert.doesNotMatch(repeated.material, /VOTE: YES/);
 });
 test("an agent waits for its promised prerequisite and receives the real artifact", () => {
   const run = make("work", { Dot: ["Vooy"] });

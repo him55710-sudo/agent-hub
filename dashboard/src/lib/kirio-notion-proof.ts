@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { androidJobs } from "./android-bridge";
 import { callConnectedApp } from "./codex-apps";
 import { projectServiceNote } from "./project-notion";
-import { councilResult, evidenceSource, members, roundSteps, type Meeting } from "./kirio";
+import { councilResult, evidenceSource, isBallot, members, roundSteps, type Meeting } from "./kirio";
 import { completedPacket, type ProjectRun, type Step } from "./project-plan";
 import { activityJournal, activityRecordMatches, type ActivityEntry } from "./agent-activity";
 import {archiveEnabled,archivedPage,archiveState,readArchiveRecords} from "./notion-archive";
@@ -66,27 +66,28 @@ export async function notionRoundEvidence(
   const source = evidenceSource(run, round);
   if (!source) return "대조할 원래 회차가 없습니다.";
   const report = await notionMeetingEvidence(dir, run, source);
-  if (round.agenda !== "finalVote" || !allNotionBodiesMatch(report)) return report;
-  const plan = run.council!.rounds.slice(0, run.council!.rounds.indexOf(round))
-    .findLast(item => item.agenda === "planVote" && item.closed && item.locked);
-  if (!plan) return report;
-  const review = run.council!.rounds.find(item => item.id === round.sourceId && item.agenda === "evidence" && item.closed);
+  if (!isBallot(round.agenda) || !allNotionBodiesMatch(report)) return report;
+  const rounds = run.council!.rounds;
+  const earlier = rounds.slice(0, rounds.indexOf(round));
+  const plan = round.agenda === "finalVote"
+    ? earlier.findLast(item => item.agenda === "planVote" && item.closed && item.locked) : undefined;
+  const review = earlier.find(item => item.id === round.sourceId && item.agenda === "evidence" && item.closed);
   const [planProof, reviewProof] = await Promise.all([
-    notionMeetingEvidence(dir, run, plan),
+    plan ? notionMeetingEvidence(dir, run, plan) : undefined,
     review ? notionMeetingEvidence(dir, run, review) : undefined,
   ]);
-  if (!allNotionBodiesMatch(planProof)) throw Error("확정 계획의 실제 표결 원문 대조 대기");
+  if (planProof && !allNotionBodiesMatch(planProof)) throw Error("확정 계획의 실제 표결 원문 대조 대기");
   if (reviewProof && !allNotionBodiesMatch(reviewProof)) throw Error("추가 검토의 실제 회신 원문 대조 대기");
   const links = (proof: string) => [...new Set(proof.split("\n").slice(4).flatMap(line => line.match(/https:\/\/www\.notion\.so\/[a-f\d]{32}/gi) || []))];
   return [
-    "이번 최종 산출물의 저장 검증", report,
+    ...(plan && planProof ? ["이번 최종 산출물의 저장 검증", report,
     "직접 열어 보지 못한 경우 확인 출처를 Hub 원본 대조로 기록하세요. 현재 안건의 완료를 막는 구체적인 근거가 있을 때만 BLOCK 또는 RISK로 표시하세요.",
     "앞서 확정된 계획 및 완료 범위의 표결", "계획 표결 회차 " + plan.id,
     "결정 결과 · " + plan.outcome,
     "Hub가 이 계획 표결에 실제로 제출된 여섯 표를 Notion 저장 원문과 따로 대조했습니다. " +
       (run.council!.internalDraft ? "확정된 초안의 완료 조건을 실제 산출물에 대조하세요." :
         "아래 제안에 있던 승인 조건은 이 표결에서 확인하고, 사용성 시험의 실시 여부는 실제 결과에서 별도로 확인하세요."),
-    ...links(planProof),
+    ...links(planProof)] : [report]),
     ...(review && reviewProof ? ["추가 검토 회차 " + review.id + " · Hub가 실제 검토 답변 6건을 Notion 원문과 대조했습니다.", ...links(reviewProof)] : []),
   ].join("\n");
 }

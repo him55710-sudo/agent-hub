@@ -188,7 +188,7 @@ function field(text: string, name: string) {
   return name === "ARTIFACT" ? value : value?.split("\n",1)[0].trim();
 }
 function findingValues(text: string, name: "RISK" | "BLOCK", sharedNotion: boolean) {
-  const blocks = fieldBlocks(text, name);
+  const blocks = fieldBlocks(text, name).filter(Boolean);
   if (!sharedNotion) return blocks;
   if (name === "RISK") {
     return blocks.filter(value => !/^없음\.\s*해소되지 않은 (?:critical|치명적) 위험은 없습니다\.\s*다만 사람 대상 사용성 시험이 남아 있어 이를 사용성 근거로 과장하지 않습니다\.$/i.test(value.trim()));
@@ -200,10 +200,10 @@ function findingValues(text: string, name: "RISK" | "BLOCK", sharedNotion: boole
 function hasFinding(text: string, sharedNotion = false) {
   return [...findingValues(text,"RISK",sharedNotion), ...findingValues(text,"BLOCK",sharedNotion)].some(
     (value) => {
-      const detail = value.trim().split("\n",1)[0];
+      const [detail, ...continuation] = value.split("\n");
       if (!/^(?:NONE|없음|해당 없음)(?:[.!。]+(?:\s|$)|$)/i.test(detail))
         return true;
-      return /다만|하지만|그러나|예외|\bbut\b|\bexcept\b/i.test(detail);
+      return /다만|하지만|그러나|예외|\bbut\b|\bexcept\b/i.test(detail) || continuation.some(line => line.trim());
     },
   );
 }
@@ -975,7 +975,7 @@ export function advanceCouncil(run: ProjectRun, now = Date.now()): boolean {
         return proceed(run, source, records(run, source), now);
       }
     }
-    const newChecks = round.retry === "finalVote" && hasSharedNotionProof(round.notionEvidence)
+    const newChecks = isBallot(round.retry) && hasSharedNotionProof(round.notionEvidence)
       ? ["추가 근거 검토에서 실제로 제출한 확인 결과", ...steps.map(step => {
           const reply = responseText(step);
           return [step.role, field(reply, "ARTIFACT")?.slice(0, 1200),
