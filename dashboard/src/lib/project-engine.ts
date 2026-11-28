@@ -88,6 +88,9 @@ function updateStep(
   change(dir, runId, (r) => {
     const s = r.stages.find((s) => s.id === stepId);
     if (!s || s.status === "done") return;
+    if (patch.androidEvidenceFollowUpOf && (r.paused || r.suspension || r.council?.state !== "active" ||
+        r.council.rounds.at(-1)?.id !== s.roundId || s.androidEvidenceFollowUpOf ||
+        (s.androidJobId || s.id) !== patch.androidEvidenceFollowUpOf)) return;
     applyStepPatch(r, s, patch);
   });
   if(patch.status==="done")void syncProjectServiceNotes(dir).catch(()=>{});

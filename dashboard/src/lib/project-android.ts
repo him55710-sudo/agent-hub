@@ -4,6 +4,7 @@ import { completedPacket, makeHandoff, type ProjectRun, type Step } from "./proj
 import { quotaNotice } from "./discussion";
 import { contextMayUseAndroid } from "./execution-context";
 import { syncAndroidNotes } from "./android-notion";
+import { acceptsEvidenceReply } from "./kirio";
 
 export const nativeProjectRole = (role: string) => role === "Cue" || role === "Pickle" || role === "Vooy";
 type Transport = {
@@ -95,9 +96,32 @@ export function completedAndroidContestReply(run: ProjectRun, step: Step, job: A
       job.origin?.runId !== run.id || job.origin.stepId !== step.id ||
       job.state !== "reply" || !job.reply || quotaNotice(job.reply)) return;
   const result = completedPacket(job.reply, step.id, step.role);
-  if (result) return { androidJobId: job.id, transport: "android", started: job.at,
+  if (result && acceptsEvidenceReply(run, step, result) &&
+      (!step.androidEvidenceFollowUpOf || hasFollowUpNonce(result, job.id))) return { androidJobId: job.id, transport: "android", started: job.at,
     status: "done", quota: false, result, finished: job.replyAt,
     detail: "실제 앱의 요청 ID와 완료 회신 확인" };
+}
+function hasFollowUpNonce(result: string, id: string) {
+  const nonces = result.split(/\r?\n/).map(line => line.trim()).filter(line => /^request_id\s*:/i.test(line));
+  return nonces.length === 1 && nonces[0] === "request_id: " + id;
+}
+
+function activeEvidenceRound(run: ProjectRun, step: Step, now = Date.now()) {
+  const council = run.council, round = council?.rounds.at(-1);
+  return !run.paused && !run.suspension && council?.state === "active" && round?.id === step.roundId &&
+    round?.agenda === "evidence" && !round.closed && now < round.deadline;
+}
+
+function evidenceFollowUp(run: ProjectRun, step: Step, job: AndroidJob): Partial<Step> {
+  if (!step.androidEvidenceFollowUpOf && !step.feedback && activeEvidenceRound(run, step) && job.device &&
+      job.origin?.runId === run.id && job.origin.stepId === step.id) {
+    return { androidEvidenceFollowUpOf: job.id, androidJobId:randomUUID(),
+      previousAndroidJobs:[...new Set([...(step.previousAndroidJobs || []), ...(step.androidContextIds || []), job.id])],
+      androidContextIds:undefined, status:"pending", result:undefined, started:undefined, finished:undefined,
+      nativeReply:undefined, nextCheck:0, quota:false,
+      detail:"실제 앱 회신에 안건의 검증 항목이 없어 같은 대화에서 한 번 더 확인합니다." };
+  }
+  return { nativeReply:job.reply, status:"attention", detail:"실제 회신에서 이번 안건의 검증 근거를 확인해야 합니다." };
 }
 export async function androidProjectStep(dir: string, run: ProjectRun, index: number, transport: Transport = actual): Promise<Partial<Step>> {
   const step = run.stages[index], id = step.androidJobId || step.id;
@@ -115,11 +139,22 @@ export async function androidProjectStep(dir: string, run: ProjectRun, index: nu
       const config=androidDeviceConfig(dir,step.role);
       const unicode=transport!==actual || config.runtime==="desktop";
       const readable=step.messageVersion===2 && unicode;
-      const body=[readable ? "AUTOSS Hub가 "+step.role+"에게 전달하는 요청입니다." : run.council ? "Kirio forwards this private request directly to you." : routing, makeHandoff(run, index), step.feedback ? "같은 업무의 추가 설명\n" + step.feedback : "", packet].filter(Boolean).join("\n\n");
+      let handoff = makeHandoff(run, index);
+      if (step.androidEvidenceFollowUpOf) {
+        const prior = transport.find(dir, step.androidEvidenceFollowUpOf);
+        if (!activeEvidenceRound(run, step) || prior?.state !== "reply" || prior.role !== step.role ||
+            prior.origin?.runId !== run.id || prior.origin.stepId !== step.id || !prior.device)
+          return { ...link, status:"attention", detail:"보충 검토를 보내기 전에 원래 회차와 앱 회신을 확인하세요." };
+        if (transport === actual) verifyJobDevice(prior,config);
+        handoff = `같은 업무 ${step.id}의 근거 검토 · ${run.title.slice(0,160)}\n앞서 이 대화에 전달한 공동 근거를 다시 확인하세요. 이번 안건에서 확인한 내용은 VERIFIED: 뒤에, 남아 있는 구체적인 위험이나 장애는 RISK: 또는 BLOCK: 뒤에 답해 주세요. 이 대화에서 회신하고 실제 접수나 외부 연락은 진행하지 마세요.`;
+      }
+      const body=[readable ? "AUTOSS Hub가 "+step.role+"에게 전달하는 요청입니다." : run.council ? "Kirio forwards this private request directly to you." : routing, handoff, step.feedback ? "같은 업무의 추가 설명\n" + step.feedback : "", packet].filter(Boolean).join("\n\n");
       const origin: AndroidJob["origin"]={ runId: run.id, stepId:step.id, title: run.title, from: run.council ? "team" : step.phase === "contribution" ? "Cue" : step.phase === "synthesis" ? "team" : "owner" };
       const limit=config.apps[step.role]?.maxInputChars ?? (step.role==="Cue"?3000:8000);
       let parts: ReturnType<typeof nativeContextParts> = [];
       const bodyLength=(readable ? readableAndroidText(id,body) : androidWireText(id,body,unicode)).length;
+      if (step.androidEvidenceFollowUpOf && bodyLength > limit)
+        return { ...link, status:"attention", detail:"앱 입력 한도를 넘는 보충 요청을 확인하세요." };
       if(step.androidContextIds?.length || bodyLength>limit) {
         const digest=createHash("sha256").update(body).digest("hex");
         const legacyFirst=nativeContextId(id,digest,0,nativeContextVersion(limit,readable,unicode,true));
@@ -148,7 +183,10 @@ export async function androidProjectStep(dir: string, run: ProjectRun, index: nu
         if(context.state!=="reply")context=await transport.reply(dir,part.id,!!run.contest);
         if(quotaNotice(context.reply||""))return {...link,...contextLink,nativeReply:context.reply,quota:true,status:"attention",detail:"실제 앱의 참고자료 회신에서 사용량 제한을 확인했습니다."};
         const earlyResult=partIndex===parts.length-1 && context.origin?.runId===run.id && context.origin.stepId===step.id && context.reply && completedPacket(context.reply,step.id,step.role);
-        if(context.state==="reply" && earlyResult)return {...link,...contextLink,androidJobId:context.id,status:"done",quota:false,result:earlyResult,finished:context.replyAt,detail:"마지막 자료에 대한 실제 완료 회신 확인 · 업무를 다시 전송하지 않았습니다."};
+        if(context.state==="reply" && earlyResult){
+          if(acceptsEvidenceReply(run,step,earlyResult))return {...link,...contextLink,androidJobId:context.id,status:"done",quota:false,result:earlyResult,finished:context.replyAt,detail:"마지막 자료에 대한 실제 완료 회신 확인 · 업무를 다시 전송하지 않았습니다."};
+          continue;
+        }
         if(context.state==="reply" && contextAcknowledged(context.reply||"",part.id))continue;
         // An app can hide a reference acknowledgement as its conversation scrolls.
         // Once full delivery is verified, send the separate start request once if
@@ -174,6 +212,8 @@ export async function androidProjectStep(dir: string, run: ProjectRun, index: nu
       if (quotaNotice(job.reply)) return { ...link, nativeReply: job.reply, quota: true, status: "attention", detail: "실제 앱 답변에서 사용량 제한을 확인했습니다. 한도 복구 후 재시도할 수 있습니다." };
       if (result) {
         if (transport === actual) void syncAndroidNotes(dir).catch(() => {});
+        if (!acceptsEvidenceReply(run,step,result) || (step.androidEvidenceFollowUpOf && !hasFollowUpNonce(result,job.id)))
+          return { ...link, ...evidenceFollowUp(run,step,job) };
         return { ...link, status: "done", quota: false, result, finished: job.replyAt, detail: "실제 앱의 요청 ID와 완료 회신 확인" };
       }
       return { ...link, nativeReply: job.reply, status: "attention", detail: "실제 앱 회신을 받았지만 완료 형식이 없습니다. 확인 요청에 답하거나 원문을 검토하세요." };

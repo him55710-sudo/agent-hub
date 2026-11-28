@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { androidProjectStep, usesNativeProjectStep, nativeContextParts, referenceDeliveredToApp, recoverableAndroidForeground } from "../src/lib/project-android";
+import { androidProjectStep, completedAndroidContestReply, usesNativeProjectStep, nativeContextParts, referenceDeliveredToApp, recoverableAndroidForeground } from "../src/lib/project-android";
 import { androidForegroundChanged, androidWireText } from "../src/lib/android-bridge";
 import type { AndroidJob } from "../src/lib/android-bridge";
 import type { ProjectRun } from "../src/lib/project-plan";
 import { nativeJobQuestions } from "../src/lib/android-questions";
+import { openMeeting } from "../src/lib/kirio";
 const run = (): ProjectRun => ({id:"run",project:"hub",title:"연결 검증",brief:"작업",context:"",mode:"connected",at:"now",paused:false,stages:[{id:"step-id",role:"Pickle",work:"검수",status:"pending"}]});
 const transport = (job?: AndroidJob) => {
  let sends=0, reads=0, text="";
@@ -89,6 +90,60 @@ test("a complete parent result on the final delivered context does not send the 
  assert.equal(sent.includes(root),false);
  assert.ok(sent.length>1);
  assert.equal(result?.androidJobId,sent.at(-1));
+});
+test("an unrelated native evidence packet triggers one correlated follow-up without resending the original", async () => {
+ const r=run();
+ r.stages=[];
+ r.council={track:"contest",state:"active",rounds:[],continuous:false,allowCode:false};
+ openMeeting(r,"roles","원래 제안",1);
+ r.council.sharedEvidenceAfter=r.council.rounds[0].id;
+ openMeeting(r,"evidence","원본 검토 자료와 다른 업무 내용",1,"roles");
+ const index=r.stages.findIndex(step=>step.roundId===r.council!.rounds.at(-1)!.id&&step.role==="Cue");
+ const step=r.stages[index], at=new Date().toISOString();
+ const packet=(nonce:string,body:string)=>`AH-DONE ${step.id} Cue\nrequest_id: ${nonce}\n${body}\nAH-END`;
+ const initial:AndroidJob={id:step.id,role:"Cue",state:"reply",origin:{runId:r.id,stepId:step.id,title:r.title,from:"team"},
+  at,replyAt:at,wireText:"",body:"original",reply:packet(step.id,"오늘의 다른 프로젝트 점검"),
+  device:{runtime:"desktop",serial:"127.0.0.1:6610",package:"ai.manus.agents"}};
+ const jobs=new Map([[initial.id,initial]]), sends:AndroidJob[]=[];
+ const app={configured:()=>true,find:(_dir:string,id:string)=>jobs.get(id),reply:async(_dir:string,id:string)=>jobs.get(id)!,
+  lock:async<T>(fn:()=>Promise<T>)=>fn(),send:async(_dir:string,id:string,role:AndroidJob["role"],body:string,origin?:AndroidJob["origin"])=>{
+   const job:AndroidJob={id,role,body,origin,at,state:"submitted",wireText:"",device:initial.device};
+   sends.push(job);jobs.set(id,job);return job;
+  }};
+ Object.assign(step,{status:"waiting",started:at,androidJobId:initial.id,androidContextIds:["original-context"]});
+ assert.equal(completedAndroidContestReply(r,step,initial),undefined);
+ assert.equal(completedAndroidContestReply(r,step,{...initial,reply:packet(step.id,"RISK: 원본의 적용 조건을 확인하지 못했습니다.")})?.status,"done");
+ const followUp=await androidProjectStep("unused",r,index,app);
+ assert.equal(followUp.status,"pending");
+ assert.equal(followUp.androidEvidenceFollowUpOf,initial.id);
+ assert.deepEqual(followUp.previousAndroidJobs,["original-context",initial.id]);
+ assert.notEqual(followUp.androidJobId,initial.id);
+ assert.equal(sends.length,0);
+ Object.assign(step,followUp);
+ r.paused=true;
+ assert.equal((await androidProjectStep("unused",r,index,app)).status,"attention");
+ assert.equal(sends.length,0);
+ r.paused=false;
+ const launched=await androidProjectStep("unused",r,index,app);
+ assert.equal(launched.status,"waiting");
+ Object.assign(step,launched);
+ assert.equal(sends.length,1);
+ const sent=sends[0];
+ assert.match(sent.body,/VERIFIED:/);
+ assert.ok(sent.body.includes(sent.id));
+ assert.doesNotMatch(sent.body,/원본 검토 자료와 다른 업무 내용/);
+ Object.assign(sent,{state:"reply",replyAt:at,reply:packet(initial.id,"VERIFIED: 오래된 회신")});
+ assert.equal((await androidProjectStep("unused",r,index,app)).status,"attention");
+ assert.equal(completedAndroidContestReply(r,step,sent),undefined);
+ sent.reply=packet(sent.id,`request_id: ${initial.id}\nVERIFIED: 중복 번호`);
+ assert.equal((await androidProjectStep("unused",r,index,app)).status,"attention");
+ sent.reply=packet(sent.id,"정기 점검을 마쳤습니다.");
+ const secondInvalid=await androidProjectStep("unused",r,index,app);
+ assert.equal(secondInvalid.status,"attention");
+ assert.equal(secondInvalid.androidEvidenceFollowUpOf,undefined);
+ assert.equal(sends.length,1);
+ sent.reply=packet(sent.id,"VERIFIED: 날짜와 자료 열을 공식 원본에 대조했습니다.");
+ assert.equal((await androidProjectStep("unused",r,index,app)).status,"done");
 });
 test("existing mail conversations never switch transport or duplicate delivery",()=>{
  const r=run();assert.equal(usesNativeProjectStep(r,r.stages[0]),true);

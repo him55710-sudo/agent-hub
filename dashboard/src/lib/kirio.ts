@@ -240,6 +240,12 @@ function hasSharedNotionProof(report?: string) {
   const lines = report?.split("\n") || [];
   return members.every(role => lines.some(line => line.startsWith(role + " · 서비스 원문과 Notion 본문 일치 · ")));
 }
+export function acceptsEvidenceReply(run: ProjectRun, step: Step, result: string) {
+  const council = run.council;
+  const round = council?.rounds.find(item => item.id === step.roundId);
+  if (!council || !round || round.agenda !== "evidence" || !sharesNotionEvidence(council, round)) return true;
+  return Boolean(field(result, "VERIFIED")) || hasFinding(result, hasSharedNotionProof(round.notionEvidence));
+}
 export function evidenceSource(run: ProjectRun, round: Meeting) {
   const proposal: Partial<Record<Agenda, Agenda>> = {
     roleVote: "roles", planVote: "plans", improveVote: "review", finalVote: "revise", nextVote: "next",

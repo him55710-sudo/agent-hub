@@ -39,6 +39,7 @@ export type Step = PlannedAssignment & {
   replies?: MailRecord[];
   previousAttempts?: string[];
   androidJobId?: string;
+  androidEvidenceFollowUpOf?: string;
   notionReviewDraft?: { jobId: string; pageId: string; checkedAt: string };
   androidContextIds?: string[];
   previousAndroidJobs?: string[];
