@@ -1,6 +1,7 @@
 import { decodeHostedSnapshot } from "@/lib/hosted-snapshot";
 import { verifyDeviceToken, writeHostedSnapshot } from "@/lib/hosted-store";
 import { hostedMode } from "@/lib/hosted-access";
+import { BlobPreconditionFailedError } from "@vercel/blob";
 
 export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
@@ -23,6 +24,10 @@ export async function POST(request: Request) {
     const snapshot = decodeHostedSnapshot(JSON.parse(text));
     if (!snapshot || Date.now() - Date.parse(snapshot.at) > 24 * 60 * 60_000) return new Response(null, { status: 400 });
     try { return Response.json({ saved: await writeHostedSnapshot(email, snapshot) }); }
-    catch { return new Response(null, { status: 503 }); }
+    catch (error) {
+      const reason = error instanceof BlobPreconditionFailedError ? "version-conflict" : "storage-unavailable";
+      console.warn("[autoss-hosted] activity storage failed", reason);
+      return new Response(null, { status: 503 });
+    }
   } catch { return new Response(null, { status: 400 }); }
 }

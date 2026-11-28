@@ -1,4 +1,4 @@
-import { get, put } from "@vercel/blob";
+import { BlobNotFoundError, get, head, put } from "@vercel/blob";
 import { createHmac } from "node:crypto";
 import { jwtVerify, SignJWT } from "jose";
 import { getServerSession } from "next-auth";
@@ -45,12 +45,20 @@ export async function readHostedSnapshot(email: string) {
 }
 
 export async function writeHostedSnapshot(email: string, snapshot: HostedSnapshot) {
+  const pathname = path(email);
+  // Use the storage metadata version for the conditional write. Read it before
+  // the uncached body so concurrent replacements cannot overwrite newer data.
+  const metadata = await head(pathname).catch(error => {
+    if (error instanceof BlobNotFoundError) return;
+    throw error;
+  });
+  if (metadata && !metadata.etag) throw Error("Activity blob metadata has no write version.");
   const previous = await readHostedSnapshot(email);
   if (previous && previous.snapshot.at >= snapshot.at) return false;
   if (previous && Date.parse(snapshot.at) - Date.parse(previous.snapshot.at) < 60 * 60_000) return false;
-  await put(path(email), JSON.stringify(snapshot), {
+  await put(pathname, JSON.stringify(snapshot), {
     access: "private", contentType: "application/json", addRandomSuffix: false,
-    allowOverwrite: Boolean(previous), ...(previous?.etag ? { ifMatch: previous.etag } : {}),
+    allowOverwrite: Boolean(metadata), ...(metadata ? { ifMatch: metadata.etag } : {}),
   });
   return true;
 }
