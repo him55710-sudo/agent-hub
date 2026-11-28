@@ -276,6 +276,7 @@ export default function ActivityDesk({
                     </div>
                   ))}
                 </div>
+                {agent.confirmedWaiting > 0 && <p className="activity-hint">발송이 확인된 작업 {agent.confirmedWaiting}건의 회신을 기다리는 중입니다.{agent.deferTightening && " 이 회신까지 반영한 뒤 대기 기준 단축을 다시 평가합니다."}</p>}
                 {agent.followUp && <p className="activity-hint">적용 후 검증 · 새 업무 회신 {agent.followUp.count}/{agent.followUp.required}건</p>}
                 <p className="activity-hint">{!trial ? "비교에 필요한 회신 표본을 모으는 중입니다." :
                   trial.mode === "after-activation"

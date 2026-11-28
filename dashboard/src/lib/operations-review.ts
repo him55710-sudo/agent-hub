@@ -2,7 +2,7 @@ import { assign, createActor, createMachine } from "xstate";
 import { agendaNames, isWorking, members, phaseDependencies, roundSteps, sealed } from "./kirio";
 import type { ActivityEntry } from "./agent-activity";
 import type { ActiveRole } from "./operating-guide";
-import { activeSteps, type ProjectRun } from "./project-plan";
+import { activeSteps, type ProjectRun, type Step } from "./project-plan";
 import { readRuns } from "./project-store";
 import { readLocalJson } from "./local-json";
 import { writeTeamJson } from "./team-feed";
@@ -28,7 +28,7 @@ type PeriodPolicy = SampleCursor & { baseline: number; trial?: PeriodTrial; chec
 type Policy = ReturnType<typeof initial> & SampleCursor & { trials?: Trial[]; followUp?: FollowUp;
   periodsByHour?: Partial<Record<number,PeriodPolicy>>; periodZone?: string };
 type Sample = HandoffTiming & { duration: number; interrupted: boolean };
-type Cycle = { sample: Sample[]; newer: Sample[]; policy: Policy; split: number; now: number; trial?: Trial };
+type Cycle = { sample: Sample[]; newer: Sample[]; policy: Policy; split: number; now: number; openWaits: number[]; trial?: Trial; deferTightening?: boolean };
 type Ledger = Partial<Record<ActiveRole, Policy>>;
 const file = "operations-review.json";
 
@@ -37,6 +37,25 @@ function percentile90(sample: Sample[]) {
   return Math.ceil(ordered[Math.ceil(ordered.length * 0.9) - 1]);
 }
 const candidateWait = (sample: Sample[]) => Math.max(3, Math.min(30, percentile90(sample)));
+
+function waitObservedAt(run: ProjectRun, step: Step, now: number) {
+  const started = Date.parse(step.started || "");
+  if (step.status !== "waiting" || step.quota || !(started <= now) || started < now - windowMs) return;
+  const valid = (at: number) => at >= started && at <= now;
+  const provider = Date.parse((step.threadId ? undefined : step.browserSentAt) || step.cueWebhookDelivery?.acceptedAt || "");
+  if (valid(provider)) return provider;
+  const first = (run.events || []).find(event => {
+    if (event.stepId !== step.id || !valid(Date.parse(event.at))) return false;
+    if (step.threadId) return event.text === "같은 스레드의 완료 회신 대기";
+    if (step.pokeDelivery === "accepted") return event.text.startsWith("Poke API 접수 · ");
+    return Boolean(step.androidJobId) && (event.text === "실제 앱의 입력·전송 확인 · 서비스 답변 대기" ||
+      event.text === "실제 앱 전송 확인 · 같은 요청 ID의 완료 답변 대기");
+  });
+  if (first) return Date.parse(first.at);
+}
+
+const hasOpenCounterexample = (openWaits: number[], baseline: number, candidate: number) =>
+  candidate < baseline && openWaits.some(elapsed => elapsed > candidate);
 
 function loss(sample: Sample[], threshold: number) {
   // Alerting before a normal reply incurs a higher cost than displaying a short wait.
@@ -64,10 +83,11 @@ const reviewMachine = createMachine({
         // A recurring cycle only adopts a better candidate. It can never trigger a resend.
         const baselineLoss = loss(holdout, baseline);
         const candidateLoss = loss(holdout, candidate);
+        const accepted = candidate !== baseline && candidateLoss + minimumGain <= baselineLoss;
         return { trial: { before: baseline, candidate, baselineLoss, candidateLoss, holdout: holdout.length,
-          accepted: candidate !== baseline && candidateLoss + minimumGain <= baselineLoss, checkedAt: context.now } };
+          accepted, checkedAt: context.now }, deferTightening: accepted && hasOpenCounterexample(context.openWaits, baseline, candidate) };
       }),
-      always: "recording",
+      always: [{ guard: ({ context }) => Boolean(context.deferTightening), target: "done" }, { target: "recording" }],
     },
     rechecking: {
       entry: assign(({ context }) => {
@@ -75,10 +95,12 @@ const reviewMachine = createMachine({
         const candidate = context.policy.waitMinutes;
         const baselineLoss = loss(context.newer, before);
         const candidateLoss = loss(context.newer, candidate);
+        const accepted = candidateLoss < baselineLoss + minimumGain;
         return { trial: { mode: "after-activation" as const, before, candidate, baselineLoss, candidateLoss,
-          holdout: context.newer.length, accepted: candidateLoss < baselineLoss + minimumGain, checkedAt: context.now } };
+          holdout: context.newer.length, accepted, checkedAt: context.now },
+          deferTightening: accepted && hasOpenCounterexample(context.openWaits, before, candidate) };
       }),
-      always: "recording",
+      always: [{ guard: ({ context }) => Boolean(context.deferTightening), target: "done" }, { target: "recording" }],
     },
     recording: {
       entry: assign(({ context }) => {
@@ -141,7 +163,7 @@ function validationStart(sample: Sample[], previous: SampleCursor) {
   return Math.floor(sample.length * 2 / 3);
 }
 
-function periodReview(sample: Sample[], baseline: number, now: number, prior?: PeriodPolicy) {
+function periodReview(sample: Sample[], baseline: number, now: number, openWaits: number[], prior?: PeriodPolicy) {
   const previous = prior?.baseline === baseline ? prior : undefined;
   const last = sample.at(-1);
   const cursor = last ? { through:last.stepId, throughAt:last.at } : {};
@@ -151,6 +173,7 @@ function periodReview(sample: Sample[], baseline: number, now: number, prior?: P
     if (fresh.length < followUpMinimum) return previous;
     const baselineLoss = loss(fresh,baseline), candidateLoss = loss(fresh,trial.candidate);
     const keep = trial.active ? candidateLoss < baselineLoss + minimumGain : candidateLoss + minimumGain <= baselineLoss;
+    if (keep && hasOpenCounterexample(openWaits, baseline, trial.candidate)) return previous;
     let state: PeriodCheck["state"];
     if (trial.active) state = keep ? "kept" : "restored";
     else state = keep ? "applied" : "rejected";
@@ -184,14 +207,22 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
   const formatHour = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hourCycle: "h23", hour: "2-digit" });
   const periodIndex = (at: number) => Math.floor(Number(formatHour.format(at))/6);
   const active = runs.filter(run => run.mode === "connected").flatMap(run => activeSteps(run).map(step => ({ run, step })));
+  const confirmed = active.flatMap(({ run, step }) => {
+    const at = waitObservedAt(run, step, now);
+    return at === undefined ? [] : [{ step, at, elapsed: (now - at) / minute }];
+  });
+  const confirmationByStep = new Map(confirmed.map(row => [row.step, row.at]));
   const next: Ledger = { ...ledger };
   const roles = members.map(role => {
     const own = samples.filter(row => row.role === role && !row.interrupted);
+    const ownOpen = confirmed.filter(row => row.step.role === role);
+    const openWaits = ownOpen.map(row => row.elapsed);
     const prior = seedFollowUp(ledger[role] || initial(), now);
     const followUp = prior.followUp;
     const newer = followUp ? own.filter(row => row.started >= followUp.since) : [];
-    const actor = createActor(reviewMachine, { input: { sample: own, newer, policy: prior, split: validationStart(own, prior), now } }).start();
-    const {periodsByHour:_periodsByHour,periodZone:_periodZone,...rolePolicy} = actor.getSnapshot().context.policy;
+    const actor = createActor(reviewMachine, { input: { sample: own, newer, policy: prior, split: validationStart(own, prior), now, openWaits } }).start();
+    const reviewing = actor.getSnapshot().context;
+    const {periodsByHour:_periodsByHour,periodZone:_periodZone,...rolePolicy} = reviewing.policy;
     actor.stop();
     const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, requests: 0, replies: 0 }));
     const counted = new Set<string>();
@@ -211,7 +242,8 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
     const periodsByHour: NonNullable<Policy["periodsByHour"]> = {};
     const periods = samplesByPeriod.map((sample, index) => {
       const startHour=index*6;
-      const result=periodReview(sample,rolePolicy.waitMinutes,now,
+      const openInPeriod = ownOpen.filter(row => periodIndex(Date.parse(row.step.started!)) === index).map(row => row.elapsed);
+      const result=periodReview(sample,rolePolicy.waitMinutes,now,openInPeriod,
         prior.periodZone === timezone ? prior.periodsByHour?.[startHour] : undefined);
       if(result) periodsByHour[startHour]=result;
       const trial=result?.trial;
@@ -223,16 +255,19 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
     const policy = Object.keys(periodsByHour).length ? {...rolePolicy,periodsByHour,periodZone:timezone} : rolePolicy;
     next[role] = policy;
     return { role, hours, policy, sampleSize: own.length,
+      confirmedWaiting: ownOpen.length, deferTightening: Boolean(reviewing.deferTightening),
       sources, periods, followUp: policy.followUp ? {count:newer.length, required:followUpMinimum} : undefined,
       p90: own.length ? percentile90(own) : null };
   });
   const inbox = active.flatMap(({ run, step }) => {
-    const started = Date.parse(step.started || ""), waiting = (now - started) / minute;
+    const started = Date.parse(step.started || ""), confirmedAt = confirmationByStep.get(step);
+    const waiting = (now - (confirmedAt ?? started)) / minute;
     const startHour = Number.isFinite(started) ? periodIndex(started)*6 : undefined;
     const policy = next[step.role], rule=startHour===undefined ? undefined : policy?.periodsByHour?.[startHour]?.trial;
     const limit = rule?.active ? rule.candidate : policy?.waitMinutes ?? initialWait;
     if (step.status !== "attention" && (step.status !== "waiting" || !Number.isFinite(waiting) || waiting < limit)) return [];
-    const reason = step.quota ? "사용량 한도" : step.status === "attention" ? "연결 또는 응답 형식 확인" : "응답 대기 기준 초과";
+    const reason = step.quota ? "사용량 한도" : step.status === "attention" ? "연결 또는 응답 형식 확인" :
+      confirmedAt !== undefined ? "발송 확인 · 회신 대기 기준 초과" : "발송 또는 회신 상태 확인";
     return [{ role: step.role, runId: run.id, stepId: step.id, reason,
       minutes: Number.isFinite(waiting) ? Math.max(0, Math.floor(waiting)) : null,
       ...(step.status==="waiting" && rule?.active ? {period:{startHour:startHour!,limit}} : {}) }];

@@ -42,6 +42,26 @@ test("the wait policy changes only after future samples outperform the incumbent
   assert.equal(omitted.report.inbox.length, 0);
 });
 
+test("a confirmed open reply prevents a fast-only tightening without becoming a completed sample", () => {
+  const awaiting = { id: "current", role: "Cue", work: "운송 확인", status: "waiting", androidJobId: "native-job",
+    started: new Date(now - 25 * minute).toISOString() } as Step;
+  const {run,journal} = inputs(priorReceipts(), [awaiting]);
+  const at = new Date(now - 15 * minute).toISOString();
+  run.events = [{ stepId: awaiting.id, at, text: "원문 자료 1/2 전달 · 실제 앱의 입력·전송 확인 · 서비스 답변 대기" }];
+  const referenceOnly = makeOperationsReview([run], journal, {}, now);
+  assert.equal(referenceOnly.report.roles[0].confirmedWaiting, 0);
+  assert.equal(referenceOnly.report.roles[0].policy.waitMinutes, 4);
+  assert.equal(referenceOnly.report.inbox[0].reason, "발송 또는 회신 상태 확인");
+  run.events.push({ stepId: awaiting.id, at, text: "실제 앱의 입력·전송 확인 · 서비스 답변 대기" });
+  const observed = makeOperationsReview([run], journal, {}, now);
+  assert.equal(observed.report.roles[0].policy.waitMinutes, 12);
+  assert.equal(observed.report.roles[0].sampleSize, 12);
+  assert.equal(observed.report.roles[0].confirmedWaiting, 1);
+  assert.equal(observed.report.roles[0].deferTightening, true);
+  assert.equal(observed.report.inbox[0].minutes, 15);
+  assert.equal(observed.report.inbox[0].reason, "발송 확인 · 회신 대기 기준 초과");
+});
+
 test("an adopted threshold uses only new work, then restores the previous threshold when it underperforms", () => {
   const before = priorReceipts();
   const initial = inputs(before);
@@ -102,6 +122,13 @@ test("a time-specific threshold needs new jobs, follows their start hour and res
   assert.equal(enabled.report.roles[0].periods[2].check?.state,"applied");
   assert.equal(enabled.report.roles[0].periods[2].check?.count,8);
   assert.equal(enabled.report.roles[0].periods[2].rule?.active,true);
+
+  const openAt = new Date(proposed + 4 * minute).toISOString();
+  const open = { id: "current", mode: "connected", stages: [{ id: "current", role: "Cue", status: "waiting",
+    started: openAt, browserSentAt: openAt }] } as ProjectRun;
+  const deferred = makeOperationsReview([ready.run,open],ready.journal,monitoring.next,proposed+18*minute);
+  assert.equal(deferred.report.roles[0].periods[2].rule?.active,false);
+  assert.equal(deferred.report.roles[0].confirmedWaiting,1);
 
   const crossing=Date.parse("2026-11-26T09:05:00Z");
   const waiting=(id:string,start:number)=>({
