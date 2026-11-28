@@ -107,6 +107,51 @@ export async function notionMeetingEvidence(dir:string,run:ProjectRun,source:Mee
   ].join("\n");
 }
 
+export function containsNotionReviewDraft(page: string, requestId: string) {
+  const sections: string[][] = [];
+  let section: string[] | undefined;
+  let fence = "";
+  for (const line of page.split(/\r?\n/)) {
+    if (fence) {
+      if (line.trim() === fence) fence = "";
+      continue;
+    }
+    const openingFence = /^\s*(`{3,}|~{3,})[^`~]*$/.exec(line);
+    if (openingFence) {
+      fence = openingFence[1];
+      continue;
+    }
+    if (/^#{1,2} /.test(line)) {
+      section = /^## 추가 근거 검토(?:\s|$)/.test(line) ? [] : undefined;
+      if (section) sections.push(section);
+    } else {
+      section?.push(displayText(line));
+    }
+  }
+  const matching = sections.filter(lines => lines.includes("request_id · " + requestId) ||
+    lines.includes("request_id: " + requestId));
+  if (matching.length !== 1) return false;
+  const [lines] = matching;
+  const verified = lines.findIndex(line => line.startsWith("VERIFIED:"));
+  const artifact = lines.findIndex(line => /^ARTIFACT:\s*\S/.test(line));
+  return verified >= 0 && artifact > verified &&
+    (lines[verified].slice("VERIFIED:".length).trim().length > 0 || lines.slice(verified + 1, artifact).some(Boolean));
+}
+
+export async function readNotionReviewDraft(dir: string, run: ProjectRun, step: Step): Promise<Step["notionReviewDraft"]> {
+  const job = androidJobs(dir).find(item => item.id === step.androidJobId && item.role === step.role &&
+    item.origin?.runId === run.id && item.origin.stepId === step.id && item.state === "submitted");
+  if (!job) return;
+  const sent = activityJournal(dir).find(item => item.runId === run.id && item.stepId === step.id &&
+    item.jobId === job.id && item.role === step.role && item.direction === "outgoing" && !item.reference);
+  if (!sent) return;
+  const [page] = await readArchiveRecords(dir, ["AUTOSS-ACTIVITY-V2 " + sent.id]);
+  if (page && /^[a-f0-9-]{36}$/i.test(page.pageId) && activityRecordMatches(page.text, sent) &&
+      containsNotionReviewDraft(page.text, step.id)) {
+    return { jobId:job.id, pageId:page.pageId, checkedAt:new Date().toISOString() };
+  }
+}
+
 export function activityReplyProof(page:string, run:ProjectRun, step:Step, body:string, records:ActivityEntry[]) {
   return records.find(row=>row.runId===run.id && row.stepId===step.id && row.role===step.role &&
     row.direction==="incoming" && !row.reference &&

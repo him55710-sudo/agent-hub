@@ -8,7 +8,7 @@ import { operationsReview } from "./operations-review";
 import { syncHostedSnapshot } from "./hosted-link";
 import { interruptFor, releaseCompletedContexts, resumeContext, pauseContext, resumePausedClock } from "./execution-context";
 import { develop } from "./kirio-development";
-import { allNotionBodiesMatch, notionRoundEvidence,notionMeetingEvidence, verifyCouncilArchive } from "./kirio-notion-proof";
+import { allNotionBodiesMatch, notionRoundEvidence,notionMeetingEvidence, readNotionReviewDraft, verifyCouncilArchive } from "./kirio-notion-proof";
 import { syncAndroidNotes } from "./android-notion";
 import { checkCodex } from "./local-codex";
 import { advanceCouncil, advanceTransportHeldContest, applySharedNotionProof, ballotFormatRecoveryTarget, extendMeeting, isBallot, openMeeting, recoverContestRound, reopenMeeting, proposePlanAmendment, proposeRevisionWorkflow, reconcileBallotFormat, resumeContestCouncil, selectPrivatePokeBallot, members, roundSteps, sharedProofWaiting, sharesNotionEvidence, startContestProduction, transportHeldContestRound, type Council, type Meeting } from "./kirio";
@@ -954,6 +954,27 @@ export function startProjectEngine(dir: string) {
         if(index>=0){current[index]=run;writeTeamJson(dir,file,current);}
       }
       const review=run.council?.rounds.at(-1);
+      const draftingCue = run.mode === "connected" && review?.agenda === "evidence" && !review.closed &&
+        (run.council?.state === "active" || transportHeldContestRound(run, now))
+        ? roundSteps(run, review).find(step => step.role === "Cue" && step.status === "waiting" &&
+          step.androidJobId && step.notionReviewDraft?.jobId !== step.androidJobId)
+        : undefined;
+      if (draftingCue && review) {
+        const key = "notion-review-draft:" + draftingCue.androidJobId;
+        if (!busy.has(key) && (proofChecks.get(key) || 0) <= now) {
+          busy.add(key);
+          proofChecks.set(key, now + 4 * 60_000);
+          void readNotionReviewDraft(dir, run, draftingCue).then(draft => {
+            if (!draft) return;
+            change(dir, run.id, current => {
+              const matching = current.stages.find(step => step.id === draftingCue.id);
+              if (!current.paused && !current.suspension && current.council?.rounds.at(-1)?.id === review.id &&
+                  matching?.status === "waiting" && matching.androidJobId === draft.jobId) matching.notionReviewDraft = draft;
+            });
+            proofChecks.delete(key);
+          }).catch(() => {}).finally(() => busy.delete(key));
+        }
+      }
       const formatRecovery = ballotFormatRecoveryTarget(run);
       if (formatRecovery && !evidenceDispatchExists(run, formatRecovery.unstartedEvidence)) {
         const key="ballot-format:"+formatRecovery.round.id;

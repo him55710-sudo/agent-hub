@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareNotionRecord, activityReplyProof, compareCouncilResultSummary } from "../src/lib/kirio-notion-proof";
+import { compareNotionRecord, activityReplyProof, compareCouncilResultSummary, containsNotionReviewDraft } from "../src/lib/kirio-notion-proof";
 import type { ActivityEntry } from "../src/lib/agent-activity";
 import type { ProjectRun, Step } from "../src/lib/project-plan";
 
@@ -39,4 +39,17 @@ test("Notion evidence requires a unique marker and the matching full reply at th
     false,
   );
   assert.equal(compareNotionRecord(body + "\n" + mark, mark, body), false);
+});
+
+test("a named Notion review draft can cite an open request without representing a completed reply", () => {
+  const heading = "## 추가 근거 검토 · 2026-11-28 09:18 KST";
+  const id = "0861f671-c828-4fb9-8c7d-6d00d12d458c";
+  const text = `${heading}\n\nrequest\\_id · ${id}\n\nVERIFIED:\n- 원본 확인\n\nARTIFACT: 보조 검토\n\nRISK: 원자료 미확인`;
+  assert.equal(containsNotionReviewDraft(text,id),true);
+  assert.equal(containsNotionReviewDraft(text,"another"),false);
+  assert.equal(containsNotionReviewDraft(text.replace("ARTIFACT:","## 다른 회차\nARTIFACT:"),id),false);
+  assert.equal(containsNotionReviewDraft("```text\n"+text+"\n```",id),false);
+  assert.equal(containsNotionReviewDraft(text+"\n\n"+text,id),false);
+  assert.equal(containsNotionReviewDraft(text.replace("VERIFIED:","주석 VERIFIED:"),id),false);
+  assert.equal(containsNotionReviewDraft(text.replace("- 원본 확인",""),id),false);
 });

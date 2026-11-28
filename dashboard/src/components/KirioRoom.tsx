@@ -428,6 +428,12 @@ export default function KirioRoom({
                         ? "회차 종료 후 공개"
                         : responseText(s) || s.detail || "회신 대기"}
                     </pre>
+                    {!sealed(run, s) && s.notionReviewDraft && s.notionReviewDraft.jobId === s.androidJobId && (
+                      <p>
+                        같은 요청 번호의 보조 검토 기록 · {time(s.notionReviewDraft.checkedAt)} ·{" "}
+                        <a href={"https://www.notion.so/" + s.notionReviewDraft.pageId.replaceAll("-", "")} target="_blank" rel="noreferrer">Notion 원문</a>
+                      </p>
+                    )}
                   </details>
                 ))}
               </details>
