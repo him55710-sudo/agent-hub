@@ -105,10 +105,7 @@ internal static class AgentHubLauncher
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
         };
-        start.EnvironmentVariables["AGENT_HUB_LOCAL_DIR"] = Path.Combine(Root, "data");
-        start.EnvironmentVariables["AGENT_HUB_LOCAL_PORT"] = Port;
-        start.EnvironmentVariables["NEXT_TELEMETRY_DISABLED"] = "1";
-        start.EnvironmentVariables.Remove("NODE_OPTIONS");
+        ConfigureServerEnvironment(start);
 
         using (var server = Process.Start(start))
         {
@@ -133,6 +130,16 @@ internal static class AgentHubLauncher
                 throw;
             }
         }
+    }
+
+    private static void ConfigureServerEnvironment(ProcessStartInfo start)
+    {
+        start.EnvironmentVariables["AGENT_HUB_LOCAL_DIR"] = Path.Combine(Root, "data");
+        start.EnvironmentVariables["AGENT_HUB_LOCAL_PORT"] = Port;
+        start.EnvironmentVariables["NEXT_TELEMETRY_DISABLED"] = "1";
+        start.EnvironmentVariables.Remove("NODE_OPTIONS");
+        // This switch is only for isolated source previews, never an installed runtime.
+        start.EnvironmentVariables.Remove("AGENT_HUB_OFFLINE_PREVIEW");
     }
 
     private static void StopOwnedServer()

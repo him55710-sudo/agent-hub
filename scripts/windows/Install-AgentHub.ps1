@@ -101,6 +101,7 @@ foreach ($entry in 'src','public','package.json','package-lock.json','next.confi
 
 $oldPath = $env:Path
 $oldTelemetry = $env:NEXT_TELEMETRY_DISABLED
+$oldPreview = $env:AGENT_HUB_OFFLINE_PREVIEW
 $buildProfile = @{
     NEXT_PUBLIC_AUTOSS_PORTABLE = if ($profile.portable) { '1' } else { '0' }
     NEXT_PUBLIC_AUTOSS_TEAM_EMAIL = $profile.team
@@ -112,6 +113,7 @@ Push-Location -LiteralPath $releaseDashboard
 try {
     $env:Path = "$nodeFolder;$oldPath"
     $env:NEXT_TELEMETRY_DISABLED = '1'
+    $env:AGENT_HUB_OFFLINE_PREVIEW = '1'
     foreach ($name in $buildProfile.Keys) {
         $previousProfile[$name] = [Environment]::GetEnvironmentVariable($name)
         [Environment]::SetEnvironmentVariable($name, $buildProfile[$name])
@@ -124,6 +126,7 @@ try {
     Pop-Location
     $env:Path = $oldPath
     $env:NEXT_TELEMETRY_DISABLED = $oldTelemetry
+    $env:AGENT_HUB_OFFLINE_PREVIEW = $oldPreview
     foreach ($name in $previousProfile.Keys) { [Environment]::SetEnvironmentVariable($name, $previousProfile[$name]) }
 }
 [IO.File]::WriteAllText($stagedProfile, ($profile | ConvertTo-Json -Compress))
