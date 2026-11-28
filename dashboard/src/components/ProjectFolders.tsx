@@ -140,6 +140,11 @@ export function FolderIndex({
           placeholder="프로젝트 이름 검색"
         />
       )}
+      {!compact && <details className="simple-disclosure">
+        <summary>자동 분류 {sources.filter(room=>room.project && room.assignment==="automatic").length}건 · 미분류 {sources.filter(room=>!room.project).length}건</summary>
+        <p className="library-empty">프로젝트 이름과 연결된 작업으로 대화·메일을 자동 정리합니다. 대화를 열어 프로젝트를 직접 지정할 수도 있습니다.</p>
+        <SourceRoomList rooms={sources.filter(room=>!room.project)}/>
+      </details>}
       {!compact && (
         <div className="life-filters">
           <select

@@ -24,6 +24,7 @@ export type SubmissionCandidate = {
   size: number;
 };
 export async function sentFiles(title: string): Promise<SubmissionCandidate[]> {
+  if (!TEAM_GMAIL) throw Error("이 장치의 팀 Gmail 계정을 설정하세요.");
   const terms = title.match(/[\p{L}\p{N}]+/gu)?.slice(0, 12) || [];
   if (!terms.length) throw Error("보낸 메일의 제목을 입력하세요.");
   const query = [

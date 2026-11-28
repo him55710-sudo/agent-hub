@@ -58,7 +58,7 @@ export function sharedByOwner(
   cc?: string,
 ) {
   if (
-    !sent ||
+    !TEAM_GMAIL || !sent ||
     emailAddress(from) !== TEAM_GMAIL ||
     !to ||
     /[,;]/.test(to) ||
@@ -74,6 +74,7 @@ export function mailAuthor(
   body: string,
 ) {
   const address = emailAddress(from);
+  if (!address) return;
   const tag = asRole(
     (body
       .trim()

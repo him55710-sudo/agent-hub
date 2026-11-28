@@ -1,8 +1,9 @@
 import type { AgentKey } from "./types";
 
-export const CUE_EMAIL = "lago366@bot.cue.im";
-export const INSTINCT_EMAIL = "wdnkni@mail.instinct.com";
-export const TEAM_GMAIL = "him55710@gmail.com";
+const portable = process.env.NEXT_PUBLIC_AUTOSS_PORTABLE === "1";
+export const CUE_EMAIL = process.env.NEXT_PUBLIC_AUTOSS_CUE_EMAIL || (portable ? "" : "lago366@bot.cue.im");
+export const INSTINCT_EMAIL = process.env.NEXT_PUBLIC_AUTOSS_INSTINCT_EMAIL || (portable ? "" : "wdnkni@mail.instinct.com");
+export const TEAM_GMAIL = process.env.NEXT_PUBLIC_AUTOSS_TEAM_EMAIL || (portable ? "" : "him55710@gmail.com");
 export const TEAM_INBOX_AGENTS = ["Dot", "Pickle"] as const;
 const POKE_TELEGRAM_USERNAME = "interaction_poke_bot";
 
@@ -60,6 +61,7 @@ export function teamMailUrl(agent: string, message = "", priority = "보통"): s
   if (!channel) return undefined;
 
   const route = teamMailRoute(channel.agent);
+  if (!TEAM_GMAIL || !route.recipient) return undefined;
   const body = [
     route.handoff,
     message.trim(),

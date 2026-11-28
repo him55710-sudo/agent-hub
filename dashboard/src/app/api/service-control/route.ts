@@ -8,6 +8,7 @@ import { writeTeamJson } from "@/lib/team-feed";
 import { callConnectedApp } from "@/lib/codex-apps";
 import { pokeReady } from "@/lib/poke";
 import { androidJobs } from "@/lib/android-bridge";
+import { serviceSetup } from "@/lib/service-setup";
 
 export const dynamic = "force-dynamic";
 type Evidence = {
@@ -39,9 +40,14 @@ function read(dir: string): State {
     throw e;
   }
 }
-export function GET() {
+export function GET(request: Request) {
   const dir = getConfig().localDir;
   if (!dir) return jsonError("local", "이 PC의 허브에서 사용하세요.", 404);
+  if (new URL(request.url).searchParams.get("view") === "setup") {
+    try {
+      return NextResponse.json({ agents: serviceSetup(dir) }, { headers: { "Cache-Control": "no-store" } });
+    } catch { return jsonError("setup", "에이전트 연결 상태를 갱신하지 못했습니다.", 503); }
+  }
   const state = read(dir);
   for (const role of ["Cue", "Pickle", "Vooy"] as const) {
     const job = androidJobs(dir).filter(j => j.role === role && j.state === "reply" && j.reply && j.device).at(-1);

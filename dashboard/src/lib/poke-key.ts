@@ -9,7 +9,7 @@ function keyDirectory(localDir: string) {
   return join(dirname(localDir), "connections");
 }
 
-export function protectKey(value: string, operation: "Protect" | "Unprotect", service: "Poke" | "Instagram" | "Cue" = "Poke"): Promise<string> {
+export function protectKey(value: string, operation: "Protect" | "Unprotect", service: "Poke" | "Instagram" | "Cue" | "Telegram" = "Poke"): Promise<string> {
   const executable = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const input = operation === "Protect"
     ? "[Text.Encoding]::UTF8.GetBytes($value)"

@@ -1,9 +1,12 @@
+import { readRuns } from "./project-store";
+import { sealed } from "./kirio";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { androidJobs, type AndroidJob } from "./android-bridge";
 import { callConnectedApp } from "./codex-apps";
 import { writeTeamJson } from "./team-feed";
+import {archiveEnabled} from "./notion-archive";
 
 export type AndroidNote = { marker: string; pageId: string; state: "saved" | "retry"; at: string; detail?: string };
 function read<T>(dir: string, name: string, fallback: T): T {
@@ -13,6 +16,7 @@ function read<T>(dir: string, name: string, fallback: T): T {
 export const androidNotes = (dir: string) => read<Record<string, AndroidNote>>(dir, "android-notion.json", {});
 export function androidNote(job: AndroidJob) {
   if (job.state !== "reply" || !job.reply || !job.device) return;
+  if (job.origin && job.body.startsWith("Context part ") && job.reply.trim() === "AH-CONTEXT-OK " + job.id) return;
   const hash = createHash("sha256").update(job.reply).digest("hex").slice(0, 20);
   const marker = `ANDROID-REPLY ${job.id}:${hash}`;
   const excerpt = job.reply.slice(0, 12000);
@@ -20,6 +24,8 @@ export function androidNote(job: AndroidJob) {
 }
 const host = globalThis as typeof globalThis & { androidNoteWriters?: Set<string> };
 export async function syncAndroidNotes(dir: string) {
+  // The V2 journal stores the complete request and reply in bounded pages.
+  if(archiveEnabled(dir))return;
   const writers = host.androidNoteWriters ??= new Set();
   if (writers.has(dir)) return;
   writers.add(dir);
@@ -27,9 +33,11 @@ export async function syncAndroidNotes(dir: string) {
     const { pageId } = read<{ pageId?: string }>(dir, "service-control.json", {});
     if (!pageId) return;
     const notes = androidNotes(dir);
+    const sealedJobs = new Set(readRuns(dir).flatMap(run => run.stages.filter(step => sealed(run, step)).flatMap(step => [step.id,step.androidJobId,...(step.androidContextIds || [])])));
+    const hiddenRuns = new Set(readRuns(dir).filter(run=>run.council && !run.council.rounds.at(-1)?.closed && (run.council.rounds.at(-1)?.agenda.endsWith("Vote") || run.council.rounds.at(-1)?.agenda==="roles")).map(run=>run.id));
     const pending = androidJobs(dir).map(job => ({ job, note: androidNote(job) })).filter(({ job, note }) => {
       const prior = notes[job.id];
-      if (!note || (prior?.state === "saved" && prior.marker === note.marker && prior.pageId === pageId)) return false;
+      if (sealedJobs.has(job.id) || (job.body.startsWith("Context part ") && job.origin && hiddenRuns.has(job.origin.runId)) || !note || (prior?.state === "saved" && prior.marker === note.marker && prior.pageId === pageId)) return false;
       return prior?.state !== "retry" || Date.now() - Date.parse(prior.at) >= 60000;
     }).slice(0, 6);
     if (!pending.length) return;
@@ -42,7 +50,7 @@ export async function syncAndroidNotes(dir: string) {
     }
     for (const { job, note } of pending) {
       try {
-        if (!text.includes(note!.marker)) {
+        if (!text.split(/\r?\n/).includes(note!.marker)) {
           await callConnectedApp("notion.notion-update-page", { page_id: pageId, command: "insert_content", position: { type: "end" }, content: note!.content });
           text += "\n" + note!.marker;
         }

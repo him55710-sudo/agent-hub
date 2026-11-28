@@ -18,6 +18,7 @@ import {
   deliveries,
   readMailThread,
   mailStatus,
+  sealedMail,
   syncMailbox,
 } from "./team-inbox";
 import { readTeamFeed, TEAM_NOTION_PAGE, writeTeamJson } from "./team-feed";
@@ -185,8 +186,9 @@ async function sync(dir: string) {
     }
   }
   const threads = new Map<string, typeof feed.mail>();
+  const privateMail = sealedMail(dir);
   for (const m of feed.mail)
-    if (m.threadId) {
+    if (m.threadId && !privateMail.hidden(m)) {
       const group = threads.get(m.threadId) || [];
       group.push(m);
       threads.set(m.threadId, group);

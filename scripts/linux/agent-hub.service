@@ -1,0 +1,36 @@
+[Unit]
+Description=Agent Hub project and Telegram worker
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=agenthub
+Group=agenthub
+WorkingDirectory=/opt/agent-hub/dashboard
+StateDirectory=agent-hub
+StateDirectoryMode=0700
+RuntimeDirectory=agent-hub-supervisor
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+UMask=0077
+NoNewPrivileges=true
+Environment=HOME=/var/lib/agent-hub
+Environment=AGENT_HUB_LOCAL_DIR=/var/lib/agent-hub/data
+Environment=AGENT_HUB_LOCAL_PORT=39217
+Environment=AGENT_HUB_ADB_PATH=/usr/bin/adb
+Environment=AGENT_HUB_ADB_SERVER_PORT=5039
+Environment=AGENT_HUB_BROWSER_RESTORE_TABS=1
+Environment=AGENT_HUB_MIGRATE_EGO_JOBS=1
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=NEXT_PUBLIC_AUTOSS_PORTABLE=1
+ExecStart=/usr/bin/node /opt/agent-hub/scripts/linux/Run-AgentHub.mjs
+ExecStartPost=/usr/bin/node /opt/agent-hub/scripts/linux/Wait-AgentHub.mjs
+Restart=always
+RestartSec=10s
+TimeoutStartSec=75s
+TimeoutStopSec=35s
+
+[Install]
+WantedBy=multi-user.target

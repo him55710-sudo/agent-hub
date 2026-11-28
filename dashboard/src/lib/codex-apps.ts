@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { codexEnvironment, findCodex } from "./local-codex";
 
-const ALLOWED = new Set(["notion.fetch", "notion.search", "notion.notion-update-page", "gmail.read_attachment", "gmail.search_emails", "gmail.read_email_thread", "gmail.send_email", "gmail.get_profile", "google_calendar.list_calendars", "google_calendar.search_events", "github.get_repo", "github.fetch", "github.fetch_file", "github.search_issues", "github.fetch_issue", "github.create_blob", "github.create_tree", "github.create_commit", "github.create_branch", "github.update_ref", "github.create_pull_request", "github.add_comment_to_issue"]);
+const ALLOWED = new Set(["notion.fetch", "notion.search", "notion.notion-create-pages", "notion.notion-update-page", "gmail.read_attachment", "gmail.search_emails", "gmail.read_email_thread", "gmail.send_email", "gmail.get_profile", "google_calendar.list_calendars", "google_calendar.search_events", "github.get_repo", "github.fetch", "github.fetch_file", "github.search_issues", "github.fetch_issue", "github.create_blob", "github.create_tree", "github.create_commit", "github.create_branch", "github.update_ref", "github.create_pull_request", "github.add_comment_to_issue"]);
 type ToolResult = { isError?: boolean; structuredContent?: unknown; content?: { type: string; text?: string }[] };
 type Bridge = Awaited<ReturnType<typeof connect>>;
 const shared = globalThis as typeof globalThis & { hubConnector?: Promise<Bridge> };

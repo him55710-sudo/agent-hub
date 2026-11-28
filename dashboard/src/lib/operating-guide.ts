@@ -127,6 +127,16 @@ export const PROJECTS: Project[] = [
       step("Poke", "담당자·기한·원문이 담긴 짧은 알림 문안을 만든다."),
     ],
   },
+  {id:"kirio-quant",title:"Kirio · 퀀트 연구",match:"",goal:"연구, 백테스트, 검증을 운영하고 실제 거래는 오너가 승인합니다.",stages:[]},
+  {id:"kirio-contest",title:"Kirio · 공모전·대회",match:"",goal:"대회 조사, 제작, 검증을 진행하고 외부 제출은 오너가 승인합니다.",stages:[]},
+  {id:"kirio-sns",title:"Kirio · SNS 성장",match:"",goal:"콘텐츠 기획과 검수를 진행하고 외부 게시는 오너가 승인합니다.",stages:[]},
+  {
+    id: "unassigned",
+    title: "미분류",
+    match: "",
+    goal: "요청을 수행하고, 관련 프로젝트가 확인되면 그 프로젝트에 연결한다.",
+    stages: [step("Cue","요청 범위와 관련 프로젝트를 확인한다.")],
+  },
 ];
 export type Capability = {
   native: string;

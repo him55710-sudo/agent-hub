@@ -10,6 +10,11 @@ export function pokeReplyChannel(step:Pick<Step,"pokeReplyChannel"|"started">) {
 }
 export function pokeNotionInstructions(step:Step,project:string,pageId:string) {
   const requestId=step.pokeRequestId||step.id;
+  if(step.messageVersion===2)return [
+    "결과를 기존 Notion 회신 페이지 끝에 일반 텍스트 문단으로 추가해 주세요. 코드 블록이나 인용 블록은 사용하지 마세요. 아래 연결 표지와 각 항목은 각각 새 줄에 적어 주세요. 기존 글은 보존합니다. 사용자 승인 범위의 내부 기록입니다. 같은 회신을 기존 Telegram 대화에도 남겨 주세요.\nhttps://www.notion.so/"+pageId.replaceAll("-",""),
+    `실제 업무를 완료하면 아래 연결 표지 사이에 결과와 근거를 적어 주세요.\n[FROM:Poke]\nAH-DONE ${step.id} Poke\nrequest_id: ${requestId}\n(실제 결과)\nAH-END`,
+    `사용자 확인이 필요하면 [FROM:Poke], request_id: ${requestId}와 함께 AUTOSS-ASK | ${step.id}-1 | ${project} | (질문)을 남겨 주세요. Hub가 답을 같은 대화로 전달합니다.`,
+  ];
   return [
     `Use the existing connected Notion roundtable https://www.notion.so/${pageId.replaceAll("-","")} as the response channel. Append each response as a new plain-text paragraph at the END and preserve existing records. This internal document write is requested by the owner. Repeat your response in the existing Telegram chat. No Gmail creation or sending is needed. Use existing permissions only; if access is unavailable report the blocker in Telegram.`,
     `When the work is complete, append this packet with the actual result:\n[FROM:Poke]\nAH-DONE ${step.id} Poke\nrequest_id: ${requestId}\n(실제 결과와 근거)\nAH-END`,
@@ -27,7 +32,7 @@ function currentReceipt(id:string,started:string,at:string,pageEditedAt?:string,
 export function pokeNotionReply(text:string,id:string,pageId:string,started:string,at:string,pageEditedAt?:string,requestId=id) {
   if(!currentReceipt(id,started,at,pageEditedAt,requestId))return;
   const plain=plainNotion(text);
-  const pattern=new RegExp(`^\\[FROM:Poke\\][ \\t]*\\nAH-DONE ${id} Poke[ \\t]*\\n[\\s\\S]*?^AH-END[ \\t]*(?=\\n|$)`,"gm");
+  const pattern=new RegExp(`^\\[FROM:Poke\\][ \\t]*\\n(?:[ \\t]*\\n)*AH-DONE ${id} Poke[ \\t]*\\n[\\s\\S]*?^AH-END[ \\t]*(?=\\n|$)`,"gm");
   for(const match of [...plain.matchAll(pattern)].reverse()) {
     const body=match[0].trim(),result=completedPacket(body,id,"Poke",true);
     if(result && new RegExp(`\\brequest_id\\s*:\\s*${requestId}\\b`).test(result))return {result,notionReply:{pageId,body,at,...(pageEditedAt?{pageEditedAt}:{})} satisfies PokeNotionReply};

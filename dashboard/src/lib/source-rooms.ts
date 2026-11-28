@@ -4,13 +4,38 @@ import { readLocalRoundtable } from "./local-roundtable";
 import { readTeamFeed, writeTeamJson } from "./team-feed";
 import { deliveries, knownThread } from "./team-inbox";
 import type { SourceRoom } from "./project-library";
+import { readRuns } from "./project-store";
+import { readFolders } from "./project-folders";
+import { projectChoices } from "./project-plan";
+import { inferProject } from "./project-classification";
+import { sealedMail } from "./team-inbox";
+function savedRooms(dir: string): SourceRoom[] {
+  try { return JSON.parse(readFileSync(join(dir,"source-rooms.json"),"utf8")); }
+  catch(error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; return []; }
+}
 export function readSourceRooms(dir: string): SourceRoom[] {
-  try {
-    return JSON.parse(readFileSync(join(dir, "source-rooms.json"), "utf8"));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw e;
+  const manual = savedRooms(dir);
+  const feed = readTeamFeed(dir), runs = readRuns(dir), projects = projectChoices(feed.tasks,readFolders(dir));
+  const privateMail = sealedMail(dir);
+  const candidates = new Map<string,SourceRoom>();
+  for (const job of readLocalRoundtable(dir).jobs || []) {
+    if (job.projectStep) continue;
+    const id = job.chatId || job.id, key = "chat:"+id;
+    const previous = candidates.get(key);
+    if (previous && previous.at >= job.updatedAt) continue;
+    candidates.set(key,{kind:"chat",id,role:job.role,title:job.topic || job.requestRtId,at:job.updatedAt,
+      project:inferProject((job.topic || "")+"\n"+("prompt" in job && typeof job.prompt==="string" ? job.prompt : ""),projects) || "",assignment:"automatic"});
   }
+  for (const mail of feed.mail) {
+    if (!mail.threadId || privateMail.hidden(mail)) continue;
+    const key = "mail:"+mail.threadId, previous = candidates.get(key);
+    if (previous && previous.at >= mail.at) continue;
+    const run = runs.find(run=>run.stages.some(step=>step.threadId===mail.threadId || step.mailReplyThreadId===mail.threadId));
+    candidates.set(key,{kind:"mail",id:mail.threadId,role:mail.role || mail.inboxAgent || "미배정",title:mail.subject,at:mail.at,
+      project:run?.project || inferProject(mail.subject+"\n"+mail.snippet,projects) || "",assignment:"automatic"});
+  }
+  for (const room of manual) candidates.set(room.kind+":"+room.id,room);
+  return [...candidates.values()];
 }
 export function bindSourceRoom(
   dir: string,
@@ -18,7 +43,7 @@ export function bindSourceRoom(
   id: string,
   project: string,
 ) {
-  const rooms = readSourceRooms(dir),
+  const rooms = savedRooms(dir),
     old = rooms.find((r) => r.kind === kind && r.id === id);
   if (old?.project === project) return old;
   let room: SourceRoom;
@@ -53,7 +78,7 @@ export function bindSourceRoom(
   } else throw Error("지원하지 않는 대화입니다.");
   writeTeamJson(dir, "source-rooms.json", [
     ...rooms.filter((r) => r !== old),
-    room,
+    {...room,assignment:"manual"},
   ]);
   return room;
 }

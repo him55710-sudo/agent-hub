@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 
 const execute = promisify(execFile);
 export type AndroidRuntime = "desktop" | "app-player";
@@ -10,8 +10,31 @@ export const ANDROID_RUNTIMES = {
   "app-player": { label: "BlueStacks 5 App Player", folder: "BlueStacks_nxt", port: 5555, serverPort: 5037 },
 } as const;
 
+function managedAdbPort(runtime: AndroidRuntime) {
+  const value = process.env.AGENT_HUB_ADB_SERVER_PORT;
+  return runtime === "app-player" && value && /^\d{4,5}$/.test(value) &&
+    Number(value) >= 1024 && Number(value) <= 65535 ? value : undefined;
+}
+
 export function androidEnvironment(runtime: AndroidRuntime) {
-  return { ...process.env, ANDROID_ADB_SERVER_PORT: String(ANDROID_RUNTIMES[runtime].serverPort) };
+  const managed = managedAdbPort(runtime);
+  const environment: NodeJS.ProcessEnv = { ...process.env, ANDROID_ADB_SERVER_PORT: managed || String(ANDROID_RUNTIMES[runtime].serverPort) };
+  if (managed) {
+    delete environment.ADB_SERVER_SOCKET;
+    delete environment.ANDROID_ADB_SERVER_ADDRESS;
+  }
+  return environment;
+}
+
+export function managedAndroidReady(serial: string, runtime: AndroidRuntime, now = Date.now()) {
+  if (!managedAdbPort(runtime)) return true;
+  const directory = process.env.RUNTIME_DIRECTORY;
+  if (!directory || !isAbsolute(directory)) return false;
+  try {
+    const { online, at } = JSON.parse(readFileSync(join(directory, "android-ready.json"), "utf8"));
+    return typeof at === "number" && now - at >= 0 && now - at < 45_000 &&
+      Array.isArray(online) && online.includes(serial);
+  } catch { return false; }
 }
 
 export async function androidExecutable(runtime: AndroidRuntime) {

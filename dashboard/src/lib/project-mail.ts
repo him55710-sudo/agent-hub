@@ -30,7 +30,15 @@ export function projectMailReply(
     if (!message.sent || sender === recipient) sawReply = true;
     if (!message.bodyAvailable) continue;
     const result = completedPacket(message.body, step.id, step.role, sharedRelay || (Boolean(step.turnId) && sender === TEAM_GMAIL));
-    if (result) return { sawReply: true, result, at: message.at, shared: sender === TEAM_GMAIL };
+    if (result) return { sawReply: true, result, at: message.at, shared: sender === TEAM_GMAIL, messageId: message.id };
   }
   return { sawReply, result: undefined };
+}
+
+export function detachedMailReply(step: Step, recipient: string,
+  threads: { threadId: string; messages: ThreadMessage[] }[]) {
+  return threads.flatMap(thread => {
+    const reply = projectMailReply(thread.messages, step, recipient);
+    return reply.result && reply.at ? [{ ...thread, reply }] : [];
+  }).sort((left, right) => Date.parse(left.reply.at!) - Date.parse(right.reply.at!))[0];
 }
