@@ -159,6 +159,22 @@ test("Cue joins a unique unchanged line when a scroll changes its accessibility 
   assert.equal(mergeCueReplyPages([header,shared+"\n"+shared],after),undefined);
   assert.equal(mergeCueReplyPages(before,[shared.replace("동일 문장","수정 문장"),after[1]]),undefined);
 });
+test("Cue reads a reply end below an extra wrapper around inline Notion links", () => {
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const job = {id,role:"Cue",body:"검토"} as AndroidJob;
+  const packet = `AH-DONE ${id} Cue\nrequest_id: ${id}\nVERIFIED: 공개 원문 대조`;
+  const p = "ai.manus.agents";
+  const view = (children: string) => `<node package="${p}" class="android.view.View">${children}</node>`;
+  const text = (value: string) => `<node package="${p}" class="android.view.View" bounds="[48,30][920,530]" text="${value.replaceAll("\n","&#10;")}"/>`;
+  const link = `<node package="${p}" class="android.widget.Button" bounds="[69,578][240,627]" text="Notion 원문 기록"/>`;
+  const end = "Notion에 기록했습니다.\nAH-END";
+  const nodes = androidNodes(`<node package="${p}" class="android.widget.ScrollView" bounds="[0,0][1600,780]">${view(text(packet))}${view(view(link + text(end)))}</node>`);
+  const groups = cuePacketGroups(nodes, []);
+  assert.deepEqual(groups, [[packet, "Notion 원문 기록", end]]);
+  assert.equal(cuePagedPacket(groups[0], job), [packet, "Notion 원문 기록", end].join("\n"));
+  assert.equal(cuePagedPacket(groups[0], {...job, id:"different"}), undefined);
+  assert.equal(cuePacketGroups(nodes, [end]).flat().includes(end), false);
+});
 test("Pickle's separate paragraph bubbles are ordered on screen and bounded by the exact receipt",()=>{
  const id="12345678-1234-1234-1234-123456789abc",job={id,role:"Pickle",body:"request"} as AndroidJob;
  const paragraph=(text:string,y:number)=>'<node package="com.pickle.client" class="android.view.View"><node package="com.pickle.client" class="android.widget.TextView" bounds="[138,'+y+'][800,'+(y+80)+']" text="'+text.replaceAll("\n","&#10;")+'"/></node>';

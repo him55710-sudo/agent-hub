@@ -889,11 +889,24 @@ export function vooyPacket(blocks: string[], job: AndroidJob) {
 function cueConversationRows(nodes: AndroidNode[], wires: string[]) {
   const own = nodes.filter(node => node.packageName === "ai.manus.agents");
   const views = new Map(own.filter(node => node.className === "android.widget.ScrollView").map(node => [node.index,node]));
+  const childrenByParent = new Map<number, AndroidNode[]>();
+  for (const node of own) {
+    if (node.parentIndex === undefined) continue;
+    const siblings = childrenByParent.get(node.parentIndex) ?? [];
+    siblings.push(node);
+    childrenByParent.set(node.parentIndex, siblings);
+  }
+  const visibleText = (node: AndroidNode): AndroidNode[] => {
+    if (node.editable) return [];
+    if ((node.text || node.description).trim()) return [node];
+    // Cue wraps reply rows that contain inline Notion links in another View.
+    return node.className === "android.view.View" ? (childrenByParent.get(node.index) ?? []).flatMap(visibleText) : [];
+  };
   const bounds = (node: AndroidNode) => node.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
   return own.flatMap(row => {
     const view = row.parentIndex === undefined ? undefined : views.get(row.parentIndex);
     if (!view) return [];
-    const children = own.filter(node => node.parentIndex === row.index && !node.editable && (node.text || node.description).trim());
+    const children = (childrenByParent.get(row.index) ?? []).flatMap(visibleText);
     const textNodes = children.length ? children : row.editable ? [] : [row];
     const texts = textNodes.map(node => (node.text || node.description).trim()).filter(Boolean);
     const quoted = texts.some(text => text.includes("Agent Hub owner request") ||
