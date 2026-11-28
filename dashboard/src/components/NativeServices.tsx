@@ -59,6 +59,7 @@ export default function NativeServices() {
     [selectors, setSelectors] = useState({ input: "", send: "", response: "" });
   const [message, setMessage] = useState(""),
     [cue, setCue] = useState(""),
+    [setupNotice, setSetupNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const cueId = useRef<string | undefined>(undefined),
@@ -107,6 +108,7 @@ export default function NativeServices() {
     setMobile(undefined);
     setNodes([]);setShot(0);setPackage("");setSelectors({input:"",send:"",response:""});
     phoneId.current=undefined;
+    setSetupNotice("");
   }
   function openSettings(selected: SetupRole, route?: Setup["route"]) {
     const reveal = (control?: HTMLElement | null) => {
@@ -135,6 +137,7 @@ export default function NativeServices() {
         setRole(selected); setPackage(mobile.config.apps[selected]?.package || "");
         setNodes([]); setShot(0); setSelectors({ input: "", send: "", response: "" });
         phoneId.current = undefined;
+        setSetupNotice("");
       }
     }
     reveal(androidPanel.current);
@@ -169,6 +172,15 @@ export default function NativeServices() {
       setNodes(r.nodes);
       setShot(Date.now());
     }
+  }
+  async function setupChat() {
+    setSetupNotice("");
+    const result = await act("/api/android-bridge", { action: "setup-chat", role });
+    if (!result) return;
+    setPackage(result.package);
+    setSetupNotice(result.state === "saved"
+      ? role + " 채팅을 연결했습니다. 첫 요청에서 전송 버튼과 원문을 확인합니다."
+      : role + " 채팅을 확인했습니다. 기존 연결 설정을 사용합니다.");
   }
   async function map() {
     const app: AndroidApp = { package: pkg };
@@ -329,6 +341,7 @@ export default function NativeServices() {
                   setShot(0);
                   setSelectors({input:"",send:"",response:""});
                   phoneId.current = undefined;
+                  setSetupNotice("");
                 }}
               >
                 {androidRoles.filter(agent=>scope ? agent === scope : !mobile.config.devices?.[agent]).map(agent => (
@@ -336,8 +349,13 @@ export default function NativeServices() {
                 ))}
               </select>
             </label>
+            <p>BlueStacks에서 선택한 앱에 로그인하고, 입력칸이 비어 있는 채팅을 열어 두세요.</p>
+            <button type="button" className="ops-primary" disabled={busy} onClick={() => void setupChat()}>
+              현재 {role} 채팅 자동 연결
+            </button>
+            {setupNotice && <p role="status">{setupNotice}</p>}
             <details>
-              <summary>설치된 앱과 채팅 요소 지정</summary>
+              <summary>설치된 앱 직접 선택</summary>
               <label>
                 Android 앱 패키지
                 <select

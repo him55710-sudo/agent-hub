@@ -1,9 +1,7 @@
 import { Parser } from "htmlparser2";
 import { questionText } from "./agent-questions";
-import { androidNodes, vooyReplyBlocks } from "./android-bridge";
-
-export const androidApps = { Cue: "ai.manus.agents", Pickle: "com.pickle.client", Vooy: "com.vooy.mobile" } as const;
-export type AndroidRole = keyof typeof androidApps;
+import { androidApps, androidNodes, vooyReplyBlocks, type AndroidRole } from "./android-bridge";
+export { androidApps, type AndroidRole } from "./android-bridge";
 
 // Only visible message text is collected. Authentication screens and text being composed are excluded.
 export function visibleConversation(xml: string, role: AndroidRole) {

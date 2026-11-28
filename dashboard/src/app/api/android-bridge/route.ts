@@ -13,6 +13,7 @@ import {
   androidReplyInspectionBudget,
   screenshotAndroid,
   sendAndroidMessage,
+  setUpAndroidChat,
   submitAndroidMessage,
   useSharedAndroidDevice,
 } from "@/lib/android-bridge";
@@ -79,6 +80,8 @@ export async function POST(req: Request) {
       }
       if (v.action === "capture")
         return NextResponse.json(await captureAndroid(dir, v.open === false ? undefined : role));
+      if (v.action === "setup-chat" && (role === "Cue" || role === "Pickle" || role === "Vooy"))
+        return NextResponse.json(await setUpAndroidChat(dir, role, v.inspect === true));
       if (v.action === "map" && role && v.app && typeof v.app === "object") {
         await mapAndroidApp(dir, role, v.app);
         return NextResponse.json({ ok: true });

@@ -14,6 +14,8 @@ import { androidInputArtifact, pasteAndroidText } from "./android-input";
 import { androidEnvironment, androidExecutable, androidRuntimeList, type AndroidRuntime } from "./android-runtime";
 
 const execute = promisify(execFile);
+export const androidApps = { Cue: "ai.manus.agents", Pickle: "com.pickle.client", Vooy: "com.vooy.mobile" } as const;
+export type AndroidRole = keyof typeof androidApps;
 export type AndroidNode = {
   index: number;
   parentIndex?: number;
@@ -32,6 +34,7 @@ export type AndroidNode = {
 type Selector = Pick<AndroidNode, "resource" | "className" | "description"> & { anchor?: "input-bottom-right" };
 export type AndroidApp = {
   package: string;
+  verifyComposerSend?: true;
   maxInputChars?: number;
   requiredMarkers?: string[];
   input?: Selector;
@@ -355,6 +358,68 @@ export async function captureAndroid(dir: string, role?: ActiveRole) {
   const nodes = await hierarchy(dir);
   return { at: new Date().toISOString(), nodes };
 }
+
+const chatProfiles = {
+  Cue: {
+    markers: ["채팅", "음성 통화"], inputLabel: "", sendClass: "android.widget.ImageView", sendLabel: "",
+    responseClass: "android.view.View",
+  },
+  Pickle: {
+    markers: ["첨부 추가", "채팅"], inputLabel: "", sendClass: "android.view.View", sendLabel: "보내기",
+    responseClass: "android.widget.TextView",
+  },
+  Vooy: {
+    markers: ["추가 메뉴", "대화방 메뉴 열기"], inputLabel: "메시지 입력", sendClass: "android.widget.Button", sendLabel: "메시지 전송",
+    responseClass: "android.widget.TextView",
+  },
+} as const;
+
+export function recognizeAndroidChat(role: AndroidRole, nodes: AndroidNode[]): AndroidApp {
+  const profile = chatProfiles[role];
+  const app: AndroidApp = { package: androidApps[role], requiredMarkers: [...profile.markers], verifyComposerSend: true };
+  const own = verifyAndroidChat(nodes, app);
+  if (own.some(node => (node.editable || node.clickable) &&
+      /^(?:sign in|log in|로그인(?:하기)?|비밀번호 입력|인증번호 입력)$/i.test(node.description || node.text)))
+    throw Error("앱 로그인과 인증을 마친 뒤 실제 채팅을 열어 주세요.");
+  const inputs = own.filter(node => node.editable);
+  const input = inputs[0];
+  if (inputs.length !== 1 || !input.enabled || input.text.trim() ||
+      input.description !== profile.inputLabel || !androidBounds(input))
+    throw Error("지원하는 채팅의 빈 메시지 입력칸을 확인하세요. 직접 연결할 수도 있습니다.");
+  const messageView = own.some(node => {
+    if (!androidBounds(node)) return false;
+    if (role === "Pickle") return node.scrollable && node.className === "android.view.View";
+    return node.className === "android.widget.ScrollView" && (role === "Cue" || node.description === "대화 내용");
+  });
+  if (!messageView) throw Error("대화 내용을 확인하지 못했습니다. 실제 채팅을 연 뒤 다시 확인하세요.");
+  return {
+    ...app,
+    input: { className: input.className, resource: input.resource, description: profile.inputLabel },
+    send: { className: profile.sendClass, resource: "", description: profile.sendLabel,
+      ...(role === "Cue" ? { anchor: "input-bottom-right" as const } : {}) },
+    response: { className: profile.responseClass, resource: "", description: "" },
+  };
+}
+
+export async function setUpAndroidChat(dir: string, role: AndroidRole, inspect: boolean) {
+  const expected = androidApps[role];
+  const confirmApp = async () => {
+    if (await currentAndroidPackage(dir) !== expected)
+      throw Error("BlueStacks에 로그인한 뒤 연결할 " + role + " 채팅 화면을 열어 주세요.");
+  };
+  await confirmApp();
+  const detected = recognizeAndroidChat(role, await hierarchy(dir));
+  await confirmApp();
+  const config = androidConfig(dir);
+  const existing = config.apps[role];
+  if (inspect) return { state: "verified" as const, package: expected };
+  if (existing && existing.package !== detected.package)
+    throw Error("기존 앱 패키지가 다릅니다. 직접 연결 설정에서 확인하세요.");
+  if (existing?.input && existing.send && existing.response) return { state: "already-configured" as const, package: existing.package };
+  config.apps[role] = { ...detected, ...(existing?.maxInputChars ? { maxInputChars: existing.maxInputChars } : {}) };
+  writeTeamJson(dir, "android-bridge.json", config);
+  return { state: "saved" as const, package: expected };
+}
 export async function screenshotAndroid(dir: string,timeoutMs=20000) {
   for(let attempt=0;attempt<2;attempt++){
     const image=(await adb(dir, ["exec-out", "screencap", "-p"], true,timeoutMs)).stdout as Buffer;
@@ -369,6 +434,23 @@ export function verifyAndroidChat(nodes: AndroidNode[], app: AndroidApp) {
   if (app.requiredMarkers?.some(marker=>!own.some(n=>n.text===marker || n.description===marker)))
     throw Error("연결할 때 확인한 채팅 화면이 아닙니다. 앱의 대화창을 다시 여세요.");
   return own;
+}
+function androidBounds(node: AndroidNode) {
+  const match = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/.exec(node.bounds);
+  if (!match) return;
+  const [left, top, right, bottom] = match.slice(1).map(Number);
+  if (right > left && bottom > top) return [left, top, right, bottom] as const;
+}
+
+export function verifyAndroidComposerSend(input: AndroidNode, send: AndroidNode) {
+  const field = androidBounds(input), button = androidBounds(send);
+  if (field && button && send.clickable) {
+    const height = field[3] - field[1];
+    const x = (button[0] + button[2]) / 2, y = (button[1] + button[3]) / 2;
+    if (x >= field[2] - height && x <= field[2] + height * 2 &&
+        y >= field[1] - height / 2 && y <= field[3] + height * 1.5) return;
+  }
+  throw Error("입력칸 옆의 전송 버튼을 확인하지 못했습니다. 앱에 준비된 초안을 확인하세요.");
 }
 export async function waitAndroidChat(read:()=>Promise<AndroidNode[]>,app:AndroidApp,pause=()=>new Promise<void>(resolve=>setTimeout(resolve,250))) {
   // Launching an app can return before its chat header has appeared. Only observe;
@@ -545,8 +627,10 @@ export async function submitAndroidMessage(dir: string, id: string) {
       delete job.draftParked;
     }
     if (nodes.some(n => /Button$/.test(n.className) && ["붙여넣기", "전체 선택", "Paste", "Select all"].includes(n.text || n.description))) throw Error("텍스트 편집 메뉴가 열려 있습니다. 입력칸을 한 번 눌러 닫은 뒤 전송하세요.");
-    if (element(nodes,app.input).text!==job.wireText) throw Error("앱 초안이 변경됐습니다. 원문을 확인하세요.");
+    const input = element(nodes, app.input);
+    if (input.text !== job.wireText) throw Error("앱 초안이 변경됐습니다. 원문을 확인하세요.");
     const send=element(nodes,app.send);
+    if (app.verifyComposerSend) verifyAndroidComposerSend(input, send);
     if (!contextMaySend(dir, job.origin?.runId,job.origin?.stepId||job.id)) return job;
     // Persist the ambiguous boundary before the irreversible send click.
     job.state="sending"; job.detail="실제 앱에서 전송 확인 중";
