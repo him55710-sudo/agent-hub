@@ -9,7 +9,7 @@ export interface AgentAdapter {
   getCapabilities(): { messages: boolean; files: boolean; usage: boolean };
   getUsage(): Promise<{ limited: boolean; remaining: number | null }>;
   validateMessage?(message: BusMessage, session: BusSession): string | undefined;
-  submit(message: BusMessage, session: BusSession): Promise<AdapterObservation>;
+  submit(message: BusMessage, session: BusSession, progress?: (state: AdapterObservation) => void): Promise<AdapterObservation>;
   observe(message: BusMessage, session: BusSession): Promise<AdapterObservation>;
 }
 // Adding an adapter does not rename or erase the messages written by an older agent.

@@ -36,7 +36,7 @@ export function createMessagePump(dir: string, registry: AgentRegistry) {
               return;
             }
             const claimed=claimBusMessage(dir,message.id);
-            if (claimed) apply(claimed,await adapter.submit(claimed,session));
+            if (claimed) apply(claimed,await adapter.submit(claimed,session,state=>apply(claimed,state)));
           } else apply(message,await adapter.observe(message,session));
         } catch (error) {
           const current=readBus(dir).messages.find(m=>m.id===message.id);

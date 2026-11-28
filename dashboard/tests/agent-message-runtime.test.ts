@@ -57,13 +57,16 @@ test("overlapping ticks cannot double claim a role, and a slow provider does not
   let finish!:()=>void; const pending=new Promise<void>(resolve=>{finish=resolve;});
   try {
     let calls=0;
-    const registry=new AgentRegistry().register(adapter("Cue",{async submit(message){calls++;await pending;return{receipt:proof(message,"Cue 결과")};}}))
+    const registry=new AgentRegistry().register(adapter("Cue",{async submit(message,_session,progress){calls++;
+      progress?.({delivery:"dispatching",issue:"실제 앱 대화·입력칸 확인 중"});
+      await pending;return{receipt:proof(message,"Cue 결과")};}}))
       .register(adapter("Instinct",{async submit(message){return{receipt:proof(message,"Instinct 결과")};}}));
     enqueueOwnerMessage(dir,session.id,"Cue","요청 1",randomUUID());
     const fast=enqueueOwnerMessage(dir,session.id,"Instinct","요청 2",randomUUID());
     const pump=createMessagePump(dir,registry),first=pump.tick();
     await pump.tick();await new Promise(resolve=>setImmediate(resolve));
     assert.equal(calls,1);assert.equal(readBus(dir).messages.find(m=>m.id===fast.id)!.work,"done");
+    assert.equal(readBus(dir).messages.find(m=>m.to==="Cue")!.issue,"실제 앱 대화·입력칸 확인 중");
     finish();await first;
     assert.equal(pump.busy.size,0);
   }finally{finish();cleanup();}

@@ -75,7 +75,7 @@ function actualAdapter(dir: string, role: ActiveRole): AgentAdapter {
       return limit&&actual.length>limit ? `이 앱의 ${limit}자 제한을 넘습니다. 원문을 줄이거나 다른 에이전트에게 맡겨 주세요. 자동으로 자르지 않습니다.` : undefined;
     },
     observe,
-    async submit(message,session) {
+    async submit(message,session,progress) {
       validate(message,session,role);
       const body=busWireMessage(message,session), bound=origin(message,session);
       if (!busMaySend(dir,bound.runId,message.id,{role,body})) throw Error("이 대화의 발송 권한이 보류되었습니다.");
@@ -85,11 +85,16 @@ function actualAdapter(dir: string, role: ActiveRole): AgentAdapter {
         return {delivery:"accepted"};
       }
       if (transport === "android") {
-        await androidLock(async()=>{
-          const job=await sendAndroidMessage(dir,message.id,role,body,{...bound,from:"team"},true);
-          if (job.state === "prepared") await submitAndroidMessage(dir,message.id);
+        progress?.({delivery:"dispatching",issue:"Android 기기 사용 대기"});
+        const job=await androidLock(async()=>{
+          progress?.({delivery:"dispatching",issue:"실제 앱 대화·입력칸 확인 중"});
+          const prepared=await sendAndroidMessage(dir,message.id,role,body,{...bound,from:"team"},true);
+          return prepared.state === "prepared" ? submitAndroidMessage(dir,message.id) : prepared;
         },{dir,role});
-        return observe(message,session);
+        // Publish the send result before a potentially long, separately locked
+        // reply scan. A missing outgoing acknowledgement must be visible now.
+        if(job.state==="reply")return observe(message,session);
+        return {delivery:job.state==="submitted"?"delivered":job.state==="uncertain"?"uncertain":"accepted",issue:job.detail};
       }
       enablePokeWebReceipts(dir); startBrowserBridge(dir); startEgoBridge(dir);
       const result=await sendPokeMessage(body,()=>busMaySend(dir,bound.runId,message.id));
