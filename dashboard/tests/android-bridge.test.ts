@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { androidNodes, androidWireText, sendAndroidMessage, connectAndroid, androidLock, readAndroidReply, verifyAndroidChat, extractAndroidReply, selectAndroidElement, focusedAndroidPackage, observeAndroidReplies, androidJobs, androidMessageVisible, androidBusy, androidDeviceConfig, useSharedAndroidDevice, verifyJobDevice, type AndroidJob } from "../src/lib/android-bridge";
 import { androidEnvironment } from "../src/lib/android-runtime";
 import { androidInputArtifact } from "../src/lib/android-input";
-import { cueReplyGroups, cuePagedPacket, pickleReplyGroups, pickleReplyBlocks, picklePagedPacket, vooyReplyBlocks, mergeAndroidReplyPages, vooyPacket } from "../src/lib/android-bridge";
+import { cueReplyGroups, cuePacketGroups, cuePagedPacket, pickleReplyGroups, pickleReplyBlocks, picklePagedPacket, vooyReplyBlocks, mergeAndroidReplyPages, vooyPacket } from "../src/lib/android-bridge";
 import { waitAndroidChat } from "../src/lib/android-bridge";
 import {conversationScrollX,hasPagedAndroidReply,mergePickleReplyPages} from "../src/lib/android-bridge";
 import {contextAcknowledged} from "../src/lib/android-bridge";
@@ -117,6 +117,29 @@ test("a paged Cue reply requires an overlapping message, its header, nonce and e
  assert.equal(cuePagedPacket(joined,job),joined.join("\n"));
  assert.equal(cuePagedPacket(joined,{...job,id:"different"}),undefined);
  assert.equal(cueReplyGroups(group(["Agent Hub owner request.","request_id: abc-123\nAH-END"]),[]).length,0);
+});
+test("Cue can put the review and its end marker in adjacent reply bubbles across viewports", () => {
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const job = {id,role:"Cue",body:"검토"} as AndroidJob;
+  const header = `AH-DONE ${id} Cue\nrequest_id: ${id}`;
+  const review = "VERIFIED: 실제 지역 자료의 항목을 원본과 대조하고 해당 범위를 별도로 기록했습니다.";
+  const tail = "Notion 원문 기록에 근거를 반영했습니다.\nAH-END";
+  const row = (text:string, y:number, x=48, right=1319) => '<node package="ai.manus.agents" class="android.view.View">' +
+    `<node package="ai.manus.agents" class="android.view.View" bounds="[${x},${y}][${right},${y+100}]" text="${text.replaceAll("\n","&#10;")}"/>` + "</node>";
+  const view = (...rows:string[]) => androidNodes('<node package="ai.manus.agents" class="android.widget.ScrollView" bounds="[0,0][1600,780]">' + rows.join("") + '</node>');
+  const older = cuePacketGroups(view(row(header,0),row(review,120)),[]);
+  const newer = cuePacketGroups(view(row(review,0),row(tail,120)),[]);
+  assert.deepEqual(older,[[header,review]]);
+  assert.deepEqual(newer,[[review,tail]]);
+  const joined = mergeAndroidReplyPages(older[0],newer[0])!;
+  assert.equal(cuePagedPacket(joined,job),[header,review,tail].join("\n"));
+  assert.equal(cuePagedPacket(joined,{...job,id:"another"}),undefined);
+  assert.equal(cuePagedPacket([header,"request_id: old",review,tail],job),undefined);
+  assert.equal(cuePagedPacket([header,"AH-DONE other Cue",review,tail],job),undefined);
+  assert.deepEqual(cuePacketGroups(view(row(header,0),row("사용자가 입력한 말",120,300,1575),row(tail,240)),[]),
+    [[header],["사용자가 입력한 말"],[tail]]);
+  assert.deepEqual(cuePacketGroups(view(row(header,0),row("known quoted outgoing",120),row(tail,240)),["known quoted outgoing"]),
+    [[header],[tail]]);
 });
 test("Pickle's separate paragraph bubbles are ordered on screen and bounded by the exact receipt",()=>{
  const id="12345678-1234-1234-1234-123456789abc",job={id,role:"Pickle",body:"request"} as AndroidJob;

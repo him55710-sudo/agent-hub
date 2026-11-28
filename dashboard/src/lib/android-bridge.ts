@@ -624,12 +624,14 @@ function guardedReplyHierarchy(dir: string, mayRead: () => boolean) {
   return hierarchy(dir);
 }
 export function hasPagedAndroidReply(nodes:AndroidNode[],app:AndroidApp,job:AndroidJob,wires:string[]){
-  const blocks=app.package==="ai.manus.agents"?cueReplyGroups(nodes,wires).flat():app.package==="com.pickle.client"?pickleReplyBlocks(nodes,wires):vooyReplyBlocks(nodes);
+  const cue = app.package === "ai.manus.agents";
+  const cueGroups = cue ? cuePacketGroups(nodes,wires) : [];
+  const blocks=cue?cueGroups.flat():app.package==="com.pickle.client"?pickleReplyBlocks(nodes,wires):vooyReplyBlocks(nodes);
   const headers=blocks.join("\n").match(/AH-DONE [a-f\d-]+ (?:Cue|Pickle|Vooy)\b/g)||[];
   const expected=contextCompletionId(job)||job.origin?.stepId||job.id;
   // An old completed bubble must not trigger a long scan while the new reply is generating.
   if(headers.length&&!headers.some(header=>header.includes(expected))&&!blocks.some(block=>block.includes(job.id)))return false;
-  return app.package==="ai.manus.agents"?cueReplyGroups(nodes,wires).some(cueEndVisible)
+  return cue?cueGroups.some(cueEndVisible)
     :app.package==="com.pickle.client"?(()=>{const blocks=pickleReplyBlocks(nodes,wires);return cueEndVisible(blocks)||blocks.some(t=>t.startsWith(`AH-DONE ${contextCompletionId(job)||job.origin?.stepId||job.id} Pickle`));})()
     :app.package==="com.vooy.mobile"&&vooyReplyBlocks(nodes).some(t=>t.includes(job.id)||/(?:^|\n)AH-END\b/.test(t));
 }
@@ -873,16 +875,48 @@ export function vooyPacket(blocks: string[], job: AndroidJob) {
     if (completed.includes(job.id) && !completed.includes("Agent Hub owner request")) return completed;
   }
 }
-export function cueReplyGroups(nodes:AndroidNode[],wires:string[]){
-  const own=nodes.filter(n=>n.packageName==="ai.manus.agents");
-  const views=new Set(own.filter(n=>n.className==="android.widget.ScrollView").map(n=>n.index));
-  return own.filter(n=>n.parentIndex!==undefined && views.has(n.parentIndex)).map(parent=>{
-    const children=own.filter(n=>n.parentIndex===parent.index&&!n.editable).map(n=>(n.text||n.description).trim()).filter(Boolean);
-    // Cue can merge a complete incoming bubble into one accessible leaf.
-    return children.length?children:parent.editable?[]:[(parent.text||parent.description).trim()].filter(Boolean);
-  }).filter(group=>group.length && !group.some(t=>t.includes("Agent Hub owner request") || t.includes("AUTOSS Hub가 Cue에게 전달하는 요청입니다.") || (t.length>80 && wires.some(w=>w?.includes(t)))));
+function cueConversationRows(nodes: AndroidNode[], wires: string[]) {
+  const own = nodes.filter(node => node.packageName === "ai.manus.agents");
+  const views = new Map(own.filter(node => node.className === "android.widget.ScrollView").map(node => [node.index,node]));
+  const bounds = (node: AndroidNode) => node.bounds.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+  return own.flatMap(row => {
+    const view = row.parentIndex === undefined ? undefined : views.get(row.parentIndex);
+    if (!view) return [];
+    const children = own.filter(node => node.parentIndex === row.index && !node.editable && (node.text || node.description).trim());
+    const textNodes = children.length ? children : row.editable ? [] : [row];
+    const texts = textNodes.map(node => (node.text || node.description).trim()).filter(Boolean);
+    const quoted = texts.some(text => text.includes("Agent Hub owner request") ||
+      text.includes("AUTOSS Hub가 Cue에게 전달하는 요청입니다.") || wires.some(wire => wire === text || (text.length > 80 && wire?.includes(text))));
+    const viewBox = bounds(view);
+    const boxes = textNodes.map(bounds).filter((box): box is number[] => Boolean(box));
+    const margin = viewBox ? (viewBox[2] - viewBox[0]) * 0.05 : 0;
+    // Only join rows whose displayed text is on the assistant's side of this chat.
+    const left = !!viewBox && boxes.length === textNodes.length && boxes.length > 0 &&
+      Math.min(...boxes.map(box => box[0])) <= viewBox[0] + margin &&
+      Math.max(...boxes.map(box => box[2])) < viewBox[2] - margin;
+    return [{view:view.index,texts,quoted,left}];
+  });
+}
+export function cueReplyGroups(nodes: AndroidNode[], wires: string[]) {
+  return cueConversationRows(nodes,wires).filter(row => !row.quoted && row.texts.length).map(row => row.texts);
 }
 const cueEndVisible=(group:string[])=>/(?:^|\n)AH-END\s*$/.test(group.join("\n"));
+export function cuePacketGroups(nodes: AndroidNode[], wires: string[]) {
+  const groups: string[][] = [];
+  let connected: { view: number; texts: string[] } | undefined;
+  for (const row of cueConversationRows(nodes,wires)) {
+    if (row.quoted || !row.texts.length) { connected = undefined; continue; }
+    if (!row.left) { groups.push(row.texts); connected = undefined; continue; }
+    if (connected?.view === row.view && !row.texts.some(text => /(?:^|\n)AH-DONE\b/.test(text))) {
+      connected.texts.push(...row.texts);
+    } else {
+      connected = {view:row.view,texts:[...row.texts]};
+      groups.push(connected.texts);
+    }
+    if (cueEndVisible(connected.texts)) connected = undefined;
+  }
+  return groups;
+}
 export function pickleReplyGroups(nodes:AndroidNode[],wires:string[]) {
   const text=nodes.filter(n=>n.packageName==="com.pickle.client" && n.className==="android.widget.TextView" && n.parentIndex!==undefined && !n.editable && n.text.trim());
   return [...new Set(text.map(n=>n.parentIndex))].map(parent=>text.filter(n=>n.parentIndex===parent).map(n=>n.text.trim()))
@@ -913,14 +947,19 @@ export function picklePagedPacket(group:string[],job:AndroidJob){
 const cuePacketTail=(group:string[],job:AndroidJob)=>group.some(t=>t.includes("request_id: "+(contextCompletionId(job)||job.id))) && cueEndVisible(group);
 export function cuePagedPacket(group:string[],job:AndroidJob){
   if(!cuePacketTail(group,job))return;
-  const raw=group.join("\n");
-  const start=raw.match(/(?:^|\n)(AH-DONE [a-f\d-]+ Cue\n[\s\S]+?\nAH-END)\s*$/i);
   const root = [...(job.body || "").matchAll(/최종 회신은 첫 줄 AH-DONE ([a-f\d-]{36}) Cue/g)].at(-1)?.[1] || job.id;
-  if(start && start[1].startsWith("AH-DONE "+root+" Cue\n") && start[1].includes("request_id: "+(contextCompletionId(job)||job.id)) && !start[1].includes("Agent Hub owner request"))return start[1];
+  const lines = group.join("\n").trimEnd().split(/\r?\n/);
+  const start = lines.findIndex(line => line === `AH-DONE ${root} Cue`);
+  if (start < 0) return;
+  const body = lines.slice(start + 1,-1);
+  const ids = body.map(line => line.trim()).filter(line => /^request_id\s*:/i.test(line));
+  if (ids.length !== 1 || ids[0] !== "request_id: " + (contextCompletionId(job)||job.id) ||
+      body.some(line => /^\s*(?:AH-DONE\b|AH-END\s*$)/.test(line) || line.includes("Agent Hub owner request"))) return;
+  return lines.slice(start).join("\n");
 }
 async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: AndroidJob, initial: AndroidNode[],wires:string[],mayRead:()=>boolean) {
   const cue=app.package==="ai.manus.agents",pickle=app.package==="com.pickle.client";
-  const groupsFor=(screen: AndroidNode[])=>cue?cueReplyGroups(screen,wires):pickle?[pickleReplyBlocks(screen,wires)]:[vooyReplyBlocks(screen)];
+  const groupsFor=(screen: AndroidNode[])=>cue?cuePacketGroups(screen,wires):pickle?[pickleReplyBlocks(screen,wires)]:[vooyReplyBlocks(screen)];
   const groups=groupsFor(initial);
   const header=(text:string)=>new RegExp("^AH-DONE [a-f\\d-]+ "+(pickle?"Pickle":"Vooy")+"\\b").test(text) && text.includes(contextCompletionId(job)||job.origin?.stepId||job.id);
   let nodes=initial, blocks=cue || pickle ? (groups.find(group=>cuePacketTail(group,job)) || groups.findLast(cueEndVisible) || (pickle && groups.find(group=>group.some(header))) || []) : groups[0], moved=0;
