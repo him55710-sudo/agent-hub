@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inferProject } from "../src/lib/project-classification";
+import { createProjectClassifier,inferProject } from "../src/lib/project-classification";
 import { gatewaySignature, validGatewaySignature } from "../src/lib/gateway-auth";
 import { randomUUID } from "node:crypto";
 import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
@@ -28,6 +28,30 @@ test("generic handoff language never becomes Codegeist, while a unique short nam
   assert.equal(inferProject('[AH-DONE][Nitto] 쿨스킨 수정본 독립 검수 회신',candidates),'nitto');
   assert.equal(inferProject('Codegeist 준비 결과',candidates),'codegeist');
   assert.equal(inferProject('Nitto와 Codegeist 비교',candidates),undefined);
+});
+
+test("batch classification counts distinctive words per candidate and preserves explicit and ambiguous matches",()=>{
+ const candidates=[{id:"orion",title:"Orion Orion"},{id:"vega",title:"Vega Papers"},
+   {id:"apollo",title:"Shared Apollo"},{id:"artemis",title:"Shared Artemis"}];
+ const classify=createProjectClassifier(candidates);
+ assert.equal(classify("Orion summary"),"orion");
+ assert.equal(classify("Shared summary"),undefined);
+ assert.equal(classify("Orion and Vega"),undefined);
+ assert.equal(classify("[PROJECT:apollo] Artemis summary"),"apollo");
+ assert.equal(classify("[PROJECT:apollo] [PROJECT:artemis]"),undefined);
+ assert.equal(classify("Orionx report"),undefined);
+});
+
+test("a batch uses its own snapshot while the next read sees renamed and newly ambiguous candidates",()=>{
+ const candidates=[{id:"alpha",title:"Orion Design"}];
+ const classify=createProjectClassifier(candidates);
+ candidates[0].title="Vega Design";
+ assert.equal(classify("Orion"),"alpha");
+ assert.equal(inferProject("Orion",candidates),undefined);
+ assert.equal(inferProject("Vega",candidates),"alpha");
+ candidates.push({id:"beta",title:"Vega Work"});
+ assert.equal(inferProject("Vega",candidates),undefined);
+ assert.equal(inferProject("#folder/beta Vega",candidates),"beta");
 });
 test("gateway rejects changed payloads and expired signatures",()=>{
   const key="ab".repeat(32),time=String(Date.now()),nonce=randomUUID(),body=Buffer.from('{"path":"/api/projects"}');

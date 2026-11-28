@@ -7,7 +7,7 @@ import type { SourceRoom } from "./project-library";
 import { readRuns } from "./project-store";
 import { readFolders } from "./project-folders";
 import { projectChoices } from "./project-plan";
-import { inferProject } from "./project-classification";
+import { createProjectClassifier } from "./project-classification";
 import { sealedMail } from "./team-inbox";
 function savedRooms(dir: string): SourceRoom[] {
   try { return JSON.parse(readFileSync(join(dir,"source-rooms.json"),"utf8")); }
@@ -16,6 +16,7 @@ function savedRooms(dir: string): SourceRoom[] {
 export function readSourceRooms(dir: string): SourceRoom[] {
   const manual = savedRooms(dir);
   const feed = readTeamFeed(dir), runs = readRuns(dir), projects = projectChoices(feed.tasks,readFolders(dir));
+  const classify=createProjectClassifier(projects);
   const privateMail = sealedMail(dir);
   const candidates = new Map<string,SourceRoom>();
   for (const job of readLocalRoundtable(dir).jobs || []) {
@@ -24,7 +25,7 @@ export function readSourceRooms(dir: string): SourceRoom[] {
     const previous = candidates.get(key);
     if (previous && previous.at >= job.updatedAt) continue;
     candidates.set(key,{kind:"chat",id,role:job.role,title:job.topic || job.requestRtId,at:job.updatedAt,
-      project:inferProject((job.topic || "")+"\n"+("prompt" in job && typeof job.prompt==="string" ? job.prompt : ""),projects) || "",assignment:"automatic"});
+      project:classify((job.topic || "")+"\n"+("prompt" in job && typeof job.prompt==="string" ? job.prompt : "")) || "",assignment:"automatic"});
   }
   for (const mail of feed.mail) {
     if (!mail.threadId || privateMail.hidden(mail)) continue;
@@ -32,7 +33,7 @@ export function readSourceRooms(dir: string): SourceRoom[] {
     if (previous && previous.at >= mail.at) continue;
     const run = runs.find(run=>run.stages.some(step=>step.threadId===mail.threadId || step.mailReplyThreadId===mail.threadId));
     candidates.set(key,{kind:"mail",id:mail.threadId,role:mail.role || mail.inboxAgent || "미배정",title:mail.subject,at:mail.at,
-      project:run?.project || inferProject(mail.subject+"\n"+mail.snippet,projects) || "",assignment:"automatic"});
+      project:run?.project || classify(mail.subject+"\n"+mail.snippet) || "",assignment:"automatic"});
   }
   for (const room of manual) candidates.set(room.kind+":"+room.id,room);
   return [...candidates.values()];

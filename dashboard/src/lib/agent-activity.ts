@@ -21,7 +21,7 @@ import type { ActiveRole } from "./operating-guide";
 import { projectChoices } from "./project-plan";
 import { readFolders } from "./project-folders";
 import { readTeamFeed } from "./team-feed";
-import { inferProject } from "./project-classification";
+import { createProjectClassifier } from "./project-classification";
 import { activeSteps, type ProjectRun, type Step } from "./project-plan";
 import { operationsReview } from "./operations-review";
 import {busWireMessage,readBus} from "./agent-message-bus";
@@ -397,6 +397,7 @@ export function activitySnapshot(dir: string) {
     jobs = androidJobs(dir),
     browser = browserJobs(dir),
     projects = projectChoices(readTeamFeed(dir).tasks,readFolders(dir));
+  const classify=createProjectClassifier(projects);
   const bus=readBus(dir),directSessions=new Map(bus.sessions.map(session=>[session.id,session]));
   const activeDirect=bus.messages.filter(message=>directSessions.get(message.sessionId)?.active&&message.work!=="done");
   const agents = members.map((role) => {
@@ -528,7 +529,7 @@ export function activitySnapshot(dir: string) {
     projects: projects.map(({id,title})=>({id,title})),
     directSessions:bus.sessions.map(({id,title,projectId})=>({id,title,projectId})),
     records: records.map(row=>({...row,project:row.directSessionId?row.project:runs.find(run=>run.id===row.runId)?.project ||
-      inferProject(row.title+"\n"+row.body.slice(0,4000),projects)}))
+      classify(row.title+"\n"+row.body.slice(0,4000))}))
       .sort((a,b)=>b.at.localeCompare(a.at)),
     notes: activityNotes(dir),
     checkpoints: contextCheckpointSummaries(dir),

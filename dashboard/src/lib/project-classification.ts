@@ -13,18 +13,33 @@ const aliases: Record<string,string[]> = {
   "kirio-quant": ["퀀트 연구"],
   "kirio-contest": ["공모전 운영","공모전 탐색"],
 };
-export function inferProject(text: string, projects: ProjectCandidate[]) {
-  const normalized = compact(text);
-  const scores = projects.map(project => {
-    const title = compact(project.title), match = compact(project.match || "");
+// Prepare one immutable candidate snapshot per read batch, including word usage
+// across projects. Re-tokenizing every title for every record was quadratic.
+export function createProjectClassifier(projects: ProjectCandidate[]) {
+  const usage=new Map<string,number>();
+  const prepared=projects.map(project=>{
+    const tokens=[...new Set(words(project.title))];
+    for(const word of tokens)usage.set(word,(usage.get(word)||0)+1);
+    return {id:project.id,title:compact(project.title),match:compact(project.match||""),tokens,
+      aliases:(aliases[project.id]||[]).map(compact)};
+  });
+  const candidates=prepared.map(project=>({...project,distinctive:project.tokens.filter(word=>usage.get(word)===1)}));
+  return (text:string)=>{
+  const normalized = compact(text),textWords=new Set(text.toLowerCase().match(/[a-z][a-z0-9]*/g));
+  let matches=0,winner:string|undefined,explicitMatches=0,explicitWinner:string|undefined;
+  for(const project of candidates){
+    const {title,match}=project;
     const explicit = text.includes("#folder/"+project.id) || text.includes("[PROJECT:"+project.id+"]");
     let score = explicit ? 100 : title.length >= 5 && normalized.includes(title) ? 12 : 0;
     if (match.length >= 5 && normalized.includes(match)) score = Math.max(score,10);
-    if (aliases[project.id]?.some(alias=>normalized.includes(compact(alias)))) score = Math.max(score,8);
-    const distinctive = words(project.title).filter(word=>projects.filter(other=>words(other.title).includes(word)).length===1);
-    const textWords=new Set(text.toLowerCase().match(/[a-z][a-z0-9]*/g));
-    if (distinctive.some(word=>textWords.has(word))) score = Math.max(score,6);
-    return {id:project.id,score};
-  }).filter(item=>item.score>=6).sort((a,b)=>b.score-a.score);
-  if (scores.length===1 || (scores[0]?.score===100 && scores[1]?.score!==100)) return scores[0].id;
+    if (project.aliases.some(alias=>normalized.includes(alias))) score = Math.max(score,8);
+    if (project.distinctive.some(word=>textWords.has(word))) score = Math.max(score,6);
+    if(score>=6){matches++;winner=project.id;}
+    if(score===100){explicitMatches++;explicitWinner=project.id;}
+  }
+  return explicitMatches===1?explicitWinner:matches===1?winner:undefined;
+  };
+}
+export function inferProject(text: string, projects: ProjectCandidate[]) {
+  return createProjectClassifier(projects)(text);
 }
