@@ -1,4 +1,5 @@
 import {startTelegramHub} from "./telegram-hub";
+import {startAgentMessageRuntime} from "./agent-message-runtime";
 import { contestTick, contestCanStart, contestDeadline, contestDispatchRank, contestRunPriority, editDesk, type ContestJob } from "./contest-desk";
 import { readFolders } from "./project-folders";
 import { inferProject } from "./project-classification";
@@ -944,6 +945,8 @@ async function mailStep(dir: string, run: ProjectRun, i: number) {
   });
 }
 export function startProjectEngine(dir: string) {
+  if (process.env.AGENT_HUB_OFFLINE_PREVIEW === "1") return;
+  startAgentMessageRuntime(dir);
   if (runtime.hubProjectEngine) return;
   startBrowserBridge(dir);
   startAndroidSync(dir);

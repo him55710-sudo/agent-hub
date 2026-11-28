@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import TelegramConnection from "./TelegramConnection";
+import AgentConversations from "./AgentConversations";
 import MobileNavigation from "./MobileNavigation";
 import RemoteConnection from "./RemoteConnection";
 import CompanyDesk from "./CompanyDesk";
@@ -153,7 +154,8 @@ function RecordList({items,limit}:{items:Item[];limit?:number}) {
 export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string } = {}) {
   const [path,setPath]=useState("command"), [jobs,setJobs]=useState<Job[]>([]), [sent,setSent]=useState<Delivery[]>([]);
   const [section, id] = path.split("/");
-  const lightweight = section === "command" || section === "checklist";
+  const screenWall=section==="screens";
+  const lightweight = section === "command" || section === "checklist" || section === "direct";
   const [feed,setFeed]=useState<TeamFeed>(), [notion,setNotion]=useState<Notion>(), [connection,setConnection]=useState<{ready:boolean;detail:string;usageState?:string}>({ready:false,detail:"Codex 확인 중"});
   const [instinctChatUrl,setInstinctChatUrl]=useState<string>();
   const [dotChatUrl, setDotChatUrl] = useState<string>();
@@ -176,7 +178,7 @@ export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string
   const readRuns=useCallback(async()=>{
     const isCurrentView=()=>{
       const view=location.hash.slice(1).split("/")[0] || "command";
-      return lightweight === (view==="command" || view==="checklist");
+      return view!=="screens" && lightweight === (view==="command" || view==="checklist" || view==="direct");
     };
     try {
       const data=await api("/api/projects"+(lightweight?"?view=overview":""));
@@ -187,11 +189,12 @@ export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string
     } catch {if(isCurrentView())setRunsIssue("프로젝트 기록에 연결하지 못했습니다.");}
   },[lightweight]);
   useEffect(()=>{
+    if(screenWall||location.hash.slice(1).split("/")[0]==="screens")return;
     let pending=false,active=true;
     async function poll(){if(pending||!active||document.hidden)return;pending=true;try{await readRuns();}finally{pending=false;}}
     setRunsIssue("");void poll();const timer=setInterval(poll,lightweight?10000:5000);document.addEventListener("visibilitychange",poll);
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
-  },[readRuns]);
+  },[readRuns,screenWall]);
   const [phase,setPhase]=useState(""),[error,setError]=useState(""),[filter,setFilter]=useState("전체"),[search,setSearch]=useState("");
   const [notice, setNotice] = useState("");
   const [turns,setTurns]=useState<MailTurn[]>([]),[doc,setDoc]=useState<HubDoc>(),[detailError,setDetailError]=useState("");
@@ -222,12 +225,12 @@ export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string
     return()=>window.removeEventListener("hashchange",go);
   },[]);
   useEffect(()=>{
-    if(lightweight)return;
+    if(lightweight||screenWall||location.hash.slice(1).split("/")[0]==="screens")return;
     let ticks=0,active=true,busy=false;
     const poll=async()=>{if(!active||busy||document.hidden)return;busy=true;try{await refresh(ticks++%3===0);}finally{busy=false;}};
     void poll();const timer=setInterval(()=>void poll(),3000);document.addEventListener("visibilitychange",poll);
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
-  },[refresh,lightweight]);
+  },[refresh,lightweight,screenWall]);
   useEffect(()=>{
     if(!id || !["mail","doc"].includes(section))return;
     let active=true,busy=false;
@@ -387,9 +390,9 @@ export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string
   const unreadCount=unread(questions.feed?.items);
   const folderUnread=unread(questions.feed?.items.filter(i=>i.project===id));
   const agentUnread=unread(questions.feed?.items.filter(i=>i.role===activeAgent));
-  const commandNav=[["command","ϟ","명령 실행"],["services","⚙","서비스 설정"],["room","◌","팀 대화"],["folders","▱","프로젝트"],["checklist","☑","프로젝트 체크리스트"],["screens","◉","AI 팀"],["archive/records","◷","활동 기록"],["command/decisions","◇","결정 센터"]];
+  const commandNav=[["command","ϟ","명령 실행"],["services","⚙","서비스 설정"],["room","◌","팀 대화"],["direct","⇄","직접 협업"],["folders","▱","프로젝트"],["checklist","☑","프로젝트 체크리스트"],["screens","◉","AI 팀"],["archive/records","◷","활동 기록"],["command/decisions","◇","결정 센터"]];
   useEffect(()=>{if(path==="command/decisions")document.getElementById("company-decisions")?.scrollIntoView({block:"center"});},[path]);
-  const viewTitle=section==="checklist"?"프로젝트 체크리스트":section==="telegram"?"Telegram 연결":section==="command"?"명령 실행":section==="screens"?"AI 팀 · 실제 화면":section==="kirio"?"Kirio 팀 작업실":section==="desk"?"3분할 작업":section==="services"?"서비스 설정":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
+  const viewTitle=section==="direct"?"에이전트 직접 협업":section==="checklist"?"프로젝트 체크리스트":section==="telegram"?"Telegram 연결":section==="command"?"명령 실행":section==="screens"?"AI 팀 · 실제 화면":section==="kirio"?"Kirio 팀 작업실":section==="desk"?"3분할 작업":section==="services"?"서비스 설정":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
   return <div className={"hub-shell simple-sidebar"+(section==="command"?" company-shell":"")+(section==="screens"?" screen-shell":"")}><aside className="hub-side"><button className="hub-brand" onClick={()=>setRoute("command")}><img className="brand-logo" src="/brand/autoss.webp" alt=""/>Kirio</button>
     <div className="side-cap">워크스페이스</div><nav className="side-nav">{commandNav.map(([route,icon,label])=><button className={(path===route||route==="folders"&&section==="folder")?"selected":""} key={route} onClick={()=>setRoute(route)}><span>{icon}</span>{label}</button>)}</nav>
     <div className="company-project-nav"><div className="side-cap">프로젝트</div>{folders.filter(f=>f.id==="kirio-contest"||runs.some(r=>r.project===f.id)).slice(0,4).map(f=><a href={"#folder/"+f.id} key={f.id}><i/>{f.title}</a>)}<a href="#folders">전체 프로젝트 ↗</a></div>
@@ -415,6 +418,7 @@ export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string
     {section==="telegram"&&<TelegramConnection/>}
     {section==="screens"&&<ActualScreens photos={photos}/>}
     {section==="services"&&<NativeServices/>}
+    {section==="direct"&&<AgentConversations folders={folders} selectedSession={id}/>}
     {section==="desk"&&<WorkDesk role={participants.find(agent=>agent===id)||"Cue"} runs={runs} notes={projectNotes} photos={photos} pokeConfigured={pokeConfigured} onRefresh={readRuns}/>}
     {section==="live"&&<LiveWorkspace/>}
     {section==="projects"&&<><ProjectActivity runs={runs}/><OperationsDesk feed={feed}/></>}

@@ -58,6 +58,7 @@ async function connect() {
 }
 
 export async function callConnectedApp<T>(name: string, args: object): Promise<T> {
+  if (process.env.AGENT_HUB_OFFLINE_PREVIEW === "1") throw new Error("미리보기에서는 외부 서비스에 연결하지 않습니다.");
   if (!ALLOWED.has(name)) throw new Error("지원하지 않는 앱 기능입니다.");
   const bridge = await (shared.hubConnector ??= connect().catch(e => { shared.hubConnector = undefined; throw e; }));
   if (!Object.hasOwn(bridge.tools, name)) throw new Error("Codex에서 해당 앱을 연결해 주세요.");
@@ -69,6 +70,7 @@ export async function callConnectedApp<T>(name: string, args: object): Promise<T
 }
 
 export async function connectedAppTools() {
+  if (process.env.AGENT_HUB_OFFLINE_PREVIEW === "1") return [];
   const bridge = await (shared.hubConnector ??= connect().catch(e => { shared.hubConnector = undefined; throw e; }));
   return Object.keys(bridge.tools).filter(name => ALLOWED.has(name));
 }

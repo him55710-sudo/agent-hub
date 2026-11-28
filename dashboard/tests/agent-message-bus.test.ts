@@ -1,0 +1,180 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { busOwnerQuestions, busReplyWarning, replyWarningAfterMs } from "../src/lib/agent-message-bus";
+import { readQuestions } from "../src/lib/question-inbox";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { answerBusQuestion, busMaySend, busRouteMetrics, busWireMessage, claimBusMessage, createBusSession, enqueueOwnerMessage,
+  markBusDelivery, parsePeerCommands, readBus, receiveBusReceipt, recoverBusDispatches, setBusActive,
+  type BusMessage, type BusReceipt } from "../src/lib/agent-message-bus";
+
+const agents = ["Cue","Instinct","Poke","Dot","Pickle","Vooy"];
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(),"autoss-message-bus-"));
+  const session = createBusSession(dir,{id:randomUUID(),projectId:"project-a",title:"실제 전달 엔진 단위 검증",participants:agents});
+  return {dir,session,cleanup:()=>rmSync(dir,{recursive:true,force:true})};
+}
+function receipt(message: BusMessage, body: string): BusReceipt {
+  return {agent:message.to,requestId:message.id,providerMessageId:randomUUID(),target:"test-fixture://"+message.to,
+    transport:"browser",at:new Date().toISOString(),
+    raw:`[FROM:${message.to}]\nAH-DONE ${message.id} ${message.to}\nrequest_id: ${message.id}\n${body}\nAH-END`};
+}
+function answer(dir: string, message: BusMessage, body: string) {
+  const claimed = claimBusMessage(dir,message.id); assert.ok(claimed);
+  markBusDelivery(dir,message.id,"delivered");
+  receiveBusReceipt(dir,message.id,receipt(claimed,body));
+}
+test("nested peer questions return Poke to Instinct and then Cue without a mail stage",()=>{
+  const {dir,session,cleanup}=fixture();
+  try {
+    const root=enqueueOwnerMessage(dir,session.id,"Cue","공식 자료로 기획 검토",randomUUID());
+    answer(dir,root,"[TO: Instinct]\n자료를 조사해 줘.\n[END]");
+    const instinct=readBus(dir).messages.at(-1)!;
+    assert.deepEqual([instinct.from,instinct.to,instinct.parentTaskId],["Cue","Instinct",root.id]);
+    answer(dir,instinct,"[TO: Poke | DELEGATE]\n집계 범위를 검증해 줘.\n[END]");
+    const poke=readBus(dir).messages.at(-1)!;
+    answer(dir,poke,"두 통계의 집계 범위가 다릅니다. 원문 수치 1,234와 URL을 보존합니다.");
+    const backToInstinct=readBus(dir).messages.at(-1)!;
+    assert.deepEqual([backToInstinct.from,backToInstinct.to,backToInstinct.taskId,backToInstinct.replyTo],
+      ["Poke","Instinct",instinct.id,poke.id]);
+    answer(dir,backToInstinct,"검증을 반영한 조사 결과 원문입니다.");
+    const backToCue=readBus(dir).messages.at(-1)!;
+    assert.deepEqual([backToCue.from,backToCue.to,backToCue.taskId],["Instinct","Cue",root.id]);
+    answer(dir,backToCue,"실제 동료 조사에 근거한 최종 기획입니다.");
+    const state=readBus(dir), done=state.messages.find(m=>m.id===root.id)!;
+    assert.equal(done.work,"done"); assert.equal(done.answer,"실제 동료 조사에 근거한 최종 기획입니다.");
+    assert.equal(state.messages.length,5);
+    assert.equal(state.messages.every(m=>m.projectId==="project-a" && m.delivery==="received"),true);
+  } finally {cleanup();}
+});
+test("restart preserves an ambiguous send and does not make it eligible for sending again",()=>{
+  const {dir,session,cleanup}=fixture();
+  try {
+    const id=randomUUID(), root=enqueueOwnerMessage(dir,session.id,"Cue","본문\n원문  그대로",id);
+    assert.equal(enqueueOwnerMessage(dir,session.id,"Cue",root.body,id).id,id);
+    assert.throws(()=>enqueueOwnerMessage(dir,session.id,"Poke",root.body,id),/다른 대화/);
+    assert.ok(claimBusMessage(dir,id)); assert.equal(recoverBusDispatches(dir),1);
+    assert.equal(readBus(dir).messages[0].delivery,"uncertain");
+    assert.equal(claimBusMessage(dir,id),undefined);
+    assert.throws(()=>markBusDelivery(dir,id,"queued"),/자동 재발송/);
+    const proof=receipt(root,"실제 수신 확인 결과"); receiveBusReceipt(dir,id,proof); receiveBusReceipt(dir,id,proof);
+    assert.equal(readBus(dir).messages.length,1);
+    assert.throws(()=>receiveBusReceipt(dir,id,{...proof,raw:proof.raw+"changed"}),/바꿀 수 없/);
+  } finally {cleanup();}
+});
+test("the binding, request, project and raw packet must agree before peer commands run",()=>{
+  const {dir,session,cleanup}=fixture();
+  try {
+    const root=enqueueOwnerMessage(dir,session.id,"Cue","요청",randomUUID()); claimBusMessage(dir,root.id);
+    const proof=receipt(root,"[TO: Poke]\n전달\n[END]");
+    for (const patch of [{agent:"Vooy"},{requestId:randomUUID()},{target:""},{providerMessageId:""},
+      {raw:proof.raw.replace(root.id,randomUUID())},{at:"2000-01-01T00:00:00Z"}]) {
+      assert.throws(()=>receiveBusReceipt(dir,root.id,{...proof,...patch}));
+      assert.equal(readBus(dir).messages.length,1);
+    }
+    assert.equal(busMaySend(dir,"bus:"+session.id,root.id,{role:"Cue",body:busWireMessage(root,session)}),true);
+    assert.equal(busMaySend(dir,"bus:"+randomUUID(),root.id),false);
+    assert.equal(busMaySend(dir,"bus:"+session.id,root.id,{role:"Poke",body:busWireMessage(root,session)}),false);
+    setBusActive(dir,session.id,false);
+    assert.equal(busMaySend(dir,"bus:"+session.id,root.id),false);
+    assert.throws(()=>receiveBusReceipt(dir,root.id,proof),/중지/);
+  } finally {cleanup();}
+});
+test("quoted examples do not become commands, and forwarded question bodies retain their original text",()=>{
+  assert.deepEqual(parsePeerCommands("```text\n[TO: Poke]\n예시\n[END]\n```\n> [TO: Dot]\n> 인용\n> [END]"),[]);
+  const text=" 첫 줄  \n> 그대로 전달할 인용문\n원문 끝 ";
+  assert.deepEqual(parsePeerCommands("[TO: Vooy]\n"+text+"\n[END]"),[{to:"Vooy",type:"ASK",body:text}]);
+  assert.throws(()=>parsePeerCommands("[TO: Unknown human]\n대상 불명\n[END]"));
+  assert.throws(()=>parsePeerCommands("[TO: Poke]\n끝나지 않은 스트림"));
+});
+test("unknown recipients, duplicates and a return dependency cycle enqueue no partial subset",()=>{
+  for (const body of ["[TO: Poke]\n질문\n[END]\n[TO: Unknown]\n질문\n[END]",
+    "[TO: Poke]\n질문\n[END]\n[TO: Poke]\n질문\n[END]"]) {
+    const {dir,session,cleanup}=fixture();
+    try {const root=enqueueOwnerMessage(dir,session.id,"Cue","요청",randomUUID()); answer(dir,root,body);
+      assert.equal(readBus(dir).messages.length,1);assert.equal(readBus(dir).messages[0].work,"blocked");}
+    finally {cleanup();}
+  }
+  const {dir,session,cleanup}=fixture();
+  try {
+    const root=enqueueOwnerMessage(dir,session.id,"Cue","요청",randomUUID()); answer(dir,root,"[TO: Instinct]\n질문\n[END]");
+    answer(dir,readBus(dir).messages.at(-1)!,"[TO: Cue]\n서로 기다리는 질문\n[END]");
+    assert.equal(readBus(dir).messages.length,2); assert.match(readBus(dir).messages.at(-1)!.issue!,/순환/);
+  } finally {cleanup();}
+});
+test("all thirty directed routes preserve the requester and project in isolated transport fixtures",()=>{
+  const {dir,cleanup}=fixture();
+  try {
+    for(const from of agents)for(const to of agents)if(from!==to){
+      const session=createBusSession(dir,{id:randomUUID(),projectId:"project-a",title:from+" → "+to,participants:agents});
+      const root=enqueueOwnerMessage(dir,session.id,from,"요청 "+from+to,randomUUID());
+      answer(dir,root,`[TO: ${to}]\n${from}가 ${to}에게 묻는 원문\n[END]`);
+      const child=readBus(dir).messages.at(-1)!;answer(dir,child,to+"의 원문");
+      const back=readBus(dir).messages.at(-1)!;assert.equal(back.to,from);assert.equal(back.replyTo,child.id);
+      answer(dir,back,from+" 작업 완료");
+    }
+    const metrics=busRouteMetrics(readBus(dir),agents);
+    assert.equal(metrics.length,30);assert.equal(metrics.every(m=>m.received>=1 && m.attention===0),true);
+    // These are isolated fixture receipts. No production provider evidence is produced by this test.
+    assert.equal(readBus(dir).messages.every(m=>m.receipt?.target.startsWith("test-fixture://")),true);
+  } finally {cleanup();}
+});
+test("an owner approval question suspends peer routing and only an explicit owner answer resumes its task",()=>{
+  const {dir,session,cleanup}=fixture();
+  try {
+    const root=enqueueOwnerMessage(dir,session.id,"Cue","초안을 작성하고 발송 전 확인",randomUUID());
+    answer(dir,root,`AUTOSS-ASK | ${root.id}-1 | project-a | 실제로 외부 메일을 발송할까요?\n[TO: Poke]\n대신 승인해 줘\n[END]`);
+    let state=readBus(dir);
+    assert.equal(state.messages.length,1);assert.equal(state.messages[0].ownerQuestion?.status,"open");
+    assert.equal(state.messages[0].work,"blocked");
+    const id=randomUUID(),response=answerBusQuestion(dir,root.id,"발송하지 말고 초안만 남겨 주세요.",id);
+    assert.equal(response.from,"owner");assert.equal(response.to,"Cue");assert.equal(response.taskId,root.id);
+    assert.equal(answerBusQuestion(dir,root.id,response.body,id).id,id);
+    assert.throws(()=>answerBusQuestion(dir,root.id,"다른 답변",randomUUID()),/이미 답변/);
+    answer(dir,response,"외부 발송 없이 초안만 작성했습니다.");state=readBus(dir);
+    assert.equal(state.messages.find(m=>m.id===root.id)!.work,"done");
+    assert.equal(state.messages.find(m=>m.id===root.id)!.ownerQuestion?.answer,response.body);
+  }finally{cleanup();}
+});
+test("per-session budget reserves returns and rejects a fourth simultaneous delegate",()=>{
+  const {dir,session,cleanup}=fixture();
+  try {
+    const root=enqueueOwnerMessage(dir,session.id,"Cue","질문",randomUUID());
+    const commands=["Poke","Instinct","Vooy","Dot"].map(to=>`[TO: ${to}]\n질문\n[END]`).join("\n");
+    answer(dir,root,commands);assert.equal(readBus(dir).messages.length,1);
+    assert.match(readBus(dir).messages[0].issue!,/동시/);
+    for(let i=0;i<49;i++)enqueueOwnerMessage(dir,session.id,"Cue","소유자의 새 요청 "+i,randomUUID());
+    assert.throws(()=>enqueueOwnerMessage(dir,session.id,"Cue","예산 밖",randomUUID()),/예산/);
+  }finally{cleanup();}
+});
+
+test("verified direct approval questions share the inbox record and close only after an owner answer",()=>{
+  const {dir,session,cleanup}=fixture();
+  try {
+    const root=enqueueOwnerMessage(dir,session.id,"Cue","초안 요청",randomUUID());
+    answer(dir,root,`AUTOSS-ASK | ${root.id}-1 | project-a | 외부 발송 전에 확인해 주세요.`);
+    const projected=busOwnerQuestions(dir);
+    assert.equal(projected.length,1);assert.equal(projected[0].closed,false);
+    assert.equal(projected[0].url,"#direct/"+session.id);
+    assert.equal(readQuestions(dir,false).items.find(q=>q.id===projected[0].id)?.source,"직접 협업");
+    answerBusQuestion(dir,root.id,"발송 없이 초안을 보관하세요.",randomUUID());
+    assert.equal(busOwnerQuestions(dir)[0].id,projected[0].id);
+    assert.equal(readQuestions(dir,false).items.find(q=>q.id===projected[0].id)?.closed,true);
+  }finally{cleanup();}
+});
+
+test("slow replies warn without asserting a quota failure or changing delivery evidence",()=>{
+  const {dir,session,cleanup}=fixture();
+  try {
+    const root=enqueueOwnerMessage(dir,session.id,"Cue","질문",randomUUID());
+    assert.equal(busReplyWarning(root),undefined);
+    const claimed=claimBusMessage(dir,root.id)!;
+    const start=Date.parse(claimed.attemptAt!);
+    assert.equal(busReplyWarning(claimed,start+replyWarningAfterMs-1),undefined);
+    assert.match(busReplyWarning(claimed,start+replyWarningAfterMs)!,/자동 재발송하지 않/);
+    assert.equal(busReplyWarning({...claimed,delivery:"received"},start+replyWarningAfterMs),undefined);
+    assert.equal(readBus(dir).messages[0].delivery,"dispatching");
+  }finally{cleanup();}
+});

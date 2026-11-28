@@ -36,6 +36,7 @@ import { nativeJobQuestions } from "./android-questions";
 import {pokeNotionQuestions} from "./poke-notion";
 import {browserProjectQuestions} from "./project-browser";
 import {browserJobs} from "./browser-bridge";
+import { busOwnerQuestions } from "./agent-message-bus";
 
 const file = "agent-questions.json";
 const capturedFile = "agent-question-captures.json";
@@ -328,6 +329,10 @@ export function readQuestions(dir: string, refresh = true): QuestionFeed {
     {},
   );
   const all = new Map(Object.values(idx.items).map((i) => [i.id, { ...i }]));
+  for (const q of busOwnerQuestions(dir)) {
+    const role = asRole(q.role);
+    if (role) all.set(q.id, {...q,role});
+  }
   for (const q of read<Item[]>(dir, capturedFile, [])) all.set(q.id, q);
   const android = androidRecords(dir);
   for (const q of androidQuestions(android)) all.set(q.id, q);

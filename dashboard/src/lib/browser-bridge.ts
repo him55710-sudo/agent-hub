@@ -8,6 +8,7 @@ import {activeSteps,completedPacket} from "./project-plan";
 import {pendingPokeBallot,roundSteps,transportHeldContestRound} from "./kirio";
 import {dotRenderedLinkPattern} from "./dot-outgoing";
 import {contestDeadline} from "./contest-desk";
+import {busMaySend,pendingBusReplies,readBus,replyPacket} from "./agent-message-bus";
 import {assemblePokeTelegramReplies,enablePokeWebReceipts,messengerState,pokeTelegramWeb,recordPokeWebReplies,type PokeTelegramBubble} from "./messenger-replies";
 import {projectMessengerReply,waitingPokeReceiptSteps} from "./project-messenger";
 
@@ -95,7 +96,9 @@ function migrateBoundEgoJobs(dir:string,role:BrowserRole,url:string) {
  if(changed)writeTeamJson(dir,"browser-jobs.json",jobs);
 }
 export function queueBrowserJob(dir:string,job:Pick<BrowserJob,"id"|"role"|"body"|"origin">) {
- if(!uuid(job.id)||!uuid(job.origin.runId)||!uuid(job.origin.stepId)||!roles.includes(job.role)||!job.body.trim()||job.body.length>40000)throw Error("브라우저 요청 번호와 내용을 확인하세요.");
+ const direct=job.origin.runId.startsWith("bus:") && job.origin.stepId===job.id &&
+   busMaySend(dir,job.origin.runId,job.id,{role:job.role,body:job.body});
+ if(!uuid(job.id)||(!uuid(job.origin.runId)&&!direct)||!uuid(job.origin.stepId)||!roles.includes(job.role)||!job.body.trim()||job.body.length>40000)throw Error("브라우저 요청 번호와 내용을 확인하세요.");
  const jobs=browserJobs(dir),prior=jobs.find(j=>j.id===job.id);
  if(prior){if(prior.role!==job.role||prior.body!==job.body||JSON.stringify(prior.origin)!==JSON.stringify(job.origin))throw Error("이미 사용한 브라우저 요청의 내용이나 수신자를 바꿀 수 없습니다.");return prior;}
  const config=browserConfig(dir),binding=config.bindings[job.role];if(!browserConfigured(dir,job.role)||!binding)throw Error("브라우저 연결에서 실제 대화를 먼저 지정하세요.");
@@ -121,6 +124,8 @@ function editableJob(dir:string,id:unknown,edit:(job:BrowserJob)=>void) {
 }
 export function browserMaySend(dir:string,job:BrowserJob) {
  const config=browserConfig(dir),run=readRuns(dir).find(r=>r.id===job.origin.runId);
+ if(job.origin.runId.startsWith("bus:"))return !config.paused && (job.driver||"extension")===(config.transport||"extension") &&
+   config.bindings[job.role]?.url===job.target && busMaySend(dir,job.origin.runId,job.id,{role:job.role,body:job.body});
  if(config.paused||(job.driver||"extension")!==(config.transport||"extension")||config.bindings[job.role]?.url!==job.target||!run||run.paused)return false;
  const step=activeSteps(run).find(s=>s.id===job.origin.stepId);
  if(!step)return false;
@@ -278,7 +283,7 @@ function nextPokeProbe(dir:string,client:Client,config:Config,now:number) {
       !pokeReaderEnabled(dir,config))return;
   client.nextPokeAt=now+5000;
   const runs=readRuns(dir);
-  const collect=runs.some(run=>waitingPokeReceiptSteps(run,now).some(step=>step.pokeDelivery&&step.pokeDelivery!=="rejected"));
+  const collect=runs.some(run=>waitingPokeReceiptSteps(run,now).some(step=>step.pokeDelivery&&step.pokeDelivery!=="rejected")) || pendingBusReplies(dir,"Poke");
   const ballot=!config.paused&&runs.some(run=>contestDeadline(run.contest)>now&&pendingPokeBallot(run));
   const idle=!collect&&!ballot&&!config.paused&&process.env.AGENT_HUB_BROWSER_RESTORE_TABS==="1"&&(client.nextIdlePokeAt??0)<=now;
   if(!collect&&!ballot&&!idle)return;
@@ -306,8 +311,10 @@ function acceptPokeObservation(dir:string,client:Client,config:Config,input:{pro
       throw Error("Poke 답장의 메시지 경계를 확인하세요.");
     const waiting=readRuns(dir).flatMap(run=>waitingPokeReceiptSteps(run,now))
       .filter(step=>step.pokeDelivery&&step.pokeDelivery!=="rejected");
+    const bus=readBus(dir), sessions=new Set(bus.sessions.filter(s=>s.active).map(s=>s.id));
     const verified=assemblePokeTelegramReplies(input.bubbles).filter(row=>
-      waiting.some(step=>projectMessengerReply(step,[row])));
+      waiting.some(step=>projectMessengerReply(step,[row])) || bus.messages.some(m=>sessions.has(m.sessionId)&&m.to==="Poke"&&m.attemptAt&&
+        Date.parse(row.at)>=Date.parse(m.attemptAt)-5000 && replyPacket(row.body,m.id,"Poke")));
     if(verified.length)recordPokeWebReplies(dir,pokeTelegramWeb,verified);
   }
   client.pokeReadyAt=now;

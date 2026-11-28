@@ -15,6 +15,7 @@ const stateFiles = [...requiredFiles,
   "source-rooms.json", "team-feed.json",
   "project-folders.json", "project-settings.json", "activity-notion.json", "android-notion.json",
   "agent-notion-pages.json", "context-checkpoint-index.json", "agent-notes.json",
+  "agent-message-bus.json",
 ];
 const artifactId=/^(?:[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|saved-[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|mail-[a-f\d]{64})$/i;
 const artifactName=name=>typeof name==='string' && name.split('/').length===3 && name.split('/')[0]==='final-work' &&

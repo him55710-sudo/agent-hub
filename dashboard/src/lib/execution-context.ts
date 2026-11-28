@@ -1,6 +1,7 @@
 import { readRuns, runsFile } from "./project-store";
 import { writeTeamJson } from "./team-feed";
 import { activeSteps, type ProjectRun } from "./project-plan";
+import { busMaySend } from "./agent-message-bus";
 import {
   contextCheckpointSummaries,
   createContextCheckpoint,
@@ -143,6 +144,7 @@ export function saveTurnContext(dir: string, run: ProjectRun, turnId: string) {
 }
 export function contextMaySend(dir: string, runId?: string, stepId?: string) {
   if (!runId) return true;
+  if (runId.startsWith("bus:")) return busMaySend(dir,runId,stepId);
   const run = readRuns(dir).find((row) => row.id === runId);
   if (!run || run.paused || run.suspension) return false;
   const support = run.stages.find(step => step.continuity && step.id === stepId);
@@ -162,6 +164,7 @@ export function contextMaySend(dir: string, runId?: string, stepId?: string) {
 
 export function contextMayUseAndroid(dir: string, runId?: string, stepId?: string) {
   if (!runId) return true;
+  if (runId.startsWith("bus:")) return busMaySend(dir,runId,stepId);
   const run = readRuns(dir).find((row) => row.id === runId);
   if (!run || run.paused || run.suspension) return false;
   return !stepId || activeSteps(run).some(step =>

@@ -14,6 +14,7 @@ import {activeSteps} from './project-plan';
 import {waitingPokeReceiptSteps} from './project-messenger';
 import {pendingPokeBallot,roundSteps,transportHeldContestRound} from './kirio';
 import {contestDeadline} from './contest-desk';
+import {busMaySend,pendingBusReplies} from './agent-message-bus';
 const execute=promisify(execFile),roles:BrowserRole[]=['Dot','Instinct'];
 export type EgoState={lastSeen?:string;roles:Partial<Record<BrowserRole,{ready:boolean;detail:string;url?:string;checkedAt?:string}>>};
 export const egoExecutable=()=>join(process.env.USERPROFILE||'','.local','share','ego','active_version_dir','ego-browser.exe');
@@ -126,6 +127,7 @@ export function startEgoBridge(dir:string){
   const now=Date.now();
   const currentRuns=runs.filter(run=>contestDeadline(run.contest)>now);
   const currentJobIds=new Set(currentRuns.flatMap(run=>activeSteps(run).map(step=>step.browserJobId||step.id)));
+  for(const job of active)if(job.origin.runId.startsWith('bus:') && busMaySend(dir,job.origin.runId,job.id,{role:job.role,body:job.body}))currentJobIds.add(job.id);
   for(const run of currentRuns){
    const round=transportHeldContestRound(run,now);
    if(!round)continue;
@@ -137,7 +139,7 @@ export function startEgoBridge(dir:string){
    return activeSteps(run).filter(step=>run.contest?.kind==='scan' ||
     (round?.production && round.agenda==='revise' && round.id===step.roundId && step.role==='Dot')).map(step=>step.browserJobId||step.id);
   }));
-  const waitingPoke = currentRuns.some(run=>waitingPokeReceiptSteps(run,now).length > 0);
+  const waitingPoke = currentRuns.some(run=>waitingPokeReceiptSteps(run,now).length > 0) || pendingBusReplies(dir,'Poke');
   const probePoke = !config.paused && !egoPokePrivateReady(dir,now) && currentRuns.some(pendingPokeBallot);
   const urgentPoke=waitingPoke||probePoke;
   const pokePending=(urgentPoke? now>=nextPoke : !config.paused&&now>=nextIdlePoke)&&messengerState(dir,'Poke').enabled;
