@@ -641,7 +641,7 @@ export function hasPagedAndroidReply(nodes:AndroidNode[],app:AndroidApp,job:Andr
   const expected=contextCompletionId(job)||job.origin?.stepId||job.id;
   // An old completed bubble must not trigger a long scan while the new reply is generating.
   if(headers.length&&!headers.some(header=>header.includes(expected))&&!blocks.some(block=>block.includes(job.id)))return false;
-  return cue?cueGroups.some(cueEndVisible)
+  return cue?cueGroups.some(group => cueEndVisible(group) || group.some(text => cueHeaderVisible(text,job)))
     :app.package==="com.pickle.client"?(()=>{const blocks=pickleReplyBlocks(nodes,wires);return cueEndVisible(blocks)||blocks.some(t=>t.startsWith(`AH-DONE ${contextCompletionId(job)||job.origin?.stepId||job.id} Pickle`));})()
     :app.package==="com.vooy.mobile"&&vooyReplyBlocks(nodes).some(t=>t.includes(job.id)||/(?:^|\n)AH-END\b/.test(t));
 }
@@ -959,6 +959,9 @@ const cuePacketTail=(group:string[],job:AndroidJob)=>group.some(t=>t.includes("r
 function cuePacketRoot(job: AndroidJob) {
   return [...(job.body || "").matchAll(/최종 회신은 첫 줄 AH-DONE ([a-f\d-]{36}) Cue/g)].at(-1)?.[1] || job.id;
 }
+function cueHeaderVisible(text: string, job: AndroidJob) {
+  return text.split(/\r?\n/).includes(`AH-DONE ${cuePacketRoot(job)} Cue`);
+}
 const cueNonceLine = (line: string) => line.trim().replace(/^\[(request_id\s*:[^\]]+)\]$/i,"$1");
 export function cuePagedPacket(group:string[],job:AndroidJob){
   if(!cuePacketTail(group,job))return;
@@ -995,10 +998,14 @@ async function readPagedAndroidPacket(dir: string, app: AndroidApp, job: Android
   const cue=app.package==="ai.manus.agents",pickle=app.package==="com.pickle.client";
   const groupsFor=(screen: AndroidNode[])=>cue?cuePacketGroups(screen,wires):pickle?[pickleReplyBlocks(screen,wires)]:[vooyReplyBlocks(screen)];
   const groups=groupsFor(initial);
-  const header=(text:string)=>new RegExp("^AH-DONE [a-f\\d-]+ "+(pickle?"Pickle":"Vooy")+"\\b").test(text) && text.includes(contextCompletionId(job)||job.origin?.stepId||job.id);
-  let nodes=initial, blocks=cue || pickle ? (groups.find(group=>cuePacketTail(group,job)) || groups.findLast(cueEndVisible) || (pickle && groups.find(group=>group.some(header))) || []) : groups[0], moved=0;
+  const header = (text: string) => cue ? cueHeaderVisible(text,job) :
+    new RegExp("^AH-DONE [a-f\\d-]+ "+(pickle?"Pickle":"Vooy")+"\\b").test(text) && text.includes(contextCompletionId(job)||job.origin?.stepId||job.id);
+  const cueHead = cue ? groups.find(group => group.some(header)) : undefined;
+  let nodes = initial, moved = 0;
+  let blocks = cue || pickle ? (cueHead || groups.find(group=>cuePacketTail(group,job)) ||
+    groups.findLast(cueEndVisible) || (pickle && groups.find(group=>group.some(header))) || []) : groups[0];
   const fromHeader=(page:string[])=>{const pos=page.findIndex(header);return pos<0?page:page.slice(pos);};
-  const forward=!cue && blocks.some(header);
+  const forward = cue ? Boolean(cueHead && !cueEndVisible(cueHead)) : blocks.some(header);
   if(forward)blocks=fromHeader(blocks);
   const packetFrom=(parts:string[])=>cue?cuePagedPacket(parts,job):pickle?picklePagedPacket(parts,job):vooyPacket(parts,job);
   const swipe=async(down:boolean)=>{

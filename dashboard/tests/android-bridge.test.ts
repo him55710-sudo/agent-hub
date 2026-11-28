@@ -129,6 +129,10 @@ test("Cue can put the review and its end marker in adjacent reply bubbles across
   const view = (...rows:string[]) => androidNodes('<node package="ai.manus.agents" class="android.widget.ScrollView" bounds="[0,0][1600,780]">' + rows.join("") + '</node>');
   const older = cuePacketGroups(view(row(header,0),row(review,120)),[]);
   const newer = cuePacketGroups(view(row(review,0),row(tail,120)),[]);
+  const cueApp = {package:"ai.manus.agents"};
+  assert.equal(hasPagedAndroidReply(view(row(header,0),row(review,120)),cueApp,job,[]),true);
+  assert.equal(hasPagedAndroidReply(view(row(header,0),row(review,120)),cueApp,{...job,id:"another"},[]),false);
+  assert.equal(hasPagedAndroidReply(view(row(review,0),row(tail,120)),cueApp,job,[]),true);
   assert.deepEqual(older,[[header,review]]);
   assert.deepEqual(newer,[[review,tail]]);
   const joined = mergeAndroidReplyPages(older[0],newer[0])!;
