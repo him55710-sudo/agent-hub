@@ -1,5 +1,6 @@
 export const snapshotRoles = ["Cue", "Pickle", "Vooy", "Dot", "Instinct", "Poke"] as const;
-type SnapshotPeriod = { startHour: number; count: number; p90: number | null; waitMinutes: number | null };
+type SnapshotPeriod = { startHour: number; count: number; p90: number | null; waitMinutes: number | null; confirmedWaiting?: number };
+type OpenReplies = { count: number; deferTightening: boolean };
 
 export type HostedSnapshot = {
   schema: 1;
@@ -10,6 +11,7 @@ export type HostedSnapshot = {
     samples: number;
     waitMinutes: number;
     needsAttention: number;
+    openReplies?: OpenReplies;
     periods?: SnapshotPeriod[];
   }[];
 };
@@ -25,8 +27,10 @@ function decodePeriods(value:unknown, samples:number):SnapshotPeriod[] | undefin
     const period = plain(item);
     if (!period || period.startHour !== index*6 || !count(period.count) ||
         !(period.p90 === null || (period.count >= 8 && count(period.p90) && period.p90 >= 1 && period.p90 <= 180)) ||
-        !(period.waitMinutes === null || validWait(period.waitMinutes))) return;
-    periods.push({startHour:period.startHour,count:period.count,p90:period.p90,waitMinutes:period.waitMinutes});
+        !(period.waitMinutes === null || validWait(period.waitMinutes)) ||
+        !(period.confirmedWaiting === undefined || count(period.confirmedWaiting))) return;
+    periods.push({startHour:period.startHour,count:period.count,p90:period.p90,waitMinutes:period.waitMinutes,
+      ...(period.confirmedWaiting === undefined ? {} : {confirmedWaiting:period.confirmedWaiting})});
   }
   if (periods.reduce((total,period)=>total+period.count,0) === samples) return periods;
 }
@@ -52,8 +56,18 @@ export function decodeHostedSnapshot(input: unknown, now = Date.now()): HostedSn
     }
     const periods = entry.periods === undefined ? undefined : decodePeriods(entry.periods,entry.samples);
     if (entry.periods !== undefined && !periods) return;
+    let openReplies: OpenReplies | undefined;
+    if (entry.openReplies !== undefined) {
+      const open = plain(entry.openReplies);
+      if (!open || !count(open.count) || typeof open.deferTightening !== "boolean" ||
+          (open.deferTightening && open.count === 0)) return;
+      openReplies = {count:open.count,deferTightening:open.deferTightening};
+    }
+    if (periods?.some(period => period.confirmedWaiting !== undefined) &&
+        (!openReplies || periods.some(period => period.confirmedWaiting === undefined) ||
+          periods.reduce((total,period)=>total+(period.confirmedWaiting ?? 0),0) !== openReplies.count)) return;
     roles.push({ role, hourly, samples: entry.samples, waitMinutes: entry.waitMinutes, needsAttention: entry.needsAttention,
-      ...(periods ? {periods} : {}) });
+      ...(periods ? {periods} : {}), ...(openReplies ? {openReplies} : {}) });
   }
   return { schema: 1, at: new Date(at).toISOString(), roles };
 }

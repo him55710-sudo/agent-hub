@@ -43,8 +43,9 @@ export async function syncHostedSnapshot(dir: string, report: ReturnType<typeof 
     roles: report.roles.map(agent => ({
       role: agent.role, hourly: agent.hours, samples: agent.sampleSize, waitMinutes: agent.policy.waitMinutes,
       needsAttention: report.inbox.filter(item => item.role === agent.role).length,
+      openReplies: {count:agent.confirmedWaiting,deferTightening:agent.deferTightening},
       periods:agent.periods.map(period=>({startHour:period.startHour,count:period.count,p90:period.p90,
-        waitMinutes:period.rule?.active ? period.rule.candidate : null})),
+        waitMinutes:period.rule?.active ? period.rule.candidate : null,confirmedWaiting:period.confirmedWaiting})),
     })),
   });
   if (!snapshot) return;

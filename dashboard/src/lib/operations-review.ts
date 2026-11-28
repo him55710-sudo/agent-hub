@@ -247,7 +247,8 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
         prior.periodZone === timezone ? prior.periodsByHour?.[startHour] : undefined);
       if(result) periodsByHour[startHour]=result;
       const trial=result?.trial;
-      return {startHour,count:sample.length,p90:sample.length >= followUpMinimum ? percentile90(sample) : null,
+      return {startHour,count:sample.length,confirmedWaiting:openInPeriod.length,
+        p90:sample.length >= followUpMinimum ? percentile90(sample) : null,
         ...(trial ? {rule:{candidate:trial.candidate,active:!!trial.active,
           count:sample.filter(row=>row.started>=trial.since).length,required:followUpMinimum}} : {}),
         ...(result?.check ? {check:result.check} : {})};

@@ -264,6 +264,7 @@ export default function ActivityDesk({
             const trial = agent.policy.trials?.at(-1);
             const compared = agent.periods?.filter(period=>period.p90!==null) || [];
             const rules = agent.periods?.filter(period=>period.rule || period.check) || [];
+            const waiting = agent.periods?.filter(period=>period.confirmedWaiting>0) || [];
             const max = Math.max(1, ...agent.hours.map(item => item.requests + item.replies));
             return (
               <details key={agent.role}>
@@ -277,6 +278,8 @@ export default function ActivityDesk({
                   ))}
                 </div>
                 {agent.confirmedWaiting > 0 && <p className="activity-hint">발송이 확인된 작업 {agent.confirmedWaiting}건의 회신을 기다리는 중입니다.{agent.deferTightening && " 이 회신까지 반영한 뒤 대기 기준 단축을 다시 평가합니다."}</p>}
+                {waiting.length > 0 && <p className="activity-hint">요청 시간대별 회신 대기 · {waiting.map(period=>
+                  `${period.startHour}~${period.startHour+6}시 ${period.confirmedWaiting}건`).join(" · ")}</p>}
                 {agent.followUp && <p className="activity-hint">적용 후 검증 · 새 업무 회신 {agent.followUp.count}/{agent.followUp.required}건</p>}
                 <p className="activity-hint">{!trial ? "비교에 필요한 회신 표본을 모으는 중입니다." :
                   trial.mode === "after-activation"

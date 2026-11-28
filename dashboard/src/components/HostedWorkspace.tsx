@@ -32,15 +32,19 @@ export default async function HostedWorkspace() {
           <div className="grid gap-3 sm:grid-cols-2">
             {result.snapshot.roles.map(item => (
               <details className="rounded-xl border border-slate-800 bg-slate-900/50 p-4" key={item.role}>
-                <summary className="font-medium">{item.role} · 확인할 작업 {item.needsAttention}건</summary>
+                <summary className="font-medium">{item.role} · 확인할 작업 {item.needsAttention}건
+                  {!!item.openReplies?.count && ` · 확인된 발송의 회신 대기 ${item.openReplies.count}건`}
+                </summary>
                 <p className="my-2 text-sm text-slate-400">비교 표본 {item.samples}건 · 대기 기준 {item.waitMinutes}분</p>
-                {item.periods?.some(period=>period.p90!==null || period.waitMinutes!==null) && <table className="my-3 w-full text-left text-sm">
-                  <thead><tr><th>요청 시간대</th><th>90% 회신</th><th>대기 기준</th></tr></thead>
+                {item.openReplies?.deferTightening && <p className="my-2 text-sm text-amber-300">회신을 반영한 뒤 공통 대기 기준 단축을 다시 평가합니다.</p>}
+                {item.periods?.some(period=>period.p90!==null || period.waitMinutes!==null || !!period.confirmedWaiting) && <table className="my-3 w-full text-left text-sm">
+                  <thead><tr><th>요청 시간대</th><th>90% 회신</th><th>대기 기준</th>{item.periods[0].confirmedWaiting !== undefined && <th>회신 대기</th>}</tr></thead>
                   <tbody>{item.periods.map(period=>(
                     <tr className="border-t border-slate-800" key={period.startHour}>
                       <td>{period.startHour}~{period.startHour+6}시</td>
                       <td>{period.p90===null ? "표본 부족" : period.p90+"분 ("+period.count+"건)"}</td>
                       <td>{period.waitMinutes ?? item.waitMinutes}분</td>
+                      {period.confirmedWaiting !== undefined && <td>{period.confirmedWaiting}건</td>}
                     </tr>
                   ))}</tbody>
                 </table>}

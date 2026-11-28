@@ -30,6 +30,7 @@ test("hosted storage accepts only six roles and aggregate metrics, dropping nest
   assert.equal(decodeHostedSnapshot({ ...snapshot, roles: [...snapshot.roles.slice(0,-1), snapshot.roles[0]] }), undefined);
   assert.equal(decodeHostedSnapshot({ ...snapshot, at: new Date(Date.now() + 600_000).toISOString() }), undefined);
   assert.equal(clean?.roles[0].periods,undefined);
+  assert.equal(clean?.roles[0].openReplies,undefined);
   const periods=[{startHour:0,count:9,p90:15,waitMinutes:10,reply:"private data"},
     {startHour:6,count:6,p90:null,waitMinutes:null},{startHour:12,count:0,p90:null,waitMinutes:null},
     {startHour:18,count:0,p90:null,waitMinutes:null}];
@@ -38,4 +39,15 @@ test("hosted storage accepts only six roles and aggregate metrics, dropping nest
     {startHour:0,count:9,p90:15,waitMinutes:10});
   assert.equal(decodeHostedSnapshot(withPeriods([{...periods[0],startHour:6},...periods.slice(1)])),undefined);
   assert.equal(decodeHostedSnapshot(withPeriods([{...periods[0],count:12},...periods.slice(1)])),undefined);
+
+  const withWaiting = (total:number, countInFirstBand = 2) => ({...snapshot, roles:snapshot.roles.map(role=>({...role,
+    openReplies:{count:total,deferTightening:true,body:"private data"},
+    periods:periods.map((period,index)=>({...period,confirmedWaiting:index===0 ? countInFirstBand : 0})),
+  }))});
+  const waiting = decodeHostedSnapshot(withWaiting(2));
+  assert.deepEqual(waiting?.roles[0].openReplies,{count:2,deferTightening:true});
+  assert.deepEqual(waiting?.roles[0].periods?.[0],{startHour:0,count:9,p90:15,waitMinutes:10,confirmedWaiting:2});
+  assert.equal(decodeHostedSnapshot(withWaiting(1)),undefined);
+  assert.equal(decodeHostedSnapshot(withWaiting(2,-1)),undefined);
+  assert.equal(decodeHostedSnapshot(withWaiting(0,0)),undefined);
 });

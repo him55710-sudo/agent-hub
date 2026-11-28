@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeOperationsReview } from "../src/lib/operations-review";
+import { changeHostedLink, hostedLinkStatus, syncHostedSnapshot } from "../src/lib/hosted-link";
+import { decodeHostedSnapshot } from "../src/lib/hosted-snapshot";
 import type { ActivityEntry } from "../src/lib/agent-activity";
 import type { ProjectRun, Step } from "../src/lib/project-plan";
 
@@ -33,7 +38,7 @@ test("the wait policy changes only after future samples outperform the incumbent
   assert.equal(first.report.roles[0].policy.waitMinutes, 4);
   assert.equal(first.report.roles[0].policy.trials?.[0]?.holdout, 4);
   assert.equal(first.report.roles[0].hours[11].replies, 12);
-  assert.deepEqual(first.report.roles[0].periods[1],{startHour:6,count:12,p90:4});
+  assert.deepEqual(first.report.roles[0].periods[1],{startHour:6,count:12,p90:4,confirmedWaiting:0});
   assert.deepEqual(first.report.roles[0].followUp,{count:0,required:8});
   assert.equal(first.report.inbox[0]?.stepId, "stuck");
   assert.deepEqual(makeOperationsReview([run], journal, first.next, now).next, first.next);
@@ -57,9 +62,36 @@ test("a confirmed open reply prevents a fast-only tightening without becoming a 
   assert.equal(observed.report.roles[0].policy.waitMinutes, 12);
   assert.equal(observed.report.roles[0].sampleSize, 12);
   assert.equal(observed.report.roles[0].confirmedWaiting, 1);
+  assert.deepEqual(observed.report.roles[0].periods.map(period => period.confirmedWaiting), [0,0,1,0]);
   assert.equal(observed.report.roles[0].deferTightening, true);
   assert.equal(observed.report.inbox[0].minutes, 15);
   assert.equal(observed.report.inbox[0].reason, "발송 확인 · 회신 대기 기준 초과");
+});
+
+test("a device sends only confirmed waiting totals and time bands to the hosted dashboard", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "kirio-hosted-review-"));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const waiting = { id: "private-job-id", role: "Cue", status: "waiting",
+    work: "private work text", androidJobId: "android-id", started: new Date(now - 25 * minute).toISOString() } as Step;
+  const { run, journal } = inputs(priorReceipts(),[waiting]);
+  run.events = [{ stepId: waiting.id, at:new Date(now - 15 * minute).toISOString(),
+    text:"실제 앱의 입력·전송 확인 · 서비스 답변 대기" }];
+  const { report } = makeOperationsReview([run],journal,{},now);
+  changeHostedLink(dir,{action:"connect",origin:"https://example.vercel.app",token:"test.device.signature"});
+  let request: { url:string; body:string } | undefined;
+  t.mock.method(globalThis,"fetch",async (url:URL,init:RequestInit) => {
+    request = {url:url.href,body:String(init.body)};
+    return new Response(null,{status:200});
+  });
+  await syncHostedSnapshot(dir,report);
+  assert.ok(request);
+  assert.equal(request.url,"https://example.vercel.app/api/hosted/push");
+  const snapshot = decodeHostedSnapshot(JSON.parse(request.body));
+  assert.deepEqual(snapshot?.roles[0].openReplies,{count:1,deferTightening:true});
+  assert.deepEqual(snapshot?.roles[0].periods?.map(period=>period.confirmedWaiting),[0,0,1,0]);
+  assert.equal(snapshot?.roles[0].samples,12);
+  assert.doesNotMatch(request.body,/private-job-id|private work text|android-id|test\.device\.signature/);
+  assert.ok(hostedLinkStatus(dir).lastSync);
 });
 
 test("an adopted threshold uses only new work, then restores the previous threshold when it underperforms", () => {
@@ -72,7 +104,7 @@ test("an adopted threshold uses only new work, then restores the previous thresh
   const incomplete = makeOperationsReview([checking.run],checking.journal,adopted.next,now+29*minute);
   assert.deepEqual(incomplete.report.roles[0].followUp,{count:7,required:8});
   assert.deepEqual(incomplete.next,adopted.next);
-  assert.deepEqual(incomplete.report.roles[0].periods[2],{startHour:12,count:8,p90:12});
+  assert.deepEqual(incomplete.report.roles[0].periods[2],{startHour:12,count:8,p90:12,confirmedWaiting:0});
   const ready=inputs([...before,...newer,late]);
   const result = makeOperationsReview([ready.run],ready.journal,incomplete.next,now+30*minute);
   assert.equal(result.next.Cue?.waitMinutes,12);
