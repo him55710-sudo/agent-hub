@@ -24,9 +24,11 @@ import { readTeamFeed } from "./team-feed";
 import { inferProject } from "./project-classification";
 import { activeSteps, type ProjectRun, type Step } from "./project-plan";
 import { operationsReview } from "./operations-review";
+import {busWireMessage,readBus} from "./agent-message-bus";
 
 export type ActivityEntry = {
   project?: string;
+  directSessionId?: string;
   id: string;
   role: ActiveRole;
   runId?: string;
@@ -91,7 +93,29 @@ export function collectActivity(dir: string) {
     indexed = new Map(saved.map((row) => [row.id, row])),
     android = androidJobs(dir),
     browser = browserJobs(dir);
+  const bus=readBus(dir),sessions=new Map(bus.sessions.map(session=>[session.id,session]));
+  const direct=new Map<string,{message:typeof bus.messages[number];session:typeof bus.sessions[number];outgoing?:string}>();
+  const byId=new Map(bus.messages.map(message=>[message.id,message]));
+  for(const job of [...android,...browser]){
+    const message=byId.get(job.id),session=message&&sessions.get(message.sessionId);
+    if(message&&session&&message.projectId===session.projectId&&session.participants.includes(message.to)&&
+      message.to===job.role&&job.origin?.runId==="bus:"+session.id&&job.origin.stepId===message.id&&job.body===busWireMessage(message,session))
+      direct.set(job.id,{message,session,outgoing:job.body});
+  }
+  for(const message of bus.messages){
+    const session=sessions.get(message.sessionId),receipt=message.receipt;
+    if(message.to!=="Poke"||!session||session.projectId!==message.projectId||!session.participants.includes("Poke"))continue;
+    if(receipt?.agent==="Poke"&&receipt.transport==="api-telegram")direct.set(receipt.providerMessageId,{message,session});
+  }
   const pending: ActivityEntry[] = [];
+  for(const message of bus.messages){
+    const session=sessions.get(message.sessionId);
+    if(message.to!=="Poke"||!session||session.projectId!==message.projectId||!session.participants.includes("Poke")||
+      !message.attemptAt||!["accepted","delivered","received"].includes(message.delivery))continue;
+    pending.push(entry({role:"Poke",project:session.projectId,directSessionId:session.id,stepId:message.id,jobId:message.id,
+      at:message.attemptAt,scope:"project",direction:"outgoing",actor:"Hub 직접 전달 · "+message.from+" → Poke",
+      title:session.title,channel:"Poke API · Telegram 회신",body:busWireMessage(message,session),reference:false}));
+  }
   let classificationChanged=false;
   const attach = (role: ActiveRole, run?: ProjectRun, step?: Step) => ({
     role,
@@ -350,6 +374,17 @@ export function collectActivity(dir: string) {
       classificationChanged = true;
     }
   }
+  // Repair metadata in place: legacy row IDs and original text remain stable.
+  for(const row of saved){
+    const linked=direct.get(row.jobId||"");
+    if(!linked||row.role!==linked.message.to||
+      !(row.direction==="outgoing"&&row.body===linked.outgoing||row.direction==="incoming"&&row.body===linked.message.receipt?.raw))continue;
+    const fields={project:linked.session.projectId,directSessionId:linked.session.id,title:linked.session.title,scope:"project" as const,
+      stepId:linked.message.id,...(row.direction==="outgoing"?{actor:"Hub 직접 전달 · "+linked.message.from+" → "+linked.message.to}:{})};
+    if(Object.entries(fields).some(([key,value])=>row[key as keyof ActivityEntry]!==value)){
+      Object.assign(row,fields);classificationChanged=true;
+    }
+  }
   // Earlier observations survive subsequent corrections and restarts.
   if (saved.length !== initialCount || classificationChanged)
     writeTeamJson(dir, "activity-journal.json", saved);
@@ -480,7 +515,7 @@ export function activitySnapshot(dir: string) {
     review: operationsReview(dir, records, runs),
     running,
     projects: projects.map(({id,title})=>({id,title})),
-    records: records.map(row=>({...row,project:runs.find(run=>run.id===row.runId)?.project ||
+    records: records.map(row=>({...row,project:row.directSessionId?row.project:runs.find(run=>run.id===row.runId)?.project ||
       inferProject(row.title+"\n"+row.body.slice(0,4000),projects)}))
       .sort((a,b)=>b.at.localeCompare(a.at)),
     notes: activityNotes(dir),

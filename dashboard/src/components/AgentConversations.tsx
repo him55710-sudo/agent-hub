@@ -13,6 +13,14 @@ const deliveryNames:Record<BusMessage["delivery"],string>={queued:"전송 대기
   delivered:"실제 대화에 전달",received:"실제 답변 수신",uncertain:"전송 여부 확인 중",attention:"확인 필요"};
 const healthNames:Record<AgentHealth["state"],string>={ready:"연결 확인",unconfigured:"연결 필요",paused:"일시정지",
   unavailable:"연결 확인 필요",limited:"사용량 제한",unobserved:"대화 확인 대기"};
+function requestIssue(error:unknown,fallback:string){
+  if(error instanceof Error){
+    if(["TimeoutError","AbortError"].includes(error.name))return "실행기 응답이 늦어지고 있습니다. 기존 기록을 유지하며 다시 확인합니다.";
+    if(error.name==="TypeError"&&/fetch|network/i.test(error.message))return "실행기에 연결하지 못했습니다. 연결 상태를 확인하세요.";
+    return error.message;
+  }
+  return fallback;
+}
 async function post(body:unknown) {
   const response=await fetch("/api/agent-messages",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify(body),signal:AbortSignal.timeout(45000)});
@@ -36,7 +44,7 @@ export default function AgentConversations({folders,selectedSession}:{folders:{i
           {cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(20000)])});
         const value=await response.json(); if (!response.ok) throw Error(value.error||"대화를 불러오지 못했습니다.");
         if (!controller.signal.aborted){setData(value);setIssue("");}
-      } catch(error) {if(!controller.signal.aborted)setIssue(error instanceof Error?error.message:"실행기 연결을 확인하세요.");}
+      } catch(error) {if(!controller.signal.aborted)setIssue(requestIssue(error,"실행기 연결을 확인하세요."));}
       finally {running=false;}
     };
     void refresh(); const timer=setInterval(()=>void refresh(),2000);
@@ -60,13 +68,13 @@ export default function AgentConversations({folders,selectedSession}:{folders:{i
       await post({action:"message",sessionId:ids.sessionId,to,body,id:ids.messageId});
       setBody("");pending.current=undefined;sessionStorage.removeItem("autoss-direct-pending");
       window.location.hash="direct/"+ids.sessionId;setReload(n=>n+1);
-    } catch(error) {setIssue((error instanceof Error?error.message:"요청 결과를 확인하지 못했습니다.")+" 같은 내용으로 다시 누르면 기존 요청 번호로 확인합니다.");}
+    } catch(error) {setIssue(requestIssue(error,"요청 결과를 확인하지 못했습니다.")+" 같은 내용으로 다시 누르면 기존 요청 번호로 확인합니다.");}
     finally {setBusy(false);}
   }
   async function toggleActive() {
     if (!selected || busy) return;setBusy(true);
     try {await post({action:"active",sessionId:selected.id,active:!selected.active});setReload(n=>n+1);}
-    catch(error){setIssue(error instanceof Error?error.message:"상태를 바꾸지 못했습니다.");}
+    catch(error){setIssue(requestIssue(error,"상태를 바꾸지 못했습니다."));}
     finally{setBusy(false);}
   }
   async function answerQuestion(message:BusMessage,event:FormEvent) {
@@ -76,7 +84,7 @@ export default function AgentConversations({folders,selectedSession}:{folders:{i
       const prior=answerIds.current[message.id];
       const request=prior?.body===value?prior:{body:value,id:crypto.randomUUID()};answerIds.current[message.id]=request;
       await post({action:"answer",sourceId:message.id,...request});setReload(n=>n+1);
-    }catch(error){setIssue(error instanceof Error?error.message:"답변 전달 상태를 확인하세요.");}
+    }catch(error){setIssue(requestIssue(error,"답변 전달 상태를 확인하세요."));}
     finally{setBusy(false);}
   }
   async function recoverDraft(message:BusMessage,action:"draft-review"|"draft-park"|"draft-restore",saved?:SavedBrowserDraft){
@@ -84,7 +92,7 @@ export default function AgentConversations({folders,selectedSession}:{folders:{i
     try{
       const id=saved?.id||(draftIds.current[message.id]??=crypto.randomUUID());
       await post({action,id,messageId:message.id});setReload(n=>n+1);
-    }catch(error){setIssue(error instanceof Error?error.message:"초안 보관 상태를 확인하세요.");}
+    }catch(error){setIssue(requestIssue(error,"초안 보관 상태를 확인하세요."));}
     finally{setBusy(false);}
   }
   const choices=selected?.participants||participants;
