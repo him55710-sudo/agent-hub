@@ -1,5 +1,5 @@
 import { assign, createActor, createMachine } from "xstate";
-import { agendaNames, isWorking, members, phaseDependencies, roundSteps, sealed } from "./kirio";
+import { agendaNames, isWorking, members, phaseDependencies, roundSteps, sealed, transportHeldContestRound } from "./kirio";
 import type { ActivityEntry } from "./agent-activity";
 import type { ActiveRole } from "./operating-guide";
 import { activeSteps, type ProjectRun, type Step } from "./project-plan";
@@ -206,12 +206,17 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
   const samples = actualSamples(runs, journal, now);
   const formatHour = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hourCycle: "h23", hour: "2-digit" });
   const periodIndex = (at: number) => Math.floor(Number(formatHour.format(at))/6);
-  const active = runs.filter(run => run.mode === "connected").flatMap(run => activeSteps(run).map(step => ({ run, step })));
-  const confirmed = active.flatMap(({ run, step }) => {
-    const at = waitObservedAt(run, step, now);
-    return at === undefined ? [] : [{ step, at, elapsed: (now - at) / minute }];
+  const watched = runs.filter(run => run.mode === "connected").flatMap(run => {
+    const held = transportHeldContestRound(run, now);
+    const steps = held ? roundSteps(run, held) : activeSteps(run);
+    return steps.flatMap(step => {
+      const confirmedAt = waitObservedAt(run, step, now);
+      if (held && confirmedAt === undefined) return [];
+      return [{ run, step, confirmedAt, receiptHeld: Boolean(held) }];
+    });
   });
-  const confirmationByStep = new Map(confirmed.map(row => [row.step, row.at]));
+  const confirmed = watched.flatMap(({ step, confirmedAt }) =>
+    confirmedAt === undefined ? [] : [{ step, elapsed: (now - confirmedAt) / minute }]);
   const next: Ledger = { ...ledger };
   const roles = members.map(role => {
     const own = samples.filter(row => row.role === role && !row.interrupted);
@@ -260,14 +265,15 @@ export function makeOperationsReview(runs: ProjectRun[], journal: ActivityEntry[
       sources, periods, followUp: policy.followUp ? {count:newer.length, required:followUpMinimum} : undefined,
       p90: own.length ? percentile90(own) : null };
   });
-  const inbox = active.flatMap(({ run, step }) => {
-    const started = Date.parse(step.started || ""), confirmedAt = confirmationByStep.get(step);
+  const inbox = watched.flatMap(({ run, step, confirmedAt, receiptHeld }) => {
+    const started = Date.parse(step.started || "");
     const waiting = (now - (confirmedAt ?? started)) / minute;
     const startHour = Number.isFinite(started) ? periodIndex(started)*6 : undefined;
     const policy = next[step.role], rule=startHour===undefined ? undefined : policy?.periodsByHour?.[startHour]?.trial;
     const limit = rule?.active ? rule.candidate : policy?.waitMinutes ?? initialWait;
-    if (step.status !== "attention" && (step.status !== "waiting" || !Number.isFinite(waiting) || waiting < limit)) return [];
-    const reason = step.quota ? "사용량 한도" : step.status === "attention" ? "연결 또는 응답 형식 확인" :
+    if (!receiptHeld && step.status !== "attention" && (step.status !== "waiting" || !Number.isFinite(waiting) || waiting < limit)) return [];
+    const reason = receiptHeld ? "시간 만료로 보류 · 기존 요청의 회신 확인 중" :
+      step.quota ? "사용량 한도" : step.status === "attention" ? "연결 또는 응답 형식 확인" :
       confirmedAt !== undefined ? "발송 확인 · 회신 대기 기준 초과" : "발송 또는 회신 상태 확인";
     return [{ role: step.role, runId: run.id, stepId: step.id, reason,
       minutes: Number.isFinite(waiting) ? Math.max(0, Math.floor(waiting)) : null,

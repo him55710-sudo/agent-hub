@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { makeOperationsReview } from "../src/lib/operations-review";
 import { changeHostedLink, hostedLinkStatus, syncHostedSnapshot } from "../src/lib/hosted-link";
 import { decodeHostedSnapshot } from "../src/lib/hosted-snapshot";
+import { transportTimeout } from "../src/lib/kirio";
 import type { ActivityEntry } from "../src/lib/agent-activity";
 import type { ProjectRun, Step } from "../src/lib/project-plan";
 
@@ -66,6 +67,41 @@ test("a confirmed open reply prevents a fast-only tightening without becoming a 
   assert.equal(observed.report.roles[0].deferTightening, true);
   assert.equal(observed.report.inbox[0].minutes, 15);
   assert.equal(observed.report.inbox[0].reason, "발송 확인 · 회신 대기 기준 초과");
+});
+
+test("a transport hold preserves a confirmed outstanding reply in the inbox and wait-policy review", () => {
+  const { run, journal } = inputs(priorReceipts());
+  const waiting: Step = { id: "waiting", role: "Cue", work: "실제 회신 확인", roundId: "held", status: "waiting",
+    androidJobId: "native-job", started: new Date(now - 25 * minute).toISOString() };
+  const unconfirmed: Step = { ...waiting, id: "other", role: "Vooy", androidJobId: "another-job" };
+  run.stages.push(waiting, unconfirmed);
+  const contest = { kind: "entry" as const, key: "example", deadline: new Date(now + minute).toISOString() };
+  const council: NonNullable<ProjectRun["council"]> = { track: "contest", state: "hold", continuous: false,
+    allowCode: false, reason: transportTimeout,
+    rounds: [{ id: "held", agenda: "evidence", opened: waiting.started!, deadline: now - minute, attempt: 2, material: "검토" }] };
+  run.contest = contest;
+  run.council = council;
+  run.events = [{ stepId: waiting.id, at: new Date(now - 15 * minute).toISOString(),
+    text: "실제 앱의 입력·전송 확인 · 서비스 답변 대기" }];
+
+  const { report } = makeOperationsReview([run], journal, {}, now);
+  assert.equal(report.roles[0].sampleSize, 12);
+  assert.equal(report.roles[0].confirmedWaiting, 1);
+  assert.equal(report.roles[0].deferTightening, true);
+  assert.equal(report.roles[0].policy.waitMinutes, 12);
+  assert.equal(report.roles[0].periods[2].confirmedWaiting, 1);
+  assert.deepEqual(report.inbox.map(row => [row.stepId,row.reason,row.minutes]),
+    [[waiting.id,"시간 만료로 보류 · 기존 요청의 회신 확인 중",15]]);
+
+  for (const excluded of [
+    { ...run, paused: true },
+    { ...run, council: { ...council, reason: "별도의 검증 보류" } },
+    { ...run, contest: { ...contest, deadline: new Date(now).toISOString() } },
+  ]) {
+    const { report } = makeOperationsReview([excluded], journal, {}, now);
+    assert.equal(report.roles[0].confirmedWaiting, 0);
+    assert.deepEqual(report.inbox, []);
+  }
 });
 
 test("a device sends only confirmed waiting totals and time bands to the hosted dashboard", async t => {
