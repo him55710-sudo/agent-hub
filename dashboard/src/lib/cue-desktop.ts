@@ -26,6 +26,24 @@ async function invoke(target:string,action:'inspect'|'prepare'|'send',id?:string
 let pending:Promise<unknown>=Promise.resolve();
 async function locked<T>(action:()=>Promise<T>){const current=pending.catch(()=>{}).then(action);pending=current;return current;}
 export function cueDesktopHealth(dir:string){return cueDesktopEnabled(dir)?{state:'unobserved' as const,detail:'Cue Windows · 발송 직전 대화 확인'}:undefined;}
+export function cueDesktopPackets(rows:Snapshot['rows'],id:string){
+ const packets=new Set<string>();let parts:string[]=[];
+ for(const row of rows){
+  if(!row.text)continue;
+  const text=row.text.replace(/\r\n/g,'\n').trim();
+  if(text.replace(/^\[FROM:Cue\]\n+/,'').startsWith(`AH-DONE ${id} Cue\n`))parts=[text];
+  else if(parts.length){
+   if(/^AH-DONE |^request_id:/m.test(text)){parts=[];continue;}
+   parts.push(text);
+  }
+  if(parts.length){
+   const raw=parts.join('\n');
+   if(replyPacket(raw,id,'Cue')){packets.add(raw);parts=[];}
+   else if(/^AH-END$/m.test(text)||raw.length>20000)parts=[];
+  }
+ }
+ return [...packets];
+}
 export function cueDesktopStep(dir:string,message:BusMessage,session:BusSession,submit=false,run:typeof invoke=invoke){return locked(async()=>{
  const binding=cueDesktopBinding(dir),body=busWireMessage(message,session);
  if(!binding?.enabled||message.to!=='Cue'||message.sessionId!==session.id)throw Error('Cue Windows 연결을 확인하세요.');
@@ -54,7 +72,7 @@ export function cueDesktopStep(dir:string,message:BusMessage,session:BusSession,
   try{state=await run(binding.target,'send',message.id,body);}catch(e){job.state='uncertain';save(dir,job);throw e;}
  }
  if(state.outgoing){job.state='delivered';save(dir,job);}
- const packets=[...new Set(state.rows.map(r=>r.text).filter((raw):raw is string=>!!raw&&!!replyPacket(raw,message.id,'Cue')))];
+ const packets=cueDesktopPackets(state.rows,message.id);
  if(packets.length>1)throw Error('Cue 회신이 여러 개입니다. 원문 확인이 필요합니다.');
  if(packets.length===1){
   const raw=packets[0],hash=createHash('sha256').update(binding.target+'\n'+raw).digest('hex');

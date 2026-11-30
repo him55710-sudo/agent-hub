@@ -17,6 +17,19 @@ internal static class CueDesktopBridge {
  // Cue places its avatar immediately before an incoming text bubble. Owner
  // messages have no avatar there. A pasted AH-DONE from the owner is not proof.
  static bool Incoming(AutomationElement e){var previous=TreeWalker.ControlViewWalker.GetPreviousSibling(e);return previous!=null&&previous.Current.ControlType==ControlType.Image;}
+ // Markdown paragraphs and inline code are separate text siblings inside one
+ // observed bubble. Stop at its action controls; never read the composer.
+ static string BubbleText(AutomationElement doc,AutomationElement first,AutomationElement edit){
+  var pattern=(TextPattern)doc.GetCurrentPattern(TextPattern.Pattern);
+  var range=pattern.RangeFromChild(first);var end=pattern.RangeFromChild(edit);
+  foreach(AutomationElement button in doc.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button))){
+   var boundary=pattern.RangeFromChild(button);
+   if(boundary.CompareEndpoints(TextPatternRangeEndpoint.Start,range,TextPatternRangeEndpoint.End)>=0&&
+      boundary.CompareEndpoints(TextPatternRangeEndpoint.Start,end,TextPatternRangeEndpoint.Start)<0)end=boundary;
+  }
+  range.MoveEndpointByRange(TextPatternRangeEndpoint.End,end,TextPatternRangeEndpoint.Start);
+  return range.GetText(-1).Trim();
+ }
  static int Main(string[] args){Console.InputEncoding=new UTF8Encoding(false,true);Console.OutputEncoding=new UTF8Encoding(false);try{
   var json=new JavaScriptSerializer{MaxJsonLength=1000000};
   var input=json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(Console.In.ReadToEnd());
@@ -52,7 +65,7 @@ internal static class CueDesktopBridge {
    draft=Value(edit)??"";
    outgoing=Norm(Messages(doc,edit)).Contains(Norm(body));
   }else if(action!="inspect")throw new Exception("Unsupported bridge action.");
-  var rows=doc.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text)).Cast<AutomationElement>().Where(e=>!Inside(e,edit)&&Incoming(e)).Select(e=>new {name=e.Current.Name,text=Text(e)}).ToArray();
+  var rows=doc.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text)).Cast<AutomationElement>().Where(e=>!Inside(e,edit)&&Incoming(e)).Select(e=>new {name=e.Current.Name,text=BubbleText(doc,e,edit)}).ToArray();
   Console.Write(json.Serialize(new{ready=true,target,draft,recoverableEncoding,prepared=Norm(draft)==Norm(body),outgoing,rows=rows}));return 0;
  }catch(Exception e){Console.Error.Write(e.Message);return 1;}}
 }

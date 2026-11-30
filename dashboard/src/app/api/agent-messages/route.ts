@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getConfig } from "@/lib/env";
 import { jsonError } from "@/lib/http";
-import { answerBusQuestion, busRouteMetrics, createBusSession, enqueueOwnerMessage, readBus, setBusActive } from "@/lib/agent-message-bus";
+import { answerBusQuestion, busRouteMetrics, createBusSession, enqueueOwnerMessage, readBus, setBusActive, startBusCollaboration } from "@/lib/agent-message-bus";
 import { directAgentRegistry } from "@/lib/agent-direct-adapters";
 import { startProjectEngine, readRuns } from "@/lib/project-engine";
 import { readFolders } from "@/lib/project-folders";
@@ -41,12 +41,19 @@ export async function POST(request: Request) {
     if(input.action==="draft-review")return NextResponse.json({draft:await reviewBrowserDraft(dir,input.messageId,input.id)});
     if(input.action==="draft-park")return NextResponse.json({draft:await parkBrowserDraft(dir,input.id)});
     if(input.action==="draft-restore")return NextResponse.json({draft:await restoreBrowserDraft(dir,input.id)});
-    if (input.action === "create") {
+    if (input.action === "create" || input.action === "collaborate") {
       if (!Array.isArray(input.participants) || !input.participants.every((id:unknown)=>typeof id==="string"&&registry.has(id)))
         throw Error("연결할 실제 에이전트를 선택하세요.");
       const known=projectChoices(readTeamFeed(dir).tasks,readFolders(dir)).some(p=>p.id===input.projectId)||
         readRuns(dir).some(r=>r.project===input.projectId);
       if (!known) throw Error("기존 프로젝트를 먼저 선택하세요.");
+      if(input.action==="collaborate"){
+        if(!["team","discussion"].includes(input.mode))throw Error("분담 또는 토론 방식을 선택하세요.");
+        const result=startBusCollaboration(dir,{id:input.id,messageId:input.messageId,projectId:input.projectId,title:input.title,
+          participants:input.participants,coordination:{coordinator:"Cue",mode:input.mode,flow:'gather'},body:input.body});
+        startProjectEngine(dir);
+        return NextResponse.json(result,{status:202});
+      }
       const session=createBusSession(dir,{id:input.id,projectId:input.projectId,title:input.title,participants:input.participants});
       startProjectEngine(dir);
       return NextResponse.json({session},{status:201});
