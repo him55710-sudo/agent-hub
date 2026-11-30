@@ -33,12 +33,12 @@ test('retry respects pause, sender and message identity, and a pre-invocation ho
 test('the generated retry script only clicks the exact failed bubble and its provider dialog',async()=>{
  const id=randomUUID(),body=`request_id: ${id}\n원문`,proof={body,messageId:'failed-proof',url:address,at:new Date().toISOString()};
  const job={id,role:'Instinct' as const,body,target:address,at:proof.at,state:'uncertain' as const,providerFailure:proof,providerRetryAt:proof.at,origin:{runId:id,stepId:id,title:'fixture'}};
- for(const wrongId of [false,true]){
-  const {document}=parseHTML(`<div id="main"><span data-testid="conversation-info-header-chat-title">Instinct</span><div data-testid="conversation-compose-box-input" contenteditable="true" aria-label="Instinct에 메시지를 입력하세요"></div><div data-id="${wrongId?'other':'failed-proof'}"><button aria-label="문제가 발생했습니다. 자세히 알아보려면 클릭하세요."></button><div data-pre-plain-text="[12:47] You: ">${body}</div></div></div>`);
+ for(const {wrongId,tag} of [{wrongId:false,tag:'button'},{wrongId:false,tag:'div'},{wrongId:true,tag:'div'}]){
+  const {document}=parseHTML(`<div id="main"><span data-testid="conversation-info-header-chat-title">Instinct</span><div data-testid="conversation-compose-box-input" contenteditable="true" aria-label="Instinct에 메시지를 입력하세요"></div><div data-id="${wrongId?'other':'failed-proof'}"><${tag} role="button" aria-label="문제가 발생했습니다. 자세히 알아보려면 클릭하세요."></${tag}><div data-pre-plain-text="[12:47] You: ">${body}</div></div></div>`);
   const context:any={document,location:{href:address},argument:undefined};let retries=0;const output:string[]=[];
   const page={url:async()=>address,evaluate:async(fn:Function|string,arg:unknown)=>{context.argument=arg;return runInNewContext(typeof fn==='string'?fn:`(${fn.toString()})(argument)`,context);},waitForSelector:async()=>{},click:async(selector:string)=>{
-   if(selector.includes('button[name="다시 시도"]')){retries++;document.querySelector('[role="dialog"]')!.remove();document.querySelector('[data-id] button')!.remove();return;}
-   assert.ok(selector.includes('[data-id="failed-proof"]'));const dialog=document.createElement('div');dialog.setAttribute('role','dialog');dialog.innerHTML='메시지가 전송되지 않았습니다.<button>다시 시도</button>';Object.defineProperty(dialog,'getBoundingClientRect',{value:()=>({height:20})});document.body.append(dialog);
+   if(selector.includes('button[name="다시 시도"]')){retries++;document.querySelector('[role="dialog"]')!.remove();document.querySelector('[data-id] [role="button"]')!.remove();return;}
+   assert.ok(selector.startsWith('loc=css:'));assert.ok(document.querySelector(selector.slice(8)),'The actual provider control must match the generated selector.');const dialog=document.createElement('div');dialog.setAttribute('role','dialog');dialog.innerHTML=`메시지가 전송되지 않았습니다.<${tag} role="button">다시 시도</${tag}>`;Object.defineProperty(dialog,'getBoundingClientRect',{value:()=>({height:20})});document.body.append(dialog);
   }};
   await runInNewContext('(async()=>{'+egoScript({spaceId:2,action:'retry-failed',role:'Instinct',job,bindings:{Instinct:{url:address,recipient:'Instinct'}}},domSource)+'})()',{
    listTaskSpaces:async()=>[{id:2,ownership:'agent'}],taskSpace:async()=>({pages:async()=>[page]}),console:{log:(s:string)=>output.push(s)},process:{exitCode:0}});

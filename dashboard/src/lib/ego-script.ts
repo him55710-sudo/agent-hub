@@ -155,11 +155,11 @@ try {
    const failed=job.providerFailure;
    if(input.role!=='Instinct'||!job.providerRetryAt||!failed||!state.failed||state.failed.messageId!==failed.messageId||state.draft||state.outgoing||state.receipt||
      !/^[A-Za-z0-9_:@.-]+$/.test(failed.messageId))throw Error('확인된 동일 WhatsApp 실패 메시지만 재시도합니다.');
-   const selector='#main [data-id="'+failed.messageId+'"] button[aria-label="문제가 발생했습니다. 자세히 알아보려면 클릭하세요."]';
+   const selector='#main [data-id="'+failed.messageId+'"] :is(button,[role="button"])[aria-label="문제가 발생했습니다. 자세히 알아보려면 클릭하세요."]';
    if(await p.evaluate(()=>[...document.querySelectorAll('[role="dialog"]')].some(d=>d.getBoundingClientRect().height>0)))throw Error('다른 대화 창이 열려 있어 재시도하지 않습니다.');
    await p.click('loc=css:'+selector,{label:'open same failed WhatsApp message'});
    await p.waitForSelector('loc=role:dialog[name="메시지가 전송되지 않았습니다."]',{state:'visible',timeout:3000});
-   const exact=await p.evaluate(()=>{const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(d=>d.getBoundingClientRect().height>0);return dialogs.length===1&&dialogs[0].innerText.includes('메시지가 전송되지 않았습니다.')&&[...dialogs[0].querySelectorAll('button')].filter(b=>b.innerText.trim()==='다시 시도').length===1;});
+   const exact=await p.evaluate(()=>{const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(d=>d.getBoundingClientRect().height>0);return dialogs.length===1&&dialogs[0].innerText.includes('메시지가 전송되지 않았습니다.')&&[...dialogs[0].querySelectorAll('button,[role="button"]')].filter(b=>b.innerText.trim()==='다시 시도').length===1;});
    if(!exact)throw Error('WhatsApp 동일 메시지 재시도 안내를 확인하지 못했습니다.');
    await p.click('loc=role:button[name="다시 시도"]',{label:'retry the same failed message'});
    state=(await inspect(input.role,job)).state;
