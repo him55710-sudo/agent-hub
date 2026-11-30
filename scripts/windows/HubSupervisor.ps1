@@ -138,9 +138,43 @@ function Restart-StaleHub($Health) {
     finally { if ($process) { $process.Dispose() } }
 }
 
-function Ensure-DesktopApp([string]$Shortcut, [string]$ProcessName) {
+function Test-DesktopWindow([int[]]$ProcessIds, [string]$Title) {
+    if (-not $ProcessIds.Count) { return $false }
+    if (-not ('AutossDesktopWindowProbe' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AutossDesktopWindowProbe {
+    private delegate bool Callback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Callback callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
+    public static bool Exists(int[] ids, string title) {
+        var wanted = new HashSet<int>(ids);
+        bool found = false;
+        EnumWindows(delegate(IntPtr window, IntPtr data) {
+            uint pid; GetWindowThreadProcessId(window, out pid);
+            if (!wanted.Contains((int)pid) || !IsWindowVisible(window)) return true;
+            var text = new StringBuilder(512); GetWindowText(window, text, text.Capacity);
+            if (String.Equals(text.ToString(), title, StringComparison.Ordinal)) { found = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+}
+'@
+    }
+    return [AutossDesktopWindowProbe]::Exists($ProcessIds, $Title)
+}
+
+function Ensure-DesktopApp([string]$Shortcut, [string]$ProcessName, [string]$StoreAppId = '', [string]$WindowTitle = '') {
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    if (Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session) {
+    $processes = @(Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session)
+    if ($processes.Count -and (-not $WindowTitle -or @($processes | Where-Object MainWindowTitle -eq $WindowTitle).Count -or
+        (Test-DesktopWindow @($processes.Id) $WindowTitle))) {
         return 'running'
     }
     if ($ProbeOnly) { return 'stopped' }
@@ -148,7 +182,17 @@ function Ensure-DesktopApp([string]$Shortcut, [string]$ProcessName) {
     $folders = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms'))
     $link = Get-ChildItem -LiteralPath $folders -Filter "$Shortcut.lnk" -File -Recurse -ErrorAction SilentlyContinue |
         Select-Object -First 1
-    if (-not $link) { return 'shortcut-missing' }
+    if (-not $link) {
+        # Cue is installed from Microsoft Store and has no Programs shortcut.
+        # Resolve only the exact known package/app identity; never a searched executable.
+        if ($StoreAppId -ne 'ManusAI.CuebyManus_vajzd2mq3s8wj!CueApp') { return 'shortcut-missing' }
+        $installed = @(Get-StartApps -ErrorAction SilentlyContinue | Where-Object AppID -eq $StoreAppId)
+        if ($installed.Count -ne 1) { return 'store-app-missing' }
+        try {
+            Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('shell:AppsFolder\' + $StoreAppId) -WindowStyle Hidden
+            return 'start-requested'
+        } catch { return 'start-failed' }
+    }
     try {
         Start-Process -FilePath $link.FullName -WindowStyle Hidden
         return 'start-requested'
@@ -173,10 +217,15 @@ try {
     }
 
     try {
+        $cue = Get-ConnectionConfig 'cue-desktop'
+        if ($cue.enabled) {
+            $dependencies.cue = Ensure-DesktopApp 'Cue' 'Cue' 'ManusAI.CuebyManus_vajzd2mq3s8wj!CueApp' 'Cue'
+        }
         $android = Get-ConnectionConfig 'android-bridge'
         if ($android.apps -and @($android.apps.PSObject.Properties).Count -gt 0) {
             $shortcut = if ($android.runtime -eq 'desktop') { 'BlueStacks Desktop' } else { 'BlueStacks 5' }
-            $dependencies.android = Ensure-DesktopApp $shortcut 'HD-Player'
+            $title = if ($android.runtime -eq 'desktop') { 'BlueStacks Desktop' } else { '' }
+            $dependencies.android = Ensure-DesktopApp $shortcut 'HD-Player' '' $title
         }
         $browser = Get-ConnectionConfig 'browser-bridge'
         if ($browser.transport -eq 'ego' -and $browser.egoSpaceId -and -not $browser.paused) {

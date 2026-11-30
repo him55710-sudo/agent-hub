@@ -4,6 +4,7 @@ import TelegramConnection from "./TelegramConnection";
 import AgentConversations from "./AgentConversations";
 import MobileNavigation from "./MobileNavigation";
 import RemoteConnection from "./RemoteConnection";
+import CloudPokeRoom from "./CloudPokeRoom";
 import CompanyDesk from "./CompanyDesk";
 import ProjectChecklist from "./ProjectChecklist";
 import { workspaceOverview, type WorkspaceOverview } from "@/lib/project-checklist";
@@ -155,7 +156,7 @@ export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string
   const [path,setPath]=useState("command"), [jobs,setJobs]=useState<Job[]>([]), [sent,setSent]=useState<Delivery[]>([]);
   const [section, id] = path.split("/");
   const screenWall=section==="screens";
-  const lightweight = section === "command" || section === "checklist" || section === "direct";
+  const lightweight = section === "cloud" || section === "command" || section === "checklist" || section === "direct";
   const [feed,setFeed]=useState<TeamFeed>(), [notion,setNotion]=useState<Notion>(), [connection,setConnection]=useState<{ready:boolean;detail:string;usageState?:string}>({ready:false,detail:"Codex 확인 중"});
   const [instinctChatUrl,setInstinctChatUrl]=useState<string>();
   const [dotChatUrl, setDotChatUrl] = useState<string>();
@@ -390,21 +391,22 @@ export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string
   const unreadCount=unread(questions.feed?.items);
   const folderUnread=unread(questions.feed?.items.filter(i=>i.project===id));
   const agentUnread=unread(questions.feed?.items.filter(i=>i.role===activeAgent));
-  const commandNav=[["command","ϟ","명령 실행"],["services","⚙","서비스 설정"],["room","◌","팀 대화"],["direct","⇄","직접 협업"],["folders","▱","프로젝트"],["checklist","☑","프로젝트 체크리스트"],["screens","◉","AI 팀"],["archive/records","◷","활동 기록"],["questions","◇","결정 센터"]];
+  const commandNav=[...(remoteAccount?[["cloud","☁","서버 대화"]]:[]),["command","ϟ","명령 실행"],["services","⚙","서비스 설정"],["room","◌","팀 대화"],["direct","⇄","직접 협업"],["folders","▱","프로젝트"],["checklist","☑","프로젝트 체크리스트"],["screens","◉","AI 팀"],["archive/records","◷","활동 기록"],["questions","◇","결정 센터"]];
   useEffect(()=>{if(path==="command/decisions")document.getElementById("company-decisions")?.scrollIntoView({block:"center"});},[path]);
-  const viewTitle=section==="direct"?"에이전트 직접 협업":section==="checklist"?"프로젝트 체크리스트":section==="telegram"?"Telegram 연결":section==="command"?"명령 실행":section==="screens"?"AI 팀 · 실제 화면":section==="kirio"?"Kirio 팀 작업실":section==="desk"?"3분할 작업":section==="services"?"서비스 설정":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
+  const viewTitle=section==="cloud"?"서버 대화":section==="direct"?"에이전트 직접 협업":section==="checklist"?"프로젝트 체크리스트":section==="telegram"?"Telegram 연결":section==="command"?"명령 실행":section==="screens"?"AI 팀 · 실제 화면":section==="kirio"?"Kirio 팀 작업실":section==="desk"?"3분할 작업":section==="services"?"서비스 설정":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
   return <div className={"hub-shell simple-sidebar"+(section==="command"?" company-shell":"")+(section==="screens"?" screen-shell":"")}><aside className="hub-side"><button className="hub-brand" onClick={()=>setRoute("command")}><img className="brand-logo" src="/brand/autoss.webp" alt=""/>Kirio</button>
     <div className="side-cap">워크스페이스</div><nav className="side-nav">{commandNav.map(([route,icon,label])=><button className={(path===route||route==="folders"&&section==="folder")?"selected":""} key={route} onClick={()=>setRoute(route)}><span>{icon}</span>{label}</button>)}</nav>
     <div className="company-project-nav"><div className="side-cap">프로젝트</div>{folders.filter(f=>f.id==="kirio-contest"||runs.some(r=>r.project===f.id)).slice(0,4).map(f=><a href={"#folder/"+f.id} key={f.id}><i/>{f.title}</a>)}<a href="#folders">전체 프로젝트 ↗</a></div>
     <div className="side-bottom"><a href="#archive/records">팀 원본 기록</a><a href="#telegram">Telegram 연결</a><span><i className={connection.ready?"online":""}/> {connection.ready?"Codex 연결됨":"Codex 연결 확인 중"}</span></div></aside>
-    <MobileNavigation title={viewTitle} projects={folders}/>
+    <MobileNavigation title={viewTitle} projects={folders} cloudAvailable={Boolean(remoteAccount)}/>
     <main className={"hub-main"+(section==="desk"?" desk-main":"")}><div className="crumb"><span>autoss</span> / {isChat?"대화":section==="agent"?"에이전트":section==="home"?"홈":viewTitle}</div>
     {section!=="checklist"&&<header className={"hub-heading"+(section==="folder"?" folder-heading":"")}><div><span className="kicker">{activeAgent?"AGENT PROFILE":isChat?"CONVERSATION":section==="tasks"?"TASK BOARD":section==="calendar"?"CALENDAR":section==="outputs"?"LIBRARY":["notion","doc"].includes(section)?"DOCUMENTS":"WORKSPACE"}</span><h1>{viewTitle}</h1></div>{section==="home"&&<span className="hub-day">{new Intl.DateTimeFormat("ko-KR",{month:"long",day:"numeric",weekday:"short",timeZone:"Asia/Seoul"}).format(new Date())}</span>}</header>}
-    {remoteAccount && <RemoteConnection account={remoteAccount}/>}
+    {remoteAccount && section!=="cloud" && <RemoteConnection account={remoteAccount}/>}
     {!remoteAccount && section==="services" && <RemoteConnection/>}
     {section==="folders"&&<a className="folder-back" href="#projects">프로젝트 실행 관리 →</a>}
     {!lightweight&&loadError&&<p className="hub-alert">{loadError}</p>}{!lightweight&&mailIssue&&<p className="hub-alert">{mailIssue}</p>}
     {section!=="checklist"&&runsIssue&&<p className="hub-alert" role="status">{runsIssue}</p>}
+    {section==="cloud"&&remoteAccount&&<CloudPokeRoom/>}
     {section==="command"&&<CompanyDesk overview={overview} photos={photos} remoteAccount={remoteAccount} onAccepted={acceptCouncil}/>}
     {section==="checklist"&&<ProjectChecklist runs={overview?.runs||[]} notes={projectNotes} ready={Boolean(overview)} issue={runsIssue} reload={readRuns}/>}
     {!lightweight&&<UsageSignals runs={runs} connection={connection} poke={pokeSignal} mail={feed?.mail || []} role={activeAgent}/>}

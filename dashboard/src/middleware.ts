@@ -22,6 +22,9 @@ export async function middleware(request: NextRequest) {
         return NextResponse.redirect(destination);
       }
     }
+    // The provider authenticates with a dedicated MCP bearer key and per-request capability.
+    // It cannot carry the owner's Google browser cookie.
+    if (pathname === "/api/hosted/poke-mcp") return NextResponse.next();
     if (deviceEndpoint || pathname === "/login" || pathname.startsWith("/api/auth/") ||
         (pathname === "/api/hosted/push" && request.method === "POST")) return NextResponse.next();
     const token = googleLoginReady() ? await getToken({

@@ -2,8 +2,8 @@
 
 import { useEffect, useRef } from "react";
 
-export default function MobileNavigation({ title, projects }: {
-  title: string;
+export default function MobileNavigation({ title, projects, cloudAvailable }: {
+  title: string; cloudAvailable?: boolean;
   projects: { id: string; title: string }[];
 }) {
   const drawer = useRef<HTMLDialogElement>(null);
@@ -27,6 +27,7 @@ export default function MobileNavigation({ title, projects }: {
           <nav aria-label="모바일 메뉴" onClick={() => drawer.current?.close()}>
             <a href="#room">＋ 새 대화</a>
             <a href="#command">팀에게 요청</a>
+            {cloudAvailable && <a href="#cloud">서버 대화 · Poke</a>}
             <a href="#direct">에이전트 직접 협업</a>
             <a href="#folders">프로젝트</a>
             <a href="#checklist">프로젝트 체크리스트</a>
