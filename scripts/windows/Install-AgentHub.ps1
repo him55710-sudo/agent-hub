@@ -5,6 +5,7 @@ param(
     [string]$UseBuiltRelease,
     [ValidatePattern('^[a-fA-F0-9]{32}$')]
     [string]$ExpectedActiveRelease,
+    [string]$VerificationLease,
     [ValidateRange(2, 15)]
     [int]$DrainTimeoutMinutes = 2,
     [switch]$Portable,
@@ -25,6 +26,14 @@ $sourceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $installRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Agent Hub'
 $activeRelease = Join-Path $installRoot 'active-release.txt'
 function Assert-ExpectedRelease {
+    $verificationFile = Join-Path $installRoot 'data/automation-verification-lease.json'
+    if (Test-Path -LiteralPath $verificationFile) {
+        $verification = Get-Content -LiteralPath $verificationFile -Raw | ConvertFrom-Json
+        if ([DateTimeOffset]::Parse($verification.expiresAt) -gt [DateTimeOffset]::UtcNow -and
+            $verification.id -ne $VerificationLease) {
+            throw 'An authorized automation verification is running. Wait for its lease to expire or finish before replacing the runtime.'
+        }
+    }
     if ($ExpectedActiveRelease -and ((-not (Test-Path -LiteralPath $activeRelease -PathType Leaf)) -or
             (Get-Content -LiteralPath $activeRelease -Raw).Trim() -ne $ExpectedActiveRelease)) {
         throw 'The running release changed before activation. The current release remains active.'
@@ -136,6 +145,9 @@ $framework = Split-Path $compiler
 $reader = Join-Path $releasePath 'scripts/windows/ReadMessengerReplies.exe'
 & $compiler /nologo /codepage:65001 /platform:x64 /target:exe "/reference:$framework/WPF/UIAutomationClient.dll" "/reference:$framework/WPF/UIAutomationTypes.dll" "/reference:$framework/WPF/WindowsBase.dll" /reference:System.Web.Extensions.dll "/out:$reader" (Join-Path $PSScriptRoot 'ReadMessengerReplies.cs')
 if ($LASTEXITCODE -ne 0) { throw 'The messenger reply reader build failed.' }
+$cueDesktop = Join-Path $releasePath 'scripts/windows/CueDesktopBridge.exe'
+& $compiler /nologo /codepage:65001 /platform:x64 /target:exe "/reference:$framework/WPF/UIAutomationClient.dll" "/reference:$framework/WPF/UIAutomationTypes.dll" "/reference:$framework/WPF/WindowsBase.dll" /reference:System.Web.Extensions.dll "/out:$cueDesktop" (Join-Path $PSScriptRoot 'CueDesktopBridge.cs')
+if ($LASTEXITCODE -ne 0) { throw 'The Cue desktop bridge build failed.' }
 & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /reference:System.Windows.Forms.dll "/out:$stagedLauncher" (Join-Path $PSScriptRoot 'AgentHubLauncher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'The desktop launcher build failed.' }
 }

@@ -9,7 +9,7 @@ export const agentId = (v: unknown): v is string => typeof v === "string" && /^[
 export const messageId = (v: unknown): v is string => typeof v === "string" && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(v);
 export type MessageType = "ASK" | "DELEGATE" | "REPLY" | "DONE" | "BLOCKED";
 export type BusReceipt = { agent: string; requestId: string; providerMessageId: string; target: string;
-  transport: "android" | "browser" | "api-telegram" | "native-observed"; at: string; raw: string;
+  transport: "android" | "browser" | "api-telegram" | "native-observed" | "native-desktop"; at: string; raw: string;
   observation?: { app: string; conversation: string; method: "operator-cua"; evidenceHash: string } };
 export type BusMessage = {
   id: string; sessionId: string; projectId: string; from: string; to: string; type: MessageType;
@@ -226,7 +226,7 @@ export function receiveBusReceipt(dir: string, id: string, receipt: BusReceipt) 
     }
     if (!session.active) throw Error("중지된 대화의 전달 지시는 실행하지 않습니다.");
     if (!message.attemptAt || receipt.agent !== message.to || receipt.requestId !== id ||
-      !receipt.providerMessageId || !receipt.target || !["android","browser","api-telegram","native-observed"].includes(receipt.transport) ||
+      !receipt.providerMessageId || !receipt.target || !["android","browser","api-telegram","native-observed","native-desktop"].includes(receipt.transport) ||
       !Number.isFinite(Date.parse(receipt.at)) || Date.parse(receipt.at) < Date.parse(message.attemptAt) - 5000 ||
       typeof receipt.raw !== "string" || receipt.raw.length > 100000)
       throw Error("실제 브리지의 발신자·요청 번호·수신 근거가 일치하지 않습니다.");

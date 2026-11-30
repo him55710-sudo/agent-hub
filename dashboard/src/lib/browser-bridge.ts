@@ -15,7 +15,7 @@ import {projectMessengerReply,waitingPokeReceiptSteps} from "./project-messenger
 export type BrowserRole="Dot"|"Instinct";
 export type BrowserReceipt={role:BrowserRole;direction:"received";body:string;messageId:string;url:string;at:string};
 type BrowserOutgoing = { body: string; messageId: string; url: string; at: string };
-export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;driver?:"ego"|"extension";state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:BrowserOutgoing;providerPending?:BrowserOutgoing;reply?:BrowserReceipt};
+export type BrowserJob={id:string;role:BrowserRole;body:string;target:string;at:string;driver?:"ego"|"extension";state:"queued"|"claimed"|"prepared"|"sending"|"sent"|"reply"|"attention"|"uncertain";detail?:string;origin:{runId:string;stepId:string;title:string};outgoing?:BrowserOutgoing;providerPending?:BrowserOutgoing;providerFailure?:BrowserOutgoing;providerRetryAt?:string;reply?:BrowserReceipt};
 type Bindings=Partial<Record<BrowserRole,{url:string;recipient:string}>>;
 type Config={tokenHash?:string;pairExpires?:number;extensionId?:string;paused?:boolean;manualUntil?:number;transport?:"ego"|"extension";egoSpaceId?:number;egoSpaceName?:string;pokeReplies?:boolean;bindings:Bindings;priorEgoBindings?:Bindings};
 type Ready={ready:boolean;detail:string;url:string;at:number};
@@ -154,6 +154,11 @@ export function deferUninvokedBrowserSend(dir:string,id:string){
   job.state="prepared";delete job.detail;
  });
 }
+export function beginBrowserProviderRetry(dir:string,id:string){return editableJob(dir,id,job=>{
+ if(job.role!=="Instinct"||!job.providerFailure||job.providerRetryAt||job.outgoing||job.reply||!browserMaySend(dir,job))throw Error("확인한 실패 메시지만 한 번 재시도할 수 있습니다.");
+ job.providerRetryAt=new Date().toISOString();
+});}
+export function deferUninvokedProviderRetry(dir:string,id:string){return editableJob(dir,id,job=>{if(job.reply||job.outgoing||!job.providerFailure)throw Error("재시도 전 상태를 확인하세요.");delete job.providerRetryAt;});}
 export function resumeUnsentBrowserDraft(dir:string,id:string){
  return editableJob(dir,id,job=>{
   if(job.outgoing||job.providerPending||job.reply)throw Error("실제 전송 근거가 있어 재전송하지 않습니다.");
@@ -200,13 +205,18 @@ export function browserPhase(dir:string,id:unknown,phase:unknown,proof?:{body?:u
     if((job.driver||"extension")===(config.transport||"extension")&&config.bindings[job.role]?.url===job.target){job.state="prepared";return;}
   }
   if(phase==="sending"&&job.state==="prepared"&&browserMaySend(dir,job)){job.state="sending";return;}
-  if((phase==="sent"||(phase==="provider-pending"&&job.role==="Instinct"))&&["sending","sent","uncertain","prepared"].includes(job.state)&&proof&&typeof proof.body==="string"&&proof.body.length<=50000&&typeof proof.messageId==="string"&&proof.messageId.length>0&&proof.messageId.length<=300&&proof.url===job.target){
+  if((phase==="sent"||(["provider-pending","provider-failed"].includes(String(phase))&&job.role==="Instinct"))&&["sending","sent","uncertain","prepared"].includes(job.state)&&proof&&typeof proof.body==="string"&&proof.body.length<=50000&&typeof proof.messageId==="string"&&proof.messageId.length>0&&proof.messageId.length<=300&&proof.url===job.target){
     const wanted=norm(job.body), actual=norm(proof.body);
     const rendered=job.role==="Dot" ? wanted.split(/(`+[\s\S]*?`+)/).map((s,i)=>i%2?s:s.replace(/(?<!\\)\\~/g,"~")).join("") : wanted;
     const linkPattern = job.role === "Dot" ? dotRenderedLinkPattern(job.body) : undefined;
     if(actual.includes(wanted) || actual.includes(rendered) || (linkPattern && new RegExp(linkPattern).test(actual))){
       const entry = {body:proof.body,messageId:proof.messageId,url:job.target,at:new Date().toISOString()};
-      if (phase === "provider-pending") {
+      if (phase === "provider-failed") {
+        if(job.outgoing&&job.outgoing.messageId!==entry.messageId)throw Error("다른 메시지의 실패로 전송 증거를 바꿀 수 없습니다.");
+        job.providerFailure=job.providerFailure?.messageId===entry.messageId?job.providerFailure:{...entry,at:job.outgoing?.at||entry.at};
+        delete job.outgoing;delete job.providerPending;job.state="uncertain";
+        job.detail=job.providerRetryAt?"WhatsApp 전송 실패 · 동일 메시지 재시도 후에도 확인 필요":"WhatsApp 전송 실패 · 동일 메시지 재시도 대기";
+      } else if (phase === "provider-pending") {
         if (job.outgoing && job.outgoing.messageId !== entry.messageId) return;
         job.state = "uncertain";
         job.providerPending = job.providerPending?.messageId === entry.messageId ? job.providerPending : entry;
@@ -215,7 +225,8 @@ export function browserPhase(dir:string,id:unknown,phase:unknown,proof?:{body?:u
       } else {
         job.state = "sent";
         job.outgoing = entry;
-        if (job.providerPending) delete job.detail;
+        if (job.providerPending||job.providerFailure) delete job.detail;
+        delete job.providerFailure;
         delete job.providerPending;
       }
       return;

@@ -17,13 +17,14 @@ import {contestDeadline} from './contest-desk';
 import {busMaySend,pendingBusReplies} from './agent-message-bus';
 import {browserAutomationHeld} from './browser-bridge';
 import {deferUninvokedBrowserSend} from './browser-bridge';
+import {beginBrowserProviderRetry,deferUninvokedProviderRetry} from './browser-bridge';
 export class EgoInvocationHeld extends Error {constructor(){super('브라우저 수동 조작 중 · 자동 제어를 잠시 보류합니다.');}}
 const execute=promisify(execFile),roles:BrowserRole[]=['Dot','Instinct'];
 export type EgoState={lastSeen?:string;roles:Partial<Record<BrowserRole,{ready:boolean;detail:string;url?:string;checkedAt?:string}>>};
 export const egoExecutable=()=>join(process.env.USERPROFILE||'','.local','share','ego','active_version_dir','ego-browser.exe');
 export function egoState(dir:string):EgoState{try{return JSON.parse(readFileSync(join(dir,'ego-browser-state.json'),'utf8'));}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return{roles:{}};throw error;}}
 type OutgoingProof={body:string;messageId:string;url:string};
-type EgoResult={error?:string;url?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:OutgoingProof;pending?:OutgoingProof;receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
+type EgoResult={error?:string;url?:string;spaceName?:string;roles?:EgoState['roles'];ready?:boolean;draft?:string;draftMatches?:boolean;sendReady?:boolean;outgoing?:OutgoingProof;pending?:OutgoingProof;failed?:OutgoingProof;receipt?:unknown;finished?:boolean;pokeUrl?:string;pokeBubbles?:PokeTelegramBubble[]};
 export async function invokeEgo(dir:string,input:EgoInput):Promise<EgoResult>{
  if(browserAutomationHeld(dir)&&!input.manualControl)throw new EgoInvocationHeld();
  const exe=egoExecutable();if(!existsSync(exe))throw Error('ego(lite)의 초기 설정과 Codex 연결을 먼저 완료하세요.');
@@ -80,19 +81,24 @@ export async function advanceEgoJob(dir:string,id:string,invoke:typeof invokeEgo
   if (ready && !state.outgoing && !state.receipt) prepareRecheckedEgoDotDraft(dir,id,empty);
   return true;
  }
+ let retrying=false;
  try{
   if(current.state==='claimed'){if(!browserMaySend(dir,current))return;const result=await invoke(dir,{...input,job:current,action:'prepare',allowClaim:job.state==='queued'});if(!result.draftMatches)throw Error('실제 입력 원문 확인이 필요합니다.');browserPhase(dir,id,'prepared');return true;}
   const send=current.state==='prepared';
   if(send){if(!browserMaySend(dir,current))return;browserPhase(dir,id,'sending');}
   else if(!awaitingEgoReply(current))return;
-  const result=await invoke(dir,{...input,job:current,action:send?'send':'observe',allowClaim:false});
+  retrying=!send&&!!current.providerFailure&&!current.providerRetryAt&&browserMaySend(dir,current);
+  const retryJob=retrying?beginBrowserProviderRetry(dir,id):current;
+  const result=await invoke(dir,{...input,job:retryJob,action:send?'send':retrying?'retry-failed':'observe',allowClaim:false});
   if(result.outgoing&&!current.outgoing)browserPhase(dir,id,'sent',result.outgoing);
   if(result.pending)browserPhase(dir,id,'provider-pending',result.pending);
+  if(result.failed)browserPhase(dir,id,'provider-failed',result.failed);
   if(result.receipt&&(result.outgoing||current.outgoing||result.pending||current.providerPending))browserReceive(dir,id,result.receipt);
   else if(result.receipt&&current.role==='Dot'&&!send)browserReceiveEgoDotCompletion(dir,current,result.receipt);
   return true;
  }catch(error){const now=browserJobs(dir).find(row=>row.id===id)!;
   if(error instanceof EgoInvocationHeld){
+   if(retrying)deferUninvokedProviderRetry(dir,id);
    if(current.state==='prepared'&&now.state==='sending')deferUninvokedBrowserSend(dir,id);
    return false;
   }

@@ -116,6 +116,7 @@ async function handleJob(job) {
     const observed = await inTab(tab, "observe", {job});
     if (observed.outgoing && !job.outgoing) {await rpc({type: "phase", id: job.id, phase: "sent", proof: observed.outgoing});job.outgoing = observed.outgoing;}
     if (observed.pending) await rpc({type: "phase", id: job.id, phase: "provider-pending", proof: observed.pending});
+    if (observed.failed) await rpc({type:"phase",id:job.id,phase:"provider-failed",proof:observed.failed});
     if (observed.receipt && (job.outgoing || observed.pending || job.providerPending)) await rpc({type: "reply", id: job.id, receipt: observed.receipt});
     else if (job.state === "prepared" && !observed.outgoing && !observed.pending) await rpc({type: "phase", id: job.id, phase: "attention", detail: "입력 준비 단계에서 연결이 중단됐습니다. 실제 초안과 대화를 확인한 뒤 새 요청으로 이어가세요."});
   } catch (error) {

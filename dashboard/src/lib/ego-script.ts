@@ -1,7 +1,7 @@
 import type {BrowserJob,BrowserRole} from './browser-bridge';
 import {dotRenderedLinkPattern} from './dot-outgoing';
 export type EgoBinding={url:string;recipient:string};
-export type EgoInput={spaceId:number;spaceName?:string;action:'check'|'prepare'|'send'|'observe'|'finish'|'preview'|'poke-ready'|'poke-replies'|'draft-read'|'draft-park'|'draft-restore';role?:BrowserRole;job?:BrowserJob;bindings:Partial<Record<BrowserRole,EgoBinding>>;allowClaim?:boolean;screenshotPath?:string;previewUrl?:string;existingOnly?:boolean;instinctContact?:string;restoreInstinct?:boolean;manualControl?:boolean;expectedDraft?:string};
+export type EgoInput={spaceId:number;spaceName?:string;action:'check'|'prepare'|'send'|'observe'|'retry-failed'|'finish'|'preview'|'poke-ready'|'poke-replies'|'draft-read'|'draft-park'|'draft-restore';role?:BrowserRole;job?:BrowserJob;bindings:Partial<Record<BrowserRole,EgoBinding>>;allowClaim?:boolean;screenshotPath?:string;previewUrl?:string;existingOnly?:boolean;instinctContact?:string;restoreInstinct?:boolean;manualControl?:boolean;expectedDraft?:string};
 export function egoScript(input:EgoInput,domSource:string,resultFile?:string){
  const outgoingLinkPattern = input.job?.role === 'Dot' ? dotRenderedLinkPattern(input.job.body) : undefined;
  const resultWriter = resultFile
@@ -50,7 +50,7 @@ try {
      catch(e){if(!/timed out|timeout/i.test(String(e.message||e)))throw e;}
    }
  }
- const read=()=>p.evaluate(({role,url,job,outgoingLinkPattern,instinctContact})=>{const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],role,url,instinctContact),found=job?api.observe(s,job,outgoingLinkPattern):{};const proof=row=>row&&{body:row.body,messageId:row.id,url};return{ready:true,url,visibleMessages:s.rows,draft:s.draft,draftMatches:job?api.normalize(s.draft)===api.normalize(job.body):false,sendReady:!!s.send,outgoing:proof(found.outgoing),pending:proof(found.pending),receipt:found.incoming&&{role,direction:'received',body:found.incoming.body,messageId:found.incoming.id,url}};},{role,url:binding.url,job,outgoingLinkPattern,instinctContact});
+ const read=()=>p.evaluate(({role,url,job,outgoingLinkPattern,instinctContact})=>{const api=globalThis.AgentHubBrowserDOM,s=api.inspect(document,location.href.split('#')[0],role,url,instinctContact),found=job?api.observe(s,job,outgoingLinkPattern):{};const proof=row=>row&&{body:row.body,messageId:row.id,url};return{ready:true,url,visibleMessages:s.rows,draft:s.draft,draftMatches:job?api.normalize(s.draft)===api.normalize(job.body):false,sendReady:!!s.send,outgoing:proof(found.outgoing),pending:proof(found.pending),failed:proof(found.failed),receipt:found.incoming&&{role,direction:'received',body:found.incoming.body,messageId:found.incoming.id,url}};},{role,url:binding.url,job,outgoingLinkPattern,instinctContact});
  let state=await read();
  if(role==='Instinct'&&job&&!state.receipt&&!state.draft&&
     (state.outgoing||job.outgoing||['sending','sent','uncertain'].includes(job.state))){
@@ -151,6 +151,19 @@ try {
  else if(input.action==='check'){const roles={},observations=[];for(const role of Object.keys(input.bindings)){try{const {state}=await inspect(role);roles[role]={ready:true,detail:state.draft?'실제 대화 확인 · 기존 초안 보존':'실제 대화와 빈 입력칸 확인',url:state.url};observations.push({role,rows:state.visibleMessages});}catch(e){roles[role]={ready:false,detail:e.message};}}publish({roles,observations,spaceName:entry.name});}
  else {const job=input.job;if(!job||job.role!==input.role||job.target!==input.bindings[input.role]?.url)throw Error('요청의 수신자와 실제 대화가 다릅니다.');let {p,state}=await inspect(input.role,job);
  const editor=input.role==='Dot'?'[contenteditable="true"][role="textbox"][aria-label="메시지"]':'#main [data-testid="conversation-compose-box-input"][contenteditable="true"][aria-label="Instinct에 메시지를 입력하세요"]';
+ if(input.action==='retry-failed'){
+   const failed=job.providerFailure;
+   if(input.role!=='Instinct'||!job.providerRetryAt||!failed||!state.failed||state.failed.messageId!==failed.messageId||state.draft||state.outgoing||state.receipt||
+     !/^[A-Za-z0-9_:@.-]+$/.test(failed.messageId))throw Error('확인된 동일 WhatsApp 실패 메시지만 재시도합니다.');
+   const selector='#main [data-id="'+failed.messageId+'"] button[aria-label="문제가 발생했습니다. 자세히 알아보려면 클릭하세요."]';
+   if(await p.evaluate(()=>[...document.querySelectorAll('[role="dialog"]')].some(d=>d.getBoundingClientRect().height>0)))throw Error('다른 대화 창이 열려 있어 재시도하지 않습니다.');
+   await p.click('loc=css:'+selector,{label:'open same failed WhatsApp message'});
+   await p.waitForSelector('loc=role:dialog[name="메시지가 전송되지 않았습니다."]',{state:'visible',timeout:3000});
+   const exact=await p.evaluate(()=>{const dialogs=[...document.querySelectorAll('[role="dialog"]')].filter(d=>d.getBoundingClientRect().height>0);return dialogs.length===1&&dialogs[0].innerText.includes('메시지가 전송되지 않았습니다.')&&[...dialogs[0].querySelectorAll('button')].filter(b=>b.innerText.trim()==='다시 시도').length===1;});
+   if(!exact)throw Error('WhatsApp 동일 메시지 재시도 안내를 확인하지 못했습니다.');
+   await p.click('loc=role:button[name="다시 시도"]',{label:'retry the same failed message'});
+   state=(await inspect(input.role,job)).state;
+ }
  if(input.action==='prepare'){if(state.draft)throw Error('기존 초안이 있어 전송을 보류했습니다. 초안을 덮어쓰지 않습니다.');await p.fill('loc=css:'+editor,job.body);state=(await inspect(input.role,job)).state;if(!state.draftMatches)throw Error('입력한 원문을 대조하지 못했습니다. 자동 전송하지 않습니다.');}
  if(input.action==='send'){
    if(!state.draftMatches||!state.sendReady)throw Error('전송 직전 원문과 보내기 버튼을 확인하지 못했습니다.');

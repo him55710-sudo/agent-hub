@@ -62,3 +62,17 @@ test("Poke API acceptance and its real Telegram receipt remain separate and shar
   assert.equal(finished.running.length,0);
  }finally{assert.ok(dir.startsWith(join(tmpdir(),"autoss-bus-poke-activity-")));rmSync(dir,{recursive:true,force:true});}
 });
+
+test("native Cue receipts appear in the shared project journal once with their original raw text",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"autoss-native-activity-"));try{
+  const session=createBusSession(dir,{id:randomUUID(),projectId:"alpha",title:"Native 협업",participants:["Cue"]});
+  const message=enqueueOwnerMessage(dir,session.id,"Cue","승인 시험",randomUUID());claimBusMessage(dir,message.id);
+  assert.equal(collectActivity(dir).length,0);
+  const raw=`AH-DONE ${message.id} Cue\nrequest_id: ${message.id}\n실제 원문\nAH-END`;
+  receiveBusReceipt(dir,message.id,{agent:"Cue",requestId:message.id,providerMessageId:"native-cue-auto:fixture",target:"cue://fixture",transport:"native-desktop",at:new Date().toISOString(),raw});
+  const records=collectActivity(dir);assert.equal(records.length,2);
+  assert.ok(records.every(r=>r.project===session.projectId&&r.directSessionId===session.id&&r.channel==="Cue Windows · 자동"));
+  assert.equal(records.find(r=>r.direction==="incoming")?.body,raw);
+  assert.deepEqual(collectActivity(dir),records);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

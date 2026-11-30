@@ -109,6 +109,16 @@ export function collectActivity(dir: string) {
   }
   const pending: ActivityEntry[] = [];
   for(const message of bus.messages){
+    const session=sessions.get(message.sessionId),receipt=message.receipt;
+    if(message.to!=="Cue"||!receipt||!["native-desktop","native-observed"].includes(receipt.transport)||
+      receipt.agent!==message.to||receipt.requestId!==message.id||!message.attemptAt||
+      !session||session.projectId!==message.projectId||!session.participants.includes(message.to))continue;
+    const common={role:"Cue" as const,project:session.projectId,directSessionId:session.id,stepId:message.id,jobId:message.id,
+      scope:"project" as const,title:session.title,channel:receipt.transport==="native-desktop"?"Cue Windows · 자동":"Cue Windows · 화면 확인",reference:false};
+    pending.push(entry({...common,at:message.attemptAt,direction:"outgoing",actor:"Hub 직접 전달 · "+message.from+" → Cue",body:busWireMessage(message,session)}));
+    pending.push(entry({...common,at:receipt.at,direction:"incoming",actor:"Cue 실제 서비스",body:receipt.raw}));
+  }
+  for(const message of bus.messages){
     const session=sessions.get(message.sessionId);
     if(message.to!=="Poke"||!session||session.projectId!==message.projectId||!session.participants.includes("Poke")||
       !message.attemptAt||!["accepted","delivered","received"].includes(message.delivery))continue;

@@ -4,7 +4,7 @@ export type AgentHealth = { state: "ready" | "unconfigured" | "paused" | "unavai
 export type AdapterObservation = { delivery?: BusMessage["delivery"]; issue?: string; receipt?: BusReceipt };
 export interface AgentAdapter {
   readonly id: string;
-  readonly transport: "android" | "browser" | "api-telegram";
+  readonly transport: "android" | "browser" | "api-telegram" | "native-desktop";
   healthCheck(): Promise<AgentHealth>;
   getCapabilities(): { messages: boolean; files: boolean; usage: boolean };
   getUsage(): Promise<{ limited: boolean; remaining: number | null }>;

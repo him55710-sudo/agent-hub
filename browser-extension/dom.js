@@ -95,10 +95,12 @@
         const copy = row.querySelector("[data-pre-plain-text]"), metadata = copy?.getAttribute("data-pre-plain-text") || "";
         const direction = /\]\s*Instinct:\s*$/.test(metadata) ? "received" : /\]\s*[^\n]+:\s*$/.test(metadata) ? "self" : "unknown";
         const status = row.querySelector('[data-testid="msg-meta"]');
+        const failed = direction === "self" && [...row.querySelectorAll('[aria-label],[data-icon]')].some(icon =>
+          /^(?:문제가 발생했습니다\. 자세히 알아보려면 클릭하세요\.|Something went wrong\. Click to learn more\.|전송 실패|not sent)$/i.test((icon.getAttribute('aria-label')||'').trim()) || icon.getAttribute('data-icon')==='msg-error');
         const pending = direction === "self" && !!status && [...status.querySelectorAll('[aria-label],[data-icon]')].some(icon =>
           /^(?:대기 중|waiting for network|pending|msg-time|msg-error|전송 실패|not sent)$/i.test((icon.getAttribute("aria-label") || "").trim()) ||
           /^(?:msg-time|msg-error)$/.test(icon.getAttribute("data-icon") || ""));
-        return {id: row.getAttribute("data-id"), direction, body: whatsappText(copy, direction === "self"), pending};
+        return {id: row.getAttribute("data-id"), direction, body: whatsappText(copy, direction === "self"), pending,failed};
       });
     }
     if (editors.length !== 1) throw Error("로그인된 실제 대화의 입력칸을 하나만 확인해야 합니다.");
@@ -118,7 +120,8 @@
     const nonce = new RegExp(`\\brequest_id\\s*:\\s*${job.id}\\b`);
     const incoming = snapshot.rows.findLast(row => row.direction === "received" && nonce.test(row.body) && ((row.body.includes(`AH-DONE ${job.origin.stepId} ${job.role}`) && /^AH-END\s*$/m.test(row.body)) || /AUTOSS-ASK\s*\|/.test(row.body)));
     const pending = job.role === "Instinct" && own?.pending ? own : undefined;
-    return {outgoing: pending ? undefined : own, pending, incoming};
+    const failed = job.role === "Instinct" && own?.failed ? own : undefined;
+    return {outgoing: pending || failed ? undefined : own, pending:failed?undefined:pending,failed,incoming};
   }
   function expandableRequest(row, job) {
     if (row.body.includes(job.id)) return row.direction === "self" || row.direction === "received";

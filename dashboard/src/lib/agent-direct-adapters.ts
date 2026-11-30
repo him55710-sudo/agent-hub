@@ -8,6 +8,7 @@ import { sendPokeMessage } from "./poke";
 import { busMaySend, busWireMessage, replyPacket, type BusMessage, type BusReceipt, type BusSession } from "./agent-message-bus";
 import { AgentRegistry, type AgentAdapter, type AdapterObservation } from "./agent-registry";
 import type { ActiveRole } from "./operating-guide";
+import {cueDesktopEnabled,cueDesktopHealth,cueDesktopStep} from './cue-desktop';
 
 function origin(message: BusMessage, session: BusSession) {
   return {runId:"bus:"+session.id,stepId:message.id,title:session.title};
@@ -17,6 +18,15 @@ function validate(message: BusMessage, session: BusSession, role: string) {
     throw Error("어댑터의 실제 수신자와 프로젝트가 다릅니다.");
 }
 function actualAdapter(dir: string, role: ActiveRole, routes=()=>agentTransports(dir)): AgentAdapter {
+  if(role==='Cue'&&cueDesktopEnabled(dir))return {
+    id:role,transport:'native-desktop',
+    async healthCheck(){return cueDesktopHealth(dir)!;},
+    getCapabilities:()=>({messages:true,files:false,usage:false}),
+    async getUsage(){return {limited:false,remaining:null};},
+    validateMessage(message,session){validate(message,session,role);return busWireMessage(message,session).length>12000?'Cue 원문을 12000자 안으로 줄여 주세요.':undefined;},
+    submit:(message,session)=>cueDesktopStep(dir,message,session,true),
+    observe:(message,session)=>cueDesktopStep(dir,message,session),
+  };
   const transport = role === "Poke" ? "api-telegram" : ["Dot","Instinct"].includes(role) ? "browser" : "android";
   const receipt = (message: BusMessage, raw: string, id: string, target: string, at: string): BusReceipt | undefined =>
     replyPacket(raw,message.id,role) ? {agent:role,requestId:message.id,providerMessageId:id,target,transport,at,raw} : undefined;
@@ -35,7 +45,7 @@ function actualAdapter(dir: string, role: ActiveRole, routes=()=>agentTransports
       }
       if (job.state === "attention") return {delivery:"attention",issue:job.detail};
       return {delivery:job.outgoing ? "delivered" : job.state === "uncertain" ? "uncertain" : "accepted",
-        issue:job.state === "uncertain" ? "실제 브라우저 전송 여부 확인 중 · 재발송하지 않음" : undefined};
+        issue:job.state === "uncertain" ? job.detail||"실제 브라우저 전송 여부 확인 중 · 재발송하지 않음" : undefined};
     }
     if (transport === "android") {
       let job = androidJobs(dir).find(j=>j.id===message.id);

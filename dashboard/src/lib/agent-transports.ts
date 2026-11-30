@@ -5,9 +5,10 @@ import { cueWebhookConfig } from "./cue-webhook";
 import { egoPokePrivateReady } from "./ego-bridge";
 import { pokeReady } from "./poke";
 import { readPokeSignal } from "./provider-status";
+import {cueDesktopEnabled} from './cue-desktop';
 
 type Readiness = "ready" | "unconfigured" | "paused" | "unavailable" | "limited" | "unobserved";
-type Transport = "android" | "browser" | "poke-telegram" | "cue-webhook";
+type Transport = "android" | "browser" | "poke-telegram" | "cue-webhook" | "native-desktop";
 type Route = { transport: Transport; state: Readiness; reason?: string };
 const route = (transport: Transport, state: Readiness, reason?: string): Route =>
   ({ transport, state, ...(reason ? { reason } : {}) });
@@ -53,7 +54,7 @@ export function agentTransports(dir: string, now = Date.now()) {
 
   const cue = cueWebhookConfig(dir);
   return {
-    Cue: cue?.useWebhook
+    Cue: cueDesktopEnabled(dir)?route('native-desktop','unobserved','Cue Windows · 대화 자동 확인'):cue?.useWebhook
       ? route("cue-webhook", cue.paused ? "paused" : "unobserved", cue.paused ? undefined : "webhook-check")
       : native("Cue"),
     Pickle: native("Pickle"),
