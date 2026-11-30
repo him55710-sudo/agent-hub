@@ -6,6 +6,7 @@ import type { ProjectRun } from "@/lib/project-plan";
 import { useArchiveData } from "./ProjectShelf";
 import CommandCenter from "./CommandCenter";
 import TeamDashboard from "./TeamDashboard";
+import ProjectAgentRecords from "./ProjectAgentRecords";
 import { notionId } from "./HubDocument";
 export default function ProjectArchive({
   project,
@@ -160,6 +161,7 @@ export default function ProjectArchive({
           </a>
         </nav>
       )}
+      {project && section==="records" && <ProjectAgentRecords project={project}/>}
       {issue && <p role="alert">{issue}</p>}
       {notice && <p role="status">{notice}</p>}
       {!project && section === "advanced" ? (

@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 const source = resolve("src");
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "next/server") return nextResolve("next/server.js", context);
     const candidate = specifier.startsWith("@/")
       ? pathToFileURL(resolve(source, specifier.slice(2))).href
       : specifier.startsWith(".") && context.parentURL

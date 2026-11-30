@@ -8,6 +8,7 @@ import { callConnectedApp } from "./codex-apps";
 import { gmailBody, type GmailPart } from "./gmail-body";
 import { completedPacket, activeSteps } from "./project-plan";
 import { readRuns } from "./project-store";
+import { quotaRetryAt } from "./continuity";
 
 type Secrets = { url: string; headerName: string; headerValue: string };
 type Config = { id: string; protectedConfig: string; useWebhook: boolean; paused: boolean; replyFrom: string; createdAt: string };
@@ -17,7 +18,7 @@ export type CueWebhookJob = {
   origin: { runId: string; stepId: string; title: string; project: string };
   state: "queued" | "sending" | "accepted" | "uncertain" | "attention" | "reply";
   replyFrom: string; sentAt?: string; acceptedAt?: string; responseStatus?: number;
-  detail?: string; nextCheck?: number; incoming?: CueReply; reply?: CueReply;
+  detail?: string; nextCheck?: number; retryAt?: number; incoming?: CueReply; reply?: CueReply;
 };
 const file = "cue-webhook-jobs.json";
 function read<T>(path: string, fallback: T): T {
@@ -99,7 +100,9 @@ export async function sendCueWebhook(dir: string, id: string, request: typeof fe
     const response = await request(secrets.url, { method: "POST", headers: { "Content-Type": "application/json", [secrets.headerName]: secrets.headerValue }, body: JSON.stringify({ request_id: job.id, project_id: job.origin.project, message: job.body }), redirect: "error", signal: AbortSignal.timeout(15000) });
     // Do not retain provider response bodies: they may contain private trigger URLs.
     await response.body?.cancel();
-    patch(dir, id, { responseStatus: response.status, ...(response.ok ? { state: "accepted" as const, acceptedAt: new Date().toISOString(), detail: "Cue 웹훅 접수 확인 · 같은 요청 번호의 실제 결과 메일 대기" } : response.status >= 400 && response.status < 500 ? { state: "attention" as const, detail: response.status === 429 ? "Cue 사용량 제한 · 새 요청을 보내지 않고 한도 복구를 기다립니다." : "Cue에서 요청을 거부했습니다. 인증·트리거 설정을 확인하세요." } : { state: "uncertain" as const, detail: "Cue 접수 여부 미확인 · 자동 재전송 없이 실제 회신부터 확인합니다." }) });
+    patch(dir, id, { responseStatus: response.status,
+      ...(response.status === 429 ? {retryAt: quotaRetryAt(response.headers.get("retry-after"))} : {}),
+      ...(response.ok ? { state: "accepted" as const, acceptedAt: new Date().toISOString(), detail: "Cue 웹훅 접수 확인 · 같은 요청 번호의 실제 결과 메일 대기" } : response.status >= 400 && response.status < 500 ? { state: "attention" as const, detail: response.status === 429 ? "Cue 사용량 제한 · 새 요청을 보내지 않고 한도 복구를 기다립니다." : "Cue에서 요청을 거부했습니다. 인증·트리거 설정을 확인하세요." } : { state: "uncertain" as const, detail: "Cue 접수 여부 미확인 · 자동 재전송 없이 실제 회신부터 확인합니다." }) });
   } catch { patch(dir, id, { state: "uncertain", detail: "Cue 접수 여부 미확인 · 자동 재전송 없이 실제 회신부터 확인합니다." }); }
 }
 export async function receiveCueWebhook(dir: string, id: string, call = callConnectedApp) {

@@ -3,9 +3,10 @@ import "./native-services.css";
 import NativeChat from "./NativeChat";
 import BrowserConnection from "./BrowserConnection";
 import CueWebhookConnection from "./CueWebhookConnection";
+import ServiceSetup from "./ServiceSetup";
 import type { AndroidNote } from "@/lib/android-notion";
 import { useEffect, useRef, useState } from "react";
-import { AGENTS } from "@/lib/agents";
+import type { ServiceSetup as Setup, SetupRole } from "@/lib/service-setup";
 import type { ActiveRole } from "@/lib/operating-guide";
 import type { AndroidRuntime } from "@/lib/android-runtime";
 import type {
@@ -28,10 +29,10 @@ type Mobile = {
 };
 type Services = {
   pageId?: string;
-  evidence: { role: string; level: string; detail: string; url?: string }[];
-  pokeConfigured: boolean;
   deliveries: { id: string; topic: string; state: string; threadId?: string }[];
 };
+const androidRoles = ["Cue", "Pickle", "Vooy"] as const;
+type AndroidScope = "" | typeof androidRoles[number];
 async function api(path: string, body?: object) {
   const r = await fetch(
     path,
@@ -58,39 +59,102 @@ export default function NativeServices() {
     [selectors, setSelectors] = useState({ input: "", send: "", response: "" });
   const [message, setMessage] = useState(""),
     [cue, setCue] = useState(""),
+    [setupNotice, setSetupNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const cueId = useRef<string | undefined>(undefined),
     phoneId = useRef<string | undefined>(undefined);
   const [runtime, setRuntime] = useState<AndroidRuntime>("app-player");
+  const [scope,setScope] = useState<AndroidScope>("");
+  const activeScope = useRef<AndroidScope>("");
   const initialized = useRef(false);
-  async function refresh() {
+  const setupRole = useRef<AndroidScope>("");
+  const androidPanel = useRef<HTMLElement>(null);
+  const browserPanel = useRef<HTMLDivElement>(null);
+  const webhookPanel = useRef<HTMLDivElement>(null);
+  async function refresh(selected: AndroidScope = scope) {
     const [m, s] = await Promise.allSettled([
-      api("/api/android-bridge"),
+      api("/api/android-bridge"+(selected?"?role="+selected:"")),
       api("/api/service-control"),
     ]);
-    if (m.status === "fulfilled") {
+    if (m.status === "fulfilled" && activeScope.current === selected) {
+      if (!selected && setupRole.current && m.value.config.devices?.[setupRole.current]) {
+        selectScope(setupRole.current);
+        return;
+      }
       setMobile(m.value);
       if (!initialized.current) {
         initialized.current = true;
         const selected = m.value.config.runtime ?? (Object.keys(m.value.config.apps).length ? "app-player" : m.value.runtimes?.some((r: {id:string;installed:boolean})=>r.id==="desktop"&&r.installed) ? "desktop" : "app-player");
         setRuntime(selected);
         setAddress(selected === "desktop" && !m.value.config.runtime ? "127.0.0.1:6610" : m.value.config.serial);
+        const app = activeScope.current || setupRole.current || (m.value.config.devices?.Pickle ?
+          androidRoles.find(key=>!m.value.config.devices?.[key]) : "Pickle");
+        setupRole.current = "";
+        if (app) {setRole(app);setPackage(m.value.config.apps[app]?.package || "");}
       }
     }
     if (s.status === "fulfilled") setServices(s.value);
   }
   useEffect(() => {
-    void refresh();
-    const t = setInterval(() => void refresh(), 10000);
+    void refresh(scope);
+    const t = setInterval(() => void refresh(scope), 10000);
     return () => clearInterval(t);
-  }, []);
+  }, [scope]);
+  function selectScope(selected: AndroidScope) {
+    activeScope.current=selected;
+    initialized.current=false;
+    setScope(selected);
+    setMobile(undefined);
+    setNodes([]);setShot(0);setPackage("");setSelectors({input:"",send:"",response:""});
+    phoneId.current=undefined;
+    setSetupNotice("");
+  }
+  function openSettings(selected: SetupRole, route?: Setup["route"]) {
+    const reveal = (control?: HTMLElement | null) => {
+      control?.focus({ preventScroll: true });
+      control?.scrollIntoView({ block: "start" });
+    };
+    if (selected === "Dot" || selected === "Instinct") {
+      const details = browserPanel.current?.querySelector("details");
+      if (details) details.open = true;
+      reveal(details?.querySelector("summary"));
+      return;
+    }
+    if (route === "cue-webhook") {
+      reveal(webhookPanel.current);
+      return;
+    }
+    if (selected === "Poke") return;
+    if (message.trim() && role !== selected) {
+      setError("작성 중인 메시지를 완료하거나 비운 뒤 다른 Android 앱을 선택하세요.");
+    } else {
+      const nextScope = mobile?.config.devices?.[selected] ? selected : "";
+      if (nextScope !== scope || !mobile) {
+        setupRole.current = selected;
+        if (nextScope !== scope) selectScope(nextScope);
+      } else if (role !== selected) {
+        setRole(selected); setPackage(mobile.config.apps[selected]?.package || "");
+        setNodes([]); setShot(0); setSelectors({ input: "", send: "", response: "" });
+        phoneId.current = undefined;
+        setSetupNotice("");
+      }
+    }
+    reveal(androidPanel.current);
+  }
+  async function connectDevice() {
+    const result = await act("/api/android-bridge",{action:"connect",serial:address,runtime,role:scope || undefined}) as Mobile | undefined;
+    if (!result) return;
+    setPackage(result.config.apps[scope || role]?.package || "");
+    setNodes([]);setShot(0);setSelectors({input:"",send:"",response:""});
+    phoneId.current=undefined;
+  }
   async function act(path: string, body: object) {
     setBusy(true);
     setError("");
     try {
       const r = await api(path, body);
-      await refresh();
+      await refresh(activeScope.current);
       return r;
     } catch (e) {
       setError((e as Error).message);
@@ -101,12 +165,22 @@ export default function NativeServices() {
   async function capture() {
     const r = await act("/api/android-bridge", {
       action: "capture",
-      role: mobile?.config.apps[role] ? role : undefined,
+      role,
+      open: !!mobile?.config.apps[role],
     });
     if (r) {
       setNodes(r.nodes);
       setShot(Date.now());
     }
+  }
+  async function setupChat() {
+    setSetupNotice("");
+    const result = await act("/api/android-bridge", { action: "setup-chat", role });
+    if (!result) return;
+    setPackage(result.package);
+    setSetupNotice(result.state === "saved"
+      ? role + " 채팅을 연결했습니다. 첫 요청에서 전송 버튼과 원문을 확인합니다."
+      : role + " 채팅을 확인했습니다. 기존 연결 설정을 사용합니다.");
   }
   async function map() {
     const app: AndroidApp = { package: pkg };
@@ -130,9 +204,10 @@ export default function NativeServices() {
   }
   return (
     <div className="ops-desk native-services">
-      <CueWebhookConnection/>
+      <ServiceSetup openSettings={openSettings} busy={busy}/>
+      <div ref={webhookPanel} tabIndex={-1}><CueWebhookConnection/></div>
       <details className="ops-card"><summary>Android 앱의 기존 Cue 대화</summary><NativeChat role="Cue"/></details>
-      <BrowserConnection/>
+      <div ref={browserPanel}><BrowserConnection/></div>
       <details className="ops-card">
         <summary>Cue에게 메일로 자료 전달</summary>
         <p>
@@ -193,61 +268,24 @@ export default function NativeServices() {
           <a href="#live">Codex 개발 작업실 →</a>
         </div>
       </details>
-      <section className="ops-card">
-        <h2>실제 서비스 연결 증거</h2>
-        <dl>
-          {AGENTS.map((a) => {
-            const evidence = services?.evidence.find((e) => e.role === a.key);
-            return (
-              <div key={a.key}>
-                <dt>
-                  <b>{a.key}</b>
-                </dt>
-                <dd>
-                  {evidence?.level || "직접 연결 확인 대기"}
-                  <p>
-                    {evidence?.detail ||
-                      "이 서비스의 실제 수신·응답을 확인하고 있습니다."}
-                  </p>
-                  {evidence?.url && (
-                    <a href={evidence.url} target="_blank" rel="noreferrer">
-                      원문 확인 ↗
-                    </a>
-                  )}
-                  {(a.key === "Instinct" || a.key === "Poke") && (
-                    <div className="ops-links">
-                      <a href={`#agent/${a.key}/channels`}>{a.key === "Instinct" ? "WhatsApp" : "Telegram"}으로 요청 →</a>
-                      <a href={`#agent/${a.key}/records`}>대화 기록 →</a>
-                    </div>
-                  )}
-                  {a.key === "Pickle" && (
-                    <a href="https://play.google.com/store/apps/details?id=com.pickle.client" target="_blank" rel="noreferrer">
-                      피클 Google Play 열기 ↗
-                    </a>
-                  )}
-                  {(a.key === "Cue" || a.key === "Pickle" || a.key === "Vooy") && <div className="ops-links"><a href={`#agent/${a.key}/channels`}>실제 앱과 대화 →</a><a href={`#agent/${a.key}/records`}>수신한 대화 원문 →</a></div>}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
-      </section>
-      <section className="ops-card">
-        <h2>BlueStacks · 실제 앱 연결</h2>
+      <section className="ops-card" ref={androidPanel} tabIndex={-1} aria-label="Android 실제 앱 연결">
+        <h2>Android · 실제 앱 연결</h2>
         <p>{mobile && runtime !== (mobile.config.runtime ?? "app-player") ? "선택한 Android 환경의 연결 버튼을 눌러 확인하세요." : mobile?.detail || "설치와 연결 상태 확인 중…"}</p>
         {mobile?.androidVersion && <p>현재 연결 기기: Android {mobile.androidVersion}</p>}
         <p className="ops-meta">
-          설치 → Google Play·앱 로그인 → BlueStacks 로컬 ADB 연결 → 실제 채팅
-          화면 연결 → 원문 전송·답변 확인
+          앱에 로그인한 뒤 로컬 ADB 주소와 실제 채팅 화면을 연결하세요.
         </p>
+        <label>
+          기기를 사용할 앱
+          <select value={scope} disabled={busy} onChange={e=>selectScope(e.target.value as AndroidScope)}>
+            <option value="">공용 기기</option>
+            {androidRoles.map(agent=><option value={agent} key={agent}>{agent} 전용 기기</option>)}
+          </select>
+        </label>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void act("/api/android-bridge", {
-              action: "connect",
-              serial: address,
-              runtime,
-            });
+            void connectDevice();
           }}
         >
           <label>
@@ -258,11 +296,11 @@ export default function NativeServices() {
               setAddress(selected === (mobile?.config.runtime ?? "app-player") ? mobile?.config.serial || "127.0.0.1:5555" : selected === "desktop" ? "127.0.0.1:6610" : "127.0.0.1:5555");
               setNodes([]);setShot(0);setPackage("");setSelectors({input:"",send:"",response:""});
             }}>
-              {(mobile?.runtimes || [{id:"app-player",label:"BlueStacks 5 App Player",installed:mobile?.installed}]).map(r=><option key={r.id} value={r.id}>{r.label}{r.installed ? "" : " · 설치 필요"}</option>)}
+              {(mobile?.runtimes || [{id:"app-player",label:"BlueStacks 5 App Player",installed:mobile?.installed}]).map(r=><option key={r.id} value={r.id}>{r.label}{r.id==="app-player"?" / ADB 터널":""}{r.installed ? "" : " · 설치 필요"}</option>)}
             </select>
           </label>
           <label>
-            BlueStacks 설정에 표시된 ADB 주소
+            로컬 ADB 주소
             <input
               value={address}
               onChange={(e) => setAddress(e.target.value)}
@@ -272,6 +310,11 @@ export default function NativeServices() {
             로컬 Android 연결
           </button>
         </form>
+        {scope && mobile?.config.devices?.[scope] && <button disabled={busy} onClick={async()=>{
+          initialized.current=false;
+          setNodes([]);setShot(0);setSelectors({input:"",send:"",response:""});
+          await act("/api/android-bridge",{action:"share-device",role:scope});
+        }}>공용 기기로 돌아가기</button>}
         <div className="ops-links">
           <a
             href={runtime === "desktop" ? "https://support.bluestacks.com/hc/en-us/articles/50160237316237-How-to-Use-BlueStacks-Desktop-with-AI-Agents" : "https://support.bluestacks.com/hc/en-us/articles/23925869130381-How-to-enable-Android-Debug-Bridge-on-BlueStacks-5"}
@@ -280,29 +323,39 @@ export default function NativeServices() {
           >
             공식 ADB 설정 안내 ↗
           </a>
+          <a href="https://play.google.com/store/apps/details?id=com.pickle.client" target="_blank" rel="noreferrer">Pickle Google Play ↗</a>
         </div>
-        {mobile?.connected && runtime === (mobile.config.runtime ?? "app-player") && (
+        {mobile?.connected && runtime === (mobile.config.runtime ?? "app-player") &&
+          (scope || !mobile.config.devices?.[role]) && (
           <>
             <label>
               실제 앱
               <select
                 value={role}
+                disabled={!!scope}
                 onChange={(e) => {
                   const r = e.target.value as ActiveRole;
                   setRole(r);
                   setPackage(mobile.config.apps[r]?.package || "");
                   setNodes([]);
                   setShot(0);
+                  setSelectors({input:"",send:"",response:""});
                   phoneId.current = undefined;
+                  setSetupNotice("");
                 }}
               >
-                {AGENTS.map((a) => (
-                  <option key={a.key}>{a.key}</option>
+                {androidRoles.filter(agent=>scope ? agent === scope : !mobile.config.devices?.[agent]).map(agent => (
+                  <option key={agent}>{agent}</option>
                 ))}
               </select>
             </label>
+            <p>BlueStacks에서 선택한 앱에 로그인하고, 입력칸이 비어 있는 채팅을 열어 두세요.</p>
+            <button type="button" className="ops-primary" disabled={busy} onClick={() => void setupChat()}>
+              현재 {role} 채팅 자동 연결
+            </button>
+            {setupNotice && <p role="status">{setupNotice}</p>}
             <details>
-              <summary>설치된 앱과 채팅 요소 지정</summary>
+              <summary>설치된 앱 직접 선택</summary>
               <label>
                 Android 앱 패키지
                 <select
@@ -328,7 +381,7 @@ export default function NativeServices() {
             {shot > 0 && (
               <div className="native-capture">
                 <img
-                  src={"/api/android-bridge?screenshot=" + shot}
+                  src={"/api/android-bridge?screenshot=" + shot + "&role=" + role}
                   alt="로컬 Android에서 직접 읽은 실제 앱 화면"
                   style={{ maxWidth: "100%", width: 340, borderRadius: 12 }}
                 />
@@ -413,6 +466,7 @@ export default function NativeServices() {
         )}
       </section>
       {mobile?.jobs
+        .filter(job=>scope ? job.role===scope : !mobile.config.devices?.[job.role])
         .slice()
         .reverse()
         .map((j) => (

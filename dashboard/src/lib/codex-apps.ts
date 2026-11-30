@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { codexEnvironment, findCodex } from "./local-codex";
 
-const ALLOWED = new Set(["notion.fetch", "notion.search", "notion.notion-update-page", "gmail.read_attachment", "gmail.search_emails", "gmail.read_email_thread", "gmail.send_email", "gmail.get_profile", "google_calendar.list_calendars", "google_calendar.search_events", "github.get_repo", "github.fetch", "github.fetch_file", "github.search_issues", "github.fetch_issue", "github.create_blob", "github.create_tree", "github.create_commit", "github.create_branch", "github.update_ref", "github.create_pull_request", "github.add_comment_to_issue"]);
+const ALLOWED = new Set(["notion.fetch", "notion.search", "notion.notion-create-pages", "notion.notion-update-page", "gmail.read_attachment", "gmail.search_emails", "gmail.read_email_thread", "gmail.send_email", "gmail.get_profile", "google_calendar.list_calendars", "google_calendar.search_events", "github.get_repo", "github.fetch", "github.fetch_file", "github.search_issues", "github.fetch_issue", "github.create_blob", "github.create_tree", "github.create_commit", "github.create_branch", "github.update_ref", "github.create_pull_request", "github.add_comment_to_issue"]);
 type ToolResult = { isError?: boolean; structuredContent?: unknown; content?: { type: string; text?: string }[] };
 type Bridge = Awaited<ReturnType<typeof connect>>;
 const shared = globalThis as typeof globalThis & { hubConnector?: Promise<Bridge> };
@@ -58,6 +58,7 @@ async function connect() {
 }
 
 export async function callConnectedApp<T>(name: string, args: object): Promise<T> {
+  if (process.env.AGENT_HUB_OFFLINE_PREVIEW === "1") throw new Error("미리보기에서는 외부 서비스에 연결하지 않습니다.");
   if (!ALLOWED.has(name)) throw new Error("지원하지 않는 앱 기능입니다.");
   const bridge = await (shared.hubConnector ??= connect().catch(e => { shared.hubConnector = undefined; throw e; }));
   if (!Object.hasOwn(bridge.tools, name)) throw new Error("Codex에서 해당 앱을 연결해 주세요.");
@@ -69,6 +70,7 @@ export async function callConnectedApp<T>(name: string, args: object): Promise<T
 }
 
 export async function connectedAppTools() {
+  if (process.env.AGENT_HUB_OFFLINE_PREVIEW === "1") return [];
   const bridge = await (shared.hubConnector ??= connect().catch(e => { shared.hubConnector = undefined; throw e; }));
   return Object.keys(bridge.tools).filter(name => ALLOWED.has(name));
 }

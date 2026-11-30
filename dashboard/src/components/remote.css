@@ -1,0 +1,11 @@
+.remote-connection{border:1px solid #ddd;border-radius:16px;padding:14px 18px;background:#fff;color:#252525;margin:12px 0;font-family:Pretendard,system-ui,sans-serif}
+.remote-connection-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}.remote-connection-row>span{margin-right:auto;display:flex;align-items:center;gap:8px}
+.remote-connection button{border:1px solid #ddd;border-radius:18px;min-height:36px;padding:6px 13px;font-size:13px;background:#f8f8f8}
+.remote-connection i{width:7px;height:7px;border-radius:50%;background:#aaa}.remote-connection i.connected{background:#268354}
+.remote-connection p{font-size:13px;line-height:1.7;color:#666;margin:10px 0}
+.remote-connection-detail label{display:grid;gap:8px;font-size:13px;margin:14px 0}.remote-connection input{min-height:44px;width:100%;border:1px solid #ddd;border-radius:10px;padding:10px;background:#f8f8f8;color:#222;font-size:16px}
+.remote-connection-detail>div{display:flex;gap:8px;flex-wrap:wrap}
+.remote-banner{position:relative;z-index:1;border-radius:0;border-width:0 0 1px;margin:0;background:#fafafa}
+.remote-retry{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.remote-retry a{padding:8px 0;text-decoration:underline}
+@media(max-width:700px){.remote-connection button{min-height:44px}}

@@ -1,0 +1,236 @@
+.kirio {
+  display: grid;
+  gap: 1rem;
+  color: #172c2d;
+}
+.kirio nav,
+.kirio-tools,
+.kirio-terminal footer {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.kirio nav {
+  border-bottom: 1px solid #cbd9d6;
+}
+.kirio button,
+.kirio select,
+.kirio a {
+  min-height: 40px;
+}
+.kirio button,
+.kirio select {
+  border: 1px solid #bbcfc9;
+  border-radius: 7px;
+  padding: 0.45rem 0.8rem;
+  background: white;
+  color: #214640;
+}
+.kirio nav button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 3px solid transparent;
+}
+.kirio nav button[aria-pressed="true"] {
+  border-bottom-color: #187259;
+  font-weight: 700;
+}
+.kirio form {
+  display: grid;
+  gap: 0.6rem;
+}
+.kirio textarea {
+  display: block;
+  width: 100%;
+  border: 1px solid #b5c9c3;
+  border-radius: 8px;
+  padding: 0.65rem;
+  background: white;
+  color: #132c26;
+}
+.kirio button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.kirio button.kirio-primary {
+  background: #165e4e;
+  color: white;
+}
+.kirio .kirio-tools label {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.86rem;
+}
+.kirio select {
+  max-width: 100%;
+}
+.kirio > header h2 {
+  font-size: 1.12rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  margin: 0.3rem 0;
+}
+.kirio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  gap: 0.8rem;
+}
+.kirio-terminal {
+  min-width: 0;
+  background: #15262a;
+  border: 1px solid #31464a;
+  color: #e0f1e9;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.kirio-terminal header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  border-bottom: 1px solid #35484b;
+  padding: 0.75rem;
+}
+.kirio-terminal img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.kirio-terminal header small {
+  display: block;
+  color: #b4c8c4;
+}
+.kirio-terminal header span {
+  margin-inline-start: auto;
+  color: #a9e6cc;
+  font-size: 0.78rem;
+}
+.kirio pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+.kirio-terminal pre {
+  padding: 0.85rem;
+  margin: 0;
+  height: 10rem;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.kirio-terminal footer {
+  padding: 0 0.8rem;
+  justify-content: space-between;
+  border-top: 1px solid #35484b;
+  color: #bfd4cb;
+}
+.kirio-terminal a {
+  display: inline-flex;
+  align-items: center;
+  color: #a4efd1;
+}
+.kirio-terminal details {
+  padding: 0.5rem 0.8rem;
+}
+.kirio-minutes {
+  border-top: 1px solid #c3d4ce;
+  padding: 0.65rem 0;
+}
+.kirio summary {
+  cursor: pointer;
+  padding: 0.4rem 0;
+}
+.kirio-minutes details {
+  margin-left: 1rem;
+}
+.kirio-scroll {
+  overflow: auto;
+}
+.kirio table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.kirio th,
+.kirio td {
+  padding: 0.5rem;
+  border-bottom: 1px solid #cad8d3;
+}
+.kirio :focus-visible {
+  outline: 3px solid #35a58a;
+  outline-offset: 2px;
+}
+@media (min-width: 1050px) {
+  .kirio .kirio-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.kirio-compose > summary {
+  font-weight: 650;
+  color: #175d4f;
+}
+.kirio-compose[open] form {
+  margin-top: 0.5rem;
+}
+.kirio nav .kirio-focus-button {
+  margin-inline-start: auto;
+}
+.kirio-switch,
+.kirio-switch label {
+  min-width: 0;
+  max-width: 100%;
+}
+.kirio-switch select {
+  min-width: 0;
+  max-width: min(65vw, 35rem);
+}
+.kirio-focus {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  padding: clamp(0.6rem, 2vw, 1.5rem);
+  background: #f7faf9;
+  overflow: auto;
+  align-content: start;
+}
+.kirio-focus > header {
+  margin: 0;
+}
+.kirio-focus > header h2 {
+  line-height: 1.3;
+}
+.kirio-focus .kirio-grid {
+  min-height: 0;
+}
+.kirio-terminal header span {
+  transition: color 0.2s ease;
+}
+@media (min-width: 900px) {
+  .kirio-focus {
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    align-content: stretch;
+    gap: 0.55rem;
+  }
+  .kirio-focus .kirio-grid {
+    grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+  }
+  .kirio-focus .kirio-terminal pre {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+  .kirio-focus .kirio-terminal header {
+    padding: 0.48rem 0.75rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kirio-terminal header span {
+    transition: none;
+  }
+}

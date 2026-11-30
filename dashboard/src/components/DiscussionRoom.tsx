@@ -97,7 +97,7 @@ export function RoomComposer({
       : run?.turns?.at(-1)?.roles ||
         defaultRoles(run?.project || fixedProject?.id || "hub"),
   );
-  const [project, setProject] = useState(fixedProject?.id || "hub");
+  const [project, setProject] = useState(fixedProject?.id || "auto");
   const [route, setRoute] = useState<ProjectRun["mode"]>();
   const mode =
     run?.mode ||
@@ -235,6 +235,7 @@ export function RoomComposer({
                   setRoles(defaultRoles(e.target.value));
                 }}
               >
+                <option value="auto">내용으로 프로젝트 자동 분류</option>
                 {choices.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}

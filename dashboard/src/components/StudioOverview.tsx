@@ -20,6 +20,6 @@ export function StudioOverview({ tasks, photos, ready }: { tasks:TeamTask[]; pho
       <section className="studio-panel"><header><h2>작업 현황</h2><a href="#tasks">작업 보드 ↗</a></header><div className="status-total"><b>{ready?tasks.length:"—"}</b><span>Notion 작업</span></div><div className="progress-track" aria-hidden="true">{statuses.map((status,i)=><i key={status} style={{flexGrow:tasks.filter(t=>(t.state||"미지정")===status).length,background:["#c4c6c9","#f16a4e","#272727","#999"][Math.min(i,3)]}}/>)}</div>
       <div className="status-breakdown">{statuses.map((status,i)=><a key={status} href={"#tasks/"+encodeURIComponent(status)}><i style={{background:["#c4c6c9","#f16a4e","#272727","#999"][Math.min(i,3)]}}/>{status}<b>{ready?tasks.filter(t=>(t.state||"미지정")===status).length:"—"}</b></a>)}</div></section></div>
     <div className="section-title"><h2>에이전트 팀</h2><a href="#map">팀 연결도 ↗</a></div>
-    <div className="cast-grid">{participants.map(role=><a key={role} href={"#agent/"+role}><img alt="" src={photos[role] || portrait(role)}/><div><strong>{role}</strong><small>{roleNames[role]}</small></div></a>)}</div>
+    <div className="cast-grid">{participants.map(role=><a key={role} href={"#agent/"+role}><img alt="" src={portrait(role)}/><div><strong>{role}</strong><small>{roleNames[role]}</small></div></a>)}</div>
   </>;
 }

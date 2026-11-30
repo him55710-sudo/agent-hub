@@ -7,6 +7,7 @@ export type SourceRoom = {
   title: string;
   role: string;
   at: string;
+  assignment?: "manual" | "automatic";
 };
 export type Folder = { id: string; title: string };
 export type FinalWork = {

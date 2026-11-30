@@ -1,8 +1,7 @@
 import { Parser } from "htmlparser2";
 import { questionText } from "./agent-questions";
-
-export const androidApps = { Cue: "ai.manus.agents", Pickle: "com.pickle.client", Vooy: "com.vooy.mobile" } as const;
-export type AndroidRole = keyof typeof androidApps;
+import { androidApps, androidNodes, vooyReplyBlocks, type AndroidRole } from "./android-bridge";
+export { androidApps, type AndroidRole } from "./android-bridge";
 
 // Only visible message text is collected. Authentication screens and text being composed are excluded.
 export function visibleConversation(xml: string, role: AndroidRole) {
@@ -38,6 +37,10 @@ export function visibleConversation(xml: string, role: AndroidRole) {
     onclosetag() { sections.pop(); composing.pop(); },
   }, { xmlMode: true });
   parser.end(xml);
+  if(role==="Vooy" && composer && !protectedScreen){
+    const blocks=vooyReplyBlocks(androidNodes(xml));
+    if(blocks.length)return {title:"Vooy 대화",body:blocks.join("\n\n"),questions:[]};
+  }
   if (protectedScreen || (!composer && !questions.size) || !messages.length) return;
   return { title: title || role + " 대화", body: messages.join("\n\n").slice(0,100000), questions: [...questions] };
 }

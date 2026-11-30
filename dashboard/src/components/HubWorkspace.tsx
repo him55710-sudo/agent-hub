@@ -1,5 +1,16 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import TelegramConnection from "./TelegramConnection";
+import AgentConversations from "./AgentConversations";
+import MobileNavigation from "./MobileNavigation";
+import RemoteConnection from "./RemoteConnection";
+import CloudPokeRoom from "./CloudPokeRoom";
+import CompanyDesk from "./CompanyDesk";
+import ProjectChecklist from "./ProjectChecklist";
+import { workspaceOverview, type WorkspaceOverview } from "@/lib/project-checklist";
+import { ActualScreens } from "./ActivityDesk";
+import PokeConnection from "./PokeConnection";
+import KirioRoom from "./KirioRoom";
 import QuestionInbox, {useQuestions,unread} from "./QuestionInbox";
 import "./questions.css";
 import {FileConversation,SourceRoomList} from "./SourceRooms";
@@ -38,6 +49,7 @@ import "./studio.css";
 import "./discussion.css";
 import "./library.css";
 import "./orchestration.css";
+import "./mobile.css";
 import type { Preferences } from "@/lib/project-lifecycle";
 import { codexRoleLabel } from "@/lib/codex-roles";
 
@@ -140,8 +152,11 @@ function RecordList({items,limit}:{items:Item[];limit?:number}) {
     {!items.length && <p className="hub-empty">아직 이곳에 기록된 작업이 없습니다.</p>}</div>;
 }
 
-export default function HubWorkspace() {
-  const [path,setPath]=useState("home"), [jobs,setJobs]=useState<Job[]>([]), [sent,setSent]=useState<Delivery[]>([]);
+export default function HubWorkspace({ remoteAccount }: { remoteAccount?: string } = {}) {
+  const [path,setPath]=useState("command"), [jobs,setJobs]=useState<Job[]>([]), [sent,setSent]=useState<Delivery[]>([]);
+  const [section, id] = path.split("/");
+  const screenWall=section==="screens";
+  const lightweight = section === "cloud" || section === "command" || section === "checklist" || section === "direct";
   const [feed,setFeed]=useState<TeamFeed>(), [notion,setNotion]=useState<Notion>(), [connection,setConnection]=useState<{ready:boolean;detail:string;usageState?:string}>({ready:false,detail:"Codex 확인 중"});
   const [instinctChatUrl,setInstinctChatUrl]=useState<string>();
   const [dotChatUrl, setDotChatUrl] = useState<string>();
@@ -150,6 +165,7 @@ export default function HubWorkspace() {
   const [channel,setChannel]=useState<Channel>(),[text,setText]=useState(""),[target,setTarget]=useState("AUTO");
   const [preferences,setPreferences]=useState<Preferences>({});
   const [runs,setRuns]=useState<ProjectRun[]>([]);
+  const [overview,setOverview]=useState<WorkspaceOverview>();
   const [projectNotes,setProjectNotes]=useState<Record<string,{state:"saved"|"retry";pageId?:string}>>({});
   const [runsIssue,setRunsIssue]=useState("");
   const [runsReady,setRunsReady]=useState(false);
@@ -157,47 +173,65 @@ export default function HubWorkspace() {
   const [customFolders,setCustomFolders]=useState<Folder[]>([]);
   const questions=useQuestions();
   const [folderFilters,setFolderFilters]=useState({term:"",status:"",cadence:""});
-  const [agentTab,setAgentTab]=useState("rooms");
+  const [agentTab,setAgentTab]=useState("screen");
   const [direct,setDirect]=useState(false);
   const [pokeSignal,setPokeSignal]=useState<{state:string;at:string}>();
   const readRuns=useCallback(async()=>{
-    try { const data=await api("/api/projects");setRuns(data.runs);setProjectNotes(data.notes||{});setPreferences(data.preferences||{});setCustomFolders(data.folders||[]);setSourceRooms(data.sources||[]);setRunsReady(true);setRunsIssue(""); }
-    catch {setRunsIssue("프로젝트 활동을 갱신하지 못했습니다.");}
-  },[]);
+    const isCurrentView=()=>{
+      const view=location.hash.slice(1).split("/")[0] || "command";
+      return view!=="screens" && lightweight === (view==="command" || view==="checklist" || view==="direct");
+    };
+    try {
+      const data=await api("/api/projects"+(lightweight?"?view=overview":""));
+      if(!isCurrentView())return;
+      if(lightweight)setOverview(Array.isArray(data.activeIds)?data:workspaceOverview(data.runs));
+      else {setRuns(data.runs);setRunsReady(true);}
+      setProjectNotes(data.notes||{});setPreferences(data.preferences||{});setCustomFolders(data.folders||[]);setSourceRooms(data.sources||[]);setRunsIssue("");
+    } catch {if(isCurrentView())setRunsIssue("프로젝트 기록에 연결하지 못했습니다.");}
+  },[lightweight]);
   useEffect(()=>{
+    if(screenWall||location.hash.slice(1).split("/")[0]==="screens")return;
     let pending=false,active=true;
     async function poll(){if(pending||!active||document.hidden)return;pending=true;try{await readRuns();}finally{pending=false;}}
-    void poll();const timer=setInterval(poll,5000);document.addEventListener("visibilitychange",poll);
+    setRunsIssue("");void poll();const timer=setInterval(poll,lightweight?10000:5000);document.addEventListener("visibilitychange",poll);
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
-  },[readRuns]);
+  },[readRuns,screenWall]);
   const [phase,setPhase]=useState(""),[error,setError]=useState(""),[filter,setFilter]=useState("전체"),[search,setSearch]=useState("");
   const [notice, setNotice] = useState("");
   const [turns,setTurns]=useState<MailTurn[]>([]),[doc,setDoc]=useState<HubDoc>(),[detailError,setDetailError]=useState("");
   const textBox=useRef<HTMLTextAreaElement>(null), writing=useRef(false), photoFile=useRef<HTMLInputElement>(null);
-  const [section, id] = path.split("/");
   const activeAgent=section==="agent" && names.includes(id as AgentKey) ? id as AgentKey : undefined;
   const configuredProfileUrl = TEAM_CHANNELS.find((channel) => channel.agent === activeAgent)?.url;
   const profileUrl = activeAgent === "Dot" ? dotChatUrl ?? configuredProfileUrl : activeAgent === "Instinct" ? instinctChatUrl ?? configuredProfileUrl : configuredProfileUrl;
   const running=jobs.filter(j=>j.status==="running"||j.status==="queued").length;
+  const recordIssues=useRef<Record<string,string>>({});
   const refresh=useCallback(async (full=true)=>{
     const [local,team,box]=await Promise.allSettled([api("/api/local-jobs?view=workspace"),full?api("/api/team-feed"):null,full?api("/api/workspace"):null]);
     if(local.status==="fulfilled"){setJobs(local.value.jobs);setConnection(local.value.connection);}
     if(team.status==="fulfilled"&&team.value){setFeed(team.value.feed);setNotion(team.value.notion);setDotChatUrl(team.value.dotChatUrl);setInstinctChatUrl(team.value.instinctChatUrl);setPokeConfigured(team.value.pokeConfigured === true);setPokeSignal(team.value.pokeSignal);}
     if(box.status==="fulfilled"&&box.value){setSent(box.value.deliveries);setMailIssue(box.value.mail.issue || "");}
-    setLoadError([local,team,box].some(x=>x.status==="rejected")?"서버의 일부 기록을 갱신하지 못했습니다. 연결을 다시 확인하고 있습니다.":"");
+    for (const [name,result] of [["대화·작업 기록",local],["Notion·회신 기록",team],["발송 기록",box]] as const) {
+      if (result.status==="rejected") recordIssues.current[name]=result.reason instanceof Error ? result.reason.message : "연결을 확인해 주세요.";
+      else if (result.value) delete recordIssues.current[name];
+    }
+    setLoadError(Object.entries(recordIssues.current).map(([name,message])=>name+" · "+message).join("\n"));
   },[]);
   useEffect(()=>{
-    const go=()=>{setAgentTab(["questions","records","channels"].includes(location.hash.split("/")[2]) ? location.hash.split("/")[2] : "rooms");setPath(location.hash.slice(1)||"home");setError("");setNotice("");setChannel(value=>value==="codex"?value:undefined);setSearch("");setFilter("전체");setText("");setTarget("AUTO");setTurns([]);setDoc(undefined);setDetailError("");};
+    const go=()=>{setAgentTab(["screen","rooms","questions","records","channels"].includes(location.hash.split("/")[2]) ? location.hash.split("/")[2] : "screen");setPath(location.hash.slice(1)||"command");setError("");setNotice("");setChannel(value=>value==="codex"?value:undefined);setSearch("");setFilter("전체");setText("");setTarget("AUTO");setTurns([]);setDoc(undefined);setDetailError("");};
     go();window.addEventListener("hashchange",go);
     try {setPhotos(JSON.parse(localStorage.getItem("autoss:portraits:user-v1")||"{}"));
       const draft=sessionStorage.getItem(TEAM_DRAFT_KEY);
       if(draft){setDirect(true);const d=JSON.parse(draft);setText(d.message||"");setChannel(d.channel==="codex"?"codex":"mail");if(names.includes(d.target))setTarget(d.target);sessionStorage.removeItem(TEAM_DRAFT_KEY);}
     }catch{}
+    return()=>window.removeEventListener("hashchange",go);
+  },[]);
+  useEffect(()=>{
+    if(lightweight||screenWall||location.hash.slice(1).split("/")[0]==="screens")return;
     let ticks=0,active=true,busy=false;
     const poll=async()=>{if(!active||busy||document.hidden)return;busy=true;try{await refresh(ticks++%3===0);}finally{busy=false;}};
     void poll();const timer=setInterval(()=>void poll(),3000);document.addEventListener("visibilitychange",poll);
-    return ()=>{active=false;clearInterval(timer);window.removeEventListener("hashchange",go);document.removeEventListener("visibilitychange",poll);};
-  },[refresh]);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
+  },[refresh,lightweight,screenWall]);
   useEffect(()=>{
     if(!id || !["mail","doc"].includes(section))return;
     let active=true,busy=false;
@@ -347,30 +381,46 @@ export default function HubWorkspace() {
   const room=runs.find(r=>r.id===id);
   const roomRole=participants.find(r=>r===id);
   const openRoom=(id:string)=>{void readRuns();setRoute("room/"+id);};
+  const acceptCouncil=(run:ProjectRun)=>{
+    setRuns(previous=>[run,...previous.filter(item=>item.id!==run.id)]);
+    setRoute("kirio/"+run.id);
+  };
   const sourceParent=isChat?runs.find(r=>r.stages.some(s=>section==="mail"?s.threadId===id:s.id===id||s.previousAttempts?.includes(id))):undefined;
   const assignedIds=new Set(runs.flatMap(r=>r.stages.flatMap(s=>[s.id,s.threadId,...(s.previousAttempts||[])])));
   const agentThreads:SourceRoom[]=activeAgent?items.filter(i=>i.role===activeAgent&&(i.kind==="mail"||i.kind==="codex")&&!assignedIds.has(i.id)).map(i=>({kind:i.kind==="mail"?"mail":"chat",project:sourceRooms.find(s=>s.id===i.id)?.project||"",id:i.id,at:i.time,title:i.title,role:i.role})):[];
   const unreadCount=unread(questions.feed?.items);
   const folderUnread=unread(questions.feed?.items.filter(i=>i.project===id));
   const agentUnread=unread(questions.feed?.items.filter(i=>i.role===activeAgent));
-  const viewTitle=section==="desk"?"3분할 작업":section==="services"?"Cue 운영 · 실제 앱":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
-  return <div className="hub-shell"><aside className="hub-side"><button className="hub-brand" onClick={dismiss}><img className="brand-logo" src="/brand/autoss.webp" alt=""/>autoss</button>
-    <div className="side-cap">워크스페이스</div><nav className="side-nav">{[["desk","▥","3분할 작업"],["services","⇄","Cue 운영 · 실제 앱"],["live","↯","Codex 개발 작업실"],["home","⌂","워크스페이스"],["folders","▱","프로젝트 폴더"],["room","◌","팀 대화"],["questions","?","확인 요청"+(unreadCount?" "+unreadCount:"")],["calendar","▦","작업 캘린더"],["tasks","☷","작업 보드"],["outputs","▧","제작물"],["archive","▤","기록 센터"],["notion","N","Notion 문서"]].map(([route,icon,label])=><button className={section===route||route==="folders"&&section==="folder"||route==="notion"&&section==="doc"?"selected":""} key={route} onClick={()=>setRoute(route)}><span>{icon}</span>{label}</button>)}</nav>
-    <div className="side-cap">담당 에이전트 <span>6</span></div><nav className="side-agents">{names.map(n=><button className={role===n?"selected":""} onClick={()=>setRoute("agent/"+n)} key={n}><Avatar role={n} photos={photos}/><b>{n}</b><small>{profiles[n].label}</small></button>)}</nav>
-    <div className="side-bottom"><a href="#archive/records">팀 원본 기록</a><a href="#archive/approvals">승인·백업</a><span><i className={connection.ready?"online":""}/> {connection.ready?"Codex 연결됨":"Codex 연결 확인 중"}</span></div></aside>
+  const commandNav=[...(remoteAccount?[["cloud","☁","서버 대화"]]:[]),["command","ϟ","명령 실행"],["services","⚙","서비스 설정"],["room","◌","팀 대화"],["direct","⇄","직접 협업"],["folders","▱","프로젝트"],["checklist","☑","프로젝트 체크리스트"],["screens","◉","AI 팀"],["archive/records","◷","활동 기록"],["questions","◇","결정 센터"]];
+  useEffect(()=>{if(path==="command/decisions")document.getElementById("company-decisions")?.scrollIntoView({block:"center"});},[path]);
+  const viewTitle=section==="cloud"?"서버 대화":section==="direct"?"에이전트 직접 협업":section==="checklist"?"프로젝트 체크리스트":section==="telegram"?"Telegram 연결":section==="command"?"명령 실행":section==="screens"?"AI 팀 · 실제 화면":section==="kirio"?"Kirio 팀 작업실":section==="desk"?"3분할 작업":section==="services"?"서비스 설정":section==="live"?"Codex 개발 작업실":section==="questions"?"확인 요청":section==="folder"?(selectedFolder?.title||"프로젝트"):section==="folders"?"프로젝트 폴더":section==="archive"?"기록 센터":section==="room"?(room?"프로젝트 대화":"팀 대화"):section==="map"?"팀 연결도":section==="calendar"?"작업 캘린더":section==="outputs"?"제작물":section==="projects"?"프로젝트 협업":section==="home"?"팀 워크스페이스":activeAgent?activeAgent:section==="tasks"?"작업 보드":section==="notion"||section==="doc"?"Notion 문서":thread?.title||localChat[0]?.topic||delivery?.topic||"대화";
+  return <div className={"hub-shell simple-sidebar"+(section==="command"?" company-shell":"")+(section==="screens"?" screen-shell":"")}><aside className="hub-side"><button className="hub-brand" onClick={()=>setRoute("command")}><img className="brand-logo" src="/brand/autoss.webp" alt=""/>Kirio</button>
+    <div className="side-cap">워크스페이스</div><nav className="side-nav">{commandNav.map(([route,icon,label])=><button className={(path===route||route==="folders"&&section==="folder")?"selected":""} key={route} onClick={()=>setRoute(route)}><span>{icon}</span>{label}</button>)}</nav>
+    <div className="company-project-nav"><div className="side-cap">프로젝트</div>{folders.filter(f=>f.id==="kirio-contest"||runs.some(r=>r.project===f.id)).slice(0,4).map(f=><a href={"#folder/"+f.id} key={f.id}><i/>{f.title}</a>)}<a href="#folders">전체 프로젝트 ↗</a></div>
+    <div className="side-bottom"><a href="#archive/records">팀 원본 기록</a><a href="#telegram">Telegram 연결</a><span><i className={connection.ready?"online":""}/> {connection.ready?"Codex 연결됨":"Codex 연결 확인 중"}</span></div></aside>
+    <MobileNavigation title={viewTitle} projects={folders} cloudAvailable={Boolean(remoteAccount)}/>
     <main className={"hub-main"+(section==="desk"?" desk-main":"")}><div className="crumb"><span>autoss</span> / {isChat?"대화":section==="agent"?"에이전트":section==="home"?"홈":viewTitle}</div>
-    <header className={"hub-heading"+(section==="folder"?" folder-heading":"")}><div><span className="kicker">{activeAgent?"AGENT PROFILE":isChat?"CONVERSATION":section==="tasks"?"TASK BOARD":section==="calendar"?"CALENDAR":section==="outputs"?"LIBRARY":["notion","doc"].includes(section)?"DOCUMENTS":"WORKSPACE"}</span><h1>{viewTitle}</h1></div>{section==="home"&&<span className="hub-day">{new Intl.DateTimeFormat("ko-KR",{month:"long",day:"numeric",weekday:"short",timeZone:"Asia/Seoul"}).format(new Date())}</span>}</header>
+    {section!=="checklist"&&<header className={"hub-heading"+(section==="folder"?" folder-heading":"")}><div><span className="kicker">{activeAgent?"AGENT PROFILE":isChat?"CONVERSATION":section==="tasks"?"TASK BOARD":section==="calendar"?"CALENDAR":section==="outputs"?"LIBRARY":["notion","doc"].includes(section)?"DOCUMENTS":"WORKSPACE"}</span><h1>{viewTitle}</h1></div>{section==="home"&&<span className="hub-day">{new Intl.DateTimeFormat("ko-KR",{month:"long",day:"numeric",weekday:"short",timeZone:"Asia/Seoul"}).format(new Date())}</span>}</header>}
+    {remoteAccount && section!=="cloud" && <RemoteConnection account={remoteAccount}/>}
+    {!remoteAccount && section==="services" && <RemoteConnection/>}
     {section==="folders"&&<a className="folder-back" href="#projects">프로젝트 실행 관리 →</a>}
-    {loadError&&<p className="hub-alert">{loadError}</p>}{mailIssue&&<p className="hub-alert">{mailIssue}</p>}
-    {runsIssue&&<p className="hub-alert" role="status">{runsIssue}</p>}
-    <UsageSignals runs={runs} connection={connection} poke={pokeSignal} mail={feed?.mail || []} role={activeAgent}/>
+    {!lightweight&&loadError&&<p className="hub-alert">{loadError}</p>}{!lightweight&&mailIssue&&<p className="hub-alert">{mailIssue}</p>}
+    {section!=="checklist"&&runsIssue&&<p className="hub-alert" role="status">{runsIssue}</p>}
+    {section==="cloud"&&remoteAccount&&<CloudPokeRoom/>}
+    {section==="command"&&<CompanyDesk overview={overview} photos={photos} remoteAccount={remoteAccount} onAccepted={acceptCouncil}/>}
+    {section==="checklist"&&<ProjectChecklist runs={overview?.runs||[]} notes={projectNotes} ready={Boolean(overview)} issue={runsIssue} reload={readRuns}/>}
+    {!lightweight&&<UsageSignals runs={runs} connection={connection} poke={pokeSignal} mail={feed?.mail || []} role={activeAgent}/>}
     {section==="questions"&&<QuestionInbox state={questions} folders={folders}/>}
     {section==="folders"&&<FolderIndex filters={folderFilters} changeFilters={setFolderFilters} tasks={workTasks} preferences={preferences} sources={sourceRooms} folders={folders} runs={runs} onChange={readRuns}/>}
     {section==="folder"&&(selectedFolder?<FolderRoom questionCount={folderUnread} questionPanel={<QuestionInbox key={id} state={questions} folders={folders} project={id}/>} preferences={preferences} sources={sourceRooms} key={id} folder={selectedFolder} tab={path.split("/")[2]||"rooms"} focusRole={participants.find(p=>p===path.split("/")[3])} folders={folders} runs={runs} tasks={workTasks} feed={feed} pokeConfigured={pokeConfigured} onRefresh={readRuns}/>:<p className="library-empty">{feed&&runsReady?"프로젝트를 찾을 수 없습니다.":"프로젝트를 불러오는 중…"}</p>)}
     {section==="archive"&&<ProjectArchive key={id} section={id||"records"} runs={runs} feed={feed}/>}
     {section==="room"&&room&&questions.feed?.items.some(q=>q.runId===room.id)&&<details className="simple-disclosure"><summary>이 대화에서 받은 확인 요청</summary><QuestionInbox state={questions} folders={folders} runId={room.id}/></details>}
     {section==="room"&&(room?<RunConversation pokeConfigured={pokeConfigured} key={room.id} run={room} focus={path.split("/")[2]} tasks={workTasks} onRefresh={()=>void readRuns()}/>:id&&!roomRole?<p className="hub-empty">{runsReady?"이 대화를 찾을 수 없습니다.":"대화를 불러오는 중…"}</p>:<><RoomComposer folders={customFolders} pokeConfigured={pokeConfigured} key={roomRole || "new"} tasks={workTasks} initialRole={roomRole} onSent={openRoom}/><SessionList runs={runs} grouped/></>)}
+    {section==="kirio"&&<KirioRoom runs={runs} notes={projectNotes} ready={runsReady} error={runsIssue} onRefresh={readRuns} selectedId={id} photos={photos}/>}
+    {section==="telegram"&&<TelegramConnection/>}
+    {section==="screens"&&<ActualScreens photos={photos}/>}
     {section==="services"&&<NativeServices/>}
+    {section==="direct"&&<AgentConversations folders={folders} selectedSession={id}/>}
     {section==="desk"&&<WorkDesk role={participants.find(agent=>agent===id)||"Cue"} runs={runs} notes={projectNotes} photos={photos} pokeConfigured={pokeConfigured} onRefresh={readRuns}/>}
     {section==="live"&&<LiveWorkspace/>}
     {section==="projects"&&<><ProjectActivity runs={runs}/><OperationsDesk feed={feed}/></>}
@@ -380,8 +430,8 @@ export default function HubWorkspace() {
     {section==="home"&&<>{unreadCount>0&&<a className="question-link" href="#questions">안 읽은 에이전트 확인 요청 {unreadCount}개 ›</a>}<FolderIndex tasks={workTasks} preferences={preferences} sources={sourceRooms} compact folders={folders} runs={runs} onChange={readRuns}/><a className="question-link" href="#live">Codex 개발 작업실 열기 →</a><div className="assistant-band"><div className="composer-mode"><button aria-pressed={!direct} onClick={()=>setDirect(false)}>팀 대화</button><button aria-pressed={direct} onClick={()=>setDirect(true)}>채널별 요청</button></div>{direct?composer:<RoomComposer folders={customFolders} pokeConfigured={pokeConfigured} tasks={workTasks} onSent={openRoom}/>}</div>
       <div className="home-counts"><div className="summary-strip"><div><b>{feed ? running : "—"}</b><small>Codex 진행</small></div><div><b>{feed ? items.filter(i=>mailWaiting(i.status)).length : "—"}</b><small>메일 회신 대기</small></div><button onClick={()=>setRoute("outputs")}><small>제작물 열기 ↗</small></button></div></div><StudioOverview tasks={workTasks} ready={!!feed} photos={photos}/>
       <div className="section-title"><h2>최근 작업</h2><button onClick={()=>setRoute("tasks")}>전체 보기 →</button></div><details className="simple-disclosure"><summary>최근 작업 기록 펼치기</summary><RecordList items={items} limit={7}/></details></>}
-    {activeAgent&&agent&&<><div className="agent-banner agent-identity"><Avatar role={activeAgent} photos={photos}/><div><b>{activeAgent==="Dot"?"ChatGPT Dot · ":""}{agent.role}</b><p>{agent.output}</p></div>{profileUrl && <a className="profile-source" href={profileUrl} target="_blank" rel="noreferrer">{activeAgent==="Dot"?"Dot 대화 열기":"원래 앱 열기"} ↗</a>}<a className="profile-source" href={"#room/"+activeAgent}>팀 대화에서 호출</a><button onClick={()=>photoFile.current?.click()}>사진 변경</button><input hidden type="file" accept="image/png,image/jpeg,image/webp" ref={photoFile} onChange={e=>void photo(e.target.files?.[0])}/></div><nav className="project-tabs">{[["rooms","대화방"],["channels","채널별 요청"],["questions","확인 요청"+(agentUnread?" "+agentUnread:"")],["records","원본·연동"]].map(([k,l])=><button key={k} aria-pressed={agentTab===k} onClick={()=>setAgentTab(k)}>{l}</button>)}</nav>{nativeAgent&&(agentTab==="rooms"||agentTab==="channels")&&<NativeChat key={nativeAgent} role={nativeAgent}/>} {agentTab==="rooms"&&<><header className="library-heading"><h2>{activeAgent}의 프로젝트 대화방</h2><a href={"#room/"+activeAgent}>＋ 새 대화</a></header><SessionList role={participants.find(p=>p===activeAgent)} runs={runs} grouped/>{Array.from(new Set(agentThreads.map(t=>t.project))).map(pid=><section key={pid}><div className="library-heading"><h2>{folders.find(f=>f.id===pid)?.title||"프로젝트 미지정"} · 채널 대화</h2></div><SourceRoomList rooms={agentThreads.filter(t=>t.project===pid)}/></section>)}</>}{agentTab==="channels"&&!nativeAgent&&composer}</>}
-    {(activeAgent==="Poke"||activeAgent==="Instinct")&&agentTab!=="questions"&&<MessengerReplies key={"messenger-"+activeAgent} role={activeAgent}/>}
+    {activeAgent&&agent&&<><div className="agent-banner agent-identity"><Avatar role={activeAgent} photos={photos}/><div><b>{activeAgent==="Dot"?"ChatGPT Dot · ":""}{agent.role}</b><p>{agent.output}</p></div>{profileUrl && <a className="profile-source" href={profileUrl} target="_blank" rel="noreferrer">{activeAgent==="Dot"?"Dot 대화 열기":"원래 앱 열기"} ↗</a>}<a className="profile-source" href={"#room/"+activeAgent}>팀 대화에서 호출</a><button onClick={()=>photoFile.current?.click()}>사진 변경</button><input hidden type="file" accept="image/png,image/jpeg,image/webp" ref={photoFile} onChange={e=>void photo(e.target.files?.[0])}/></div><nav className="project-tabs">{[["screen","실제 화면"],["rooms","대화방"],["channels","채널별 요청"],["questions","확인 요청"+(agentUnread?" "+agentUnread:"")],["records","원본·연동"]].map(([k,l])=><button key={k} aria-pressed={agentTab===k} onClick={()=>setRoute("agent/"+activeAgent+"/"+k)}>{l}</button>)}</nav>{agentTab==="screen"&&activeAgent!=="Muse"&&<ActualScreens key={activeAgent} photos={photos} only={activeAgent}/>} {activeAgent==="Poke"&&agentTab==="channels"&&<div className="company-poke-config"><PokeConnection/></div>}{nativeAgent&&(agentTab==="rooms"||agentTab==="channels")&&<NativeChat key={nativeAgent} role={nativeAgent}/>} {agentTab==="rooms"&&<><header className="library-heading"><h2>{activeAgent}의 프로젝트 대화방</h2><a href={"#room/"+activeAgent}>＋ 새 대화</a></header><SessionList role={participants.find(p=>p===activeAgent)} runs={runs} grouped/>{Array.from(new Set(agentThreads.map(t=>t.project))).map(pid=><section key={pid}><div className="library-heading"><h2>{folders.find(f=>f.id===pid)?.title||"프로젝트 미지정"} · 채널 대화</h2></div><SourceRoomList rooms={agentThreads.filter(t=>t.project===pid)}/></section>)}</>}{agentTab==="channels"&&!nativeAgent&&composer}</>}
+    {(activeAgent==="Poke"||activeAgent==="Instinct")&&agentTab!=="screen"&&agentTab!=="questions"&&<MessengerReplies key={"messenger-"+activeAgent} role={activeAgent}/>}
     {activeAgent&&agentTab==="questions"&&<QuestionInbox key={activeAgent} state={questions} role={activeAgent} folders={folders}/>}
     {agentTab==="records"&&activeAgent==="Instinct"&&<InstinctContact url={instinctChatUrl} onSaved={setInstinctChatUrl}/>}
     {agentTab==="records"&&(activeAgent==="Pickle"||activeAgent==="Vooy")&&<AgentNotes key={activeAgent} role={activeAgent} tasks={workTasks}/>}
