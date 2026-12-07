@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   if (request.headers.get("origin") !== origin) {
     return jsonError("invalid_origin", "Agent Hub 화면에서 요청해 주세요.", 403);
   }
-  const data = await request.json().catch(() => null) as { action?: unknown; key?: unknown; message?: unknown } | null;
+  const data = await request.json().catch(() => null) as { action?: unknown; key?: unknown; message?: unknown; payload?: unknown } | null;
   if (data?.action === "configure") {
     const key = typeof data.key === "string" ? data.key.trim() : "";
     if (!/^[!-~]{12,512}$/.test(key)) {
@@ -46,10 +46,16 @@ export async function POST(request: Request) {
     }
   }
   if (!pokeReady()) return jsonError("poke_not_configured", "Poke API 키가 설정되지 않았습니다.", 409);
+  if(data?.action === "json") {
+    const payload=data.payload;
+    if(!payload || typeof payload!=="object" || Array.isArray(payload) || JSON.stringify(payload).length>32000)return jsonError("payload","32,000자 이내의 JSON 객체를 입력하세요.",400);
+    const result=await sendPokeMessage(payload as Record<string, unknown>);
+    return result.ok?NextResponse.json({ok:true,message:"Poke API가 JSON 요청을 접수했습니다."}):jsonError("poke_failed",result.message,502);
+  }
   const message = normalizeText(data?.message, MAX_ITEMS.dispatchMessage);
   if (!message) return jsonError("empty_message", "Poke에 보낼 내용을 입력하세요.", 400);
 
-  const result = await sendPokeMessage(`[TO:Poke] Agent Hub\n\n${message}`);
+  const result = await sendPokeMessage(data?.action === "message" ? message : `[TO:Poke] Agent Hub\n\n${message}`);
   if (!result.ok) return jsonError("poke_failed", result.message, 502);
   return NextResponse.json({ ok: true, message: "Poke API가 요청을 접수했습니다." });
 }

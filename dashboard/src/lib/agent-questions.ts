@@ -10,7 +10,7 @@ import {
 export type AgentQuestion = {
   id: string;
   role: ActiveRole;
-  source: "Gmail" | "Notion" | "로컬 Codex" | "직접 보관" | "BlueStacks" | "브라우저";
+  source: "Gmail" | "Notion" | "로컬 Codex" | "직접 보관" | "BlueStacks" | "브라우저" | "직접 협업";
   question: string;
   at: string;
   url: string;
@@ -58,7 +58,7 @@ export function sharedByOwner(
   cc?: string,
 ) {
   if (
-    !sent ||
+    !TEAM_GMAIL || !sent ||
     emailAddress(from) !== TEAM_GMAIL ||
     !to ||
     /[,;]/.test(to) ||
@@ -74,6 +74,7 @@ export function mailAuthor(
   body: string,
 ) {
   const address = emailAddress(from);
+  if (!address) return;
   const tag = asRole(
     (body
       .trim()

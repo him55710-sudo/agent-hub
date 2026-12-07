@@ -97,13 +97,14 @@ export function RoomComposer({
       : run?.turns?.at(-1)?.roles ||
         defaultRoles(run?.project || fixedProject?.id || "hub"),
   );
-  const [project, setProject] = useState(fixedProject?.id || "hub");
+  const [project, setProject] = useState(fixedProject?.id || "auto");
   const [route, setRoute] = useState<ProjectRun["mode"]>();
   const mode =
     run?.mode ||
     route ||
     "connected";
   const hasNativePoke = mode === "connected" && roles.includes("Poke");
+  const coordinator = roles.length ? discussionPlan(roles)[0].role : undefined;
   const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -235,6 +236,7 @@ export function RoomComposer({
                   setRoles(defaultRoles(e.target.value));
                 }}
               >
+                <option value="auto">내용으로 프로젝트 자동 분류</option>
                 {choices.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}
@@ -267,8 +269,8 @@ export function RoomComposer({
       <small className="room-delivery">
         {roles.length
           ? roles.length > 1
-            ? (mode === "codex" ? codexRoleLabel("Cue") : "실제 Cue") + "가 업무를 배정하고 " +
-              roles.filter((r) => r !== "Cue").map(r => mode === "codex" ? codexRoleLabel(r) : r).join(" · ") +
+            ? (mode === "codex" ? codexRoleLabel(coordinator!) : "실제 " + coordinator) + "가 업무를 배정하고 " +
+              roles.filter((r) => r !== coordinator).map(r => mode === "codex" ? codexRoleLabel(r) : r).join(" · ") +
               "의 회신을 모아 종합합니다."
             : (mode === "codex" ? codexRoleLabel(roles[0]) : "실제 " + roles[0]) + " 직접 호출"
           : "참가자를 선택하세요."}
@@ -714,6 +716,7 @@ export function RunConversation({
                           <a href={"#mail/" + s.threadId}>원본 대화 ↗</a>
                         )}
                         {s.androidJobId && <a href={`#agent/${s.role}/channels`}>실제 앱 요청·답변 원문 ↗</a>}
+                        {s.busSessionId && <a href={`#direct/${s.busSessionId}`}>실제 동료 요청·회신 원문 ↗</a>}
                         {s.browserReply && <a href={s.browserReply.url} target="_blank" rel="noreferrer">실제 웹 대화 원문 ↗</a>}
                         {s.messengerReply && <a href={`#agent/${s.role}/records`}>실제 {s.messengerReply.channel} 회신 원문 ↗</a>}
                         {s.notionReply && <a href={`https://www.notion.so/${s.notionReply.pageId.replaceAll("-","")}`} target="_blank" rel="noreferrer">실제 Notion 결과 원문 ↗</a>}

@@ -1,0 +1,8 @@
+oci_profile         = "KIRIO_US"
+region              = "us-ashburn-1"
+tenancy_ocid        = "YOUR_TENANCY_OCID"
+compartment_ocid    = "YOUR_COMPARTMENT_OCID"
+availability_domain = "YOUR_EXACT_AD_NAME"
+ocpus               = 2
+admin_ssh_cidr      = "YOUR_PUBLIC_IPV4/32"
+ssh_public_key      = "YOUR_ED25519_PUBLIC_KEY_LINE"

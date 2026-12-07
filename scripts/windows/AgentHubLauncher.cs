@@ -18,6 +18,7 @@ internal static class AgentHubLauncher
     [STAThread]
     private static int Main(string[] args)
     {
+        bool background = args.Length == 1 && args[0] == "--background";
         try
         {
             using (var mutex = new Mutex(false, @"Local\AgentHub-" + WindowsIdentity.GetCurrent().User.Value))
@@ -37,8 +38,8 @@ internal static class AgentHubLauncher
                     }
 
                     if (!IsReady()) StartServer();
-                    if (!(args.Length == 1 && args[0] == "--background"))
-                        Process.Start(new ProcessStartInfo(Address + "/#desk/Cue") { UseShellExecute = true });
+                    if (!background)
+                        Process.Start(new ProcessStartInfo(Address + "/#command") { UseShellExecute = true });
                     return 0;
                 }
                 finally { mutex.ReleaseMutex(); }
@@ -46,7 +47,20 @@ internal static class AgentHubLauncher
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "Agent Hub", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (background)
+            {
+                try
+                {
+                    string reports = Path.Combine(Root, "ops", "reports");
+                    Directory.CreateDirectory(reports);
+                    string day = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    File.AppendAllText(Path.Combine(reports, "launcher-" + day + ".log"),
+                        DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) + " " + error.GetType().Name + " " + error.Message + Environment.NewLine);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            else MessageBox.Show(error.Message, "Agent Hub", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -57,8 +71,8 @@ internal static class AgentHubLauncher
         {
             var request = (HttpWebRequest)WebRequest.Create(Address + "/api/status");
             request.Proxy = null;
-            request.Timeout = 700;
-            request.ReadWriteTimeout = 700;
+            request.Timeout = 10000;
+            request.ReadWriteTimeout = 10000;
             request.AllowAutoRedirect = false;
             using (var response = (HttpWebResponse)request.GetResponse())
             using (var reader = new StreamReader(response.GetResponseStream()))
@@ -75,6 +89,9 @@ internal static class AgentHubLauncher
 
     private static void StartServer()
     {
+        // A slow server still owns its port and pending deliveries. Never
+        // replace its identity with a second process that cannot bind.
+        if (HasOwnedServer()) throw new IOException("Agent Hub가 실행 중이지만 응답이 늦습니다. 기존 작업은 유지하고 있습니다. 잠시 후 다시 확인하세요.");
         string activeRelease = File.ReadAllText(Path.Combine(Root, "active-release.txt")).Trim();
         Guid releaseId;
         if (!Guid.TryParseExact(activeRelease, "N", out releaseId)) throw new IOException("설치 정보를 읽을 수 없습니다.");
@@ -91,21 +108,20 @@ internal static class AgentHubLauncher
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
         };
-        start.EnvironmentVariables["AGENT_HUB_LOCAL_DIR"] = Path.Combine(Root, "data");
-        start.EnvironmentVariables["AGENT_HUB_LOCAL_PORT"] = Port;
-        start.EnvironmentVariables["NEXT_TELEMETRY_DISABLED"] = "1";
-        start.EnvironmentVariables.Remove("NODE_OPTIONS");
+        ConfigureServerEnvironment(start);
 
         using (var server = Process.Start(start))
         {
+            long startTicks = 0;
             try
             {
+                startTicks = server.StartTime.ToUniversalTime().Ticks;
                 File.WriteAllLines(PidFile, new[] {
                     server.Id.ToString(CultureInfo.InvariantCulture),
-                    server.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture),
+                    startTicks.ToString(CultureInfo.InvariantCulture),
                 });
                 var timer = Stopwatch.StartNew();
-                while (timer.Elapsed < TimeSpan.FromSeconds(25) && !server.HasExited)
+                while (timer.Elapsed < TimeSpan.FromSeconds(90) && !server.HasExited)
                 {
                     if (IsReady()) return;
                     Thread.Sleep(150);
@@ -115,10 +131,44 @@ internal static class AgentHubLauncher
             catch
             {
                 if (!server.HasExited) server.Kill();
-                File.Delete(PidFile);
+                DeleteOwnedIdentity(server.Id, startTicks);
                 throw;
             }
         }
+    }
+
+    private static bool HasOwnedServer()
+    {
+        if (!File.Exists(PidFile)) return false;
+        string[] identity = File.ReadAllLines(PidFile);
+        int pid; long ticks;
+        if (identity.Length != 2 || !int.TryParse(identity[0], out pid) || !long.TryParse(identity[1], out ticks)) return false;
+        try
+        {
+            using (var server = Process.GetProcessById(pid))
+                return server.StartTime.ToUniversalTime().Ticks == ticks &&
+                    String.Equals(server.MainModule.FileName, Node, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException) { return false; }
+    }
+
+    private static void DeleteOwnedIdentity(int pid, long startTicks)
+    {
+        if (!File.Exists(PidFile)) return;
+        string[] identity = File.ReadAllLines(PidFile);
+        if (identity.Length == 2 && identity[0] == pid.ToString(CultureInfo.InvariantCulture) &&
+            identity[1] == startTicks.ToString(CultureInfo.InvariantCulture))
+            File.Delete(PidFile);
+    }
+
+    private static void ConfigureServerEnvironment(ProcessStartInfo start)
+    {
+        start.EnvironmentVariables["AGENT_HUB_LOCAL_DIR"] = Path.Combine(Root, "data");
+        start.EnvironmentVariables["AGENT_HUB_LOCAL_PORT"] = Port;
+        start.EnvironmentVariables["NEXT_TELEMETRY_DISABLED"] = "1";
+        start.EnvironmentVariables.Remove("NODE_OPTIONS");
+        // This switch is only for isolated source previews, never an installed runtime.
+        start.EnvironmentVariables.Remove("AGENT_HUB_OFFLINE_PREVIEW");
     }
 
     private static void StopOwnedServer()

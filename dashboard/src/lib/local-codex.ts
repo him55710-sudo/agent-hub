@@ -9,6 +9,8 @@ import type { AgentKey } from "./types";
 import { codexRoleLabel } from "./codex-roles";
 
 const execute = promisify(execFile);
+let windowsCodexPath: string | undefined;
+let windowsCodexLookup: Promise<string> | undefined;
 type Connection = { ready: boolean; detail: string; executable?: string; retryAt?: number; usageState?: "limited" | "near" | "unknown" };
 type Window = { usedPercent?: number; resetsAt?: number };
 type Quota = {
@@ -38,12 +40,18 @@ export async function findCodex() {
     return path;
   }
   if (process.platform !== "win32") return "codex";
+  if (windowsCodexPath && await access(windowsCodexPath).then(() => true, () => false)) return windowsCodexPath;
+  return windowsCodexLookup ??= findWindowsCodex().finally(() => { windowsCodexLookup = undefined; });
+}
+
+async function findWindowsCodex() {
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const { stdout } = await execute(powershell, ["-NoProfile", "-NonInteractive", "-Command",
-    "(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation"], { windowsHide: true, timeout: 8_000 });
+    "(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation"], { windowsHide: true, timeout: 30_000 });
   if (!stdout.trim()) return "codex.exe";
   const path = join(stdout.trim(), "app", "resources", "codex.exe");
   await access(path);
+  windowsCodexPath = path;
   return path;
 }
 
@@ -131,12 +139,13 @@ export async function checkCodex(): Promise<Connection> {
   }
 }
 
-export async function runCodexJob(executable: string, role: AgentKey, body: string) {
+export async function runCodexJob(executable: string, role: AgentKey | "Codex", body: string) {
   const agent = AGENTS.find((item) => item.key === role);
   const workspace = await mkdtemp(join(tmpdir(), "agent-hub-job-"));
   const answer = join(workspace, "answer.txt");
   const prompt = [
-    `실행 주체: ${codexRoleLabel(role)}. 외부 ${role} 서비스와 별개의 Codex 내부 작업입니다. 담당: ${agent?.role}. 산출물: ${agent?.output}.`,
+    role === "Codex" ? "실행 주체는 브로커에 배정된 Codex입니다. 이 작업의 내부 분석 결과를 텍스트로 작성하세요." :
+      `실행 주체: ${codexRoleLabel(role)}. 외부 ${role} 서비스와 별개의 Codex 내부 작업입니다. 담당: ${agent?.role}. 산출물: ${agent?.output}.`,
     "작업을 검토하고 실행 가능한 결과를 한국어로 작성하세요. 최종 답변이 대시보드에 기록됩니다.",
     "외부 발송, 구매, 게시, 외부 계정 변경은 하지 마세요. 접근 권한이 필요한 작업은 필요한 절차를 적으세요.",
     "입력에 없는 사실이나 완료 상태를 만들어내지 마세요. 관련 결론과 다음 할 일까지 작성하세요.",

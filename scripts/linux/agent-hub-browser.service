@@ -1,0 +1,26 @@
+[Unit]
+Description=Chromium session for Agent Hub
+Wants=agent-hub.service
+After=agent-hub.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=agenthub-browser
+Group=agenthub-browser
+UMask=0077
+RuntimeDirectory=agent-hub-browser
+RuntimeDirectoryMode=0700
+Environment=HOME=/home/agenthub-browser
+Environment=XDG_RUNTIME_DIR=/run/agent-hub-browser
+Environment=AGENT_HUB_BROWSER_DIR=/home/agenthub-browser/snap/chromium/common/agent-hub
+EnvironmentFile=-/etc/agent-hub/browser.env
+ExecStartPre=/usr/bin/node /opt/agent-hub/scripts/linux/Run-AgentHubBrowser.mjs --prepare
+ExecStart=/usr/bin/xvfb-run --auto-servernum --auth-file=/home/agenthub-browser/snap/chromium/common/agent-hub/Xauthority --server-args="-screen 0 1280x900x24 -nolisten tcp" /usr/bin/node /opt/agent-hub/scripts/linux/Run-AgentHubBrowser.mjs
+Restart=always
+RestartSec=15s
+TimeoutStartSec=45s
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=multi-user.target

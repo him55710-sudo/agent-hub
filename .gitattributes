@@ -1,0 +1,3 @@
+scripts/android/SetText.java text eol=lf
+scripts/android/*.sh text eol=lf
+scripts/android/*.jar binary

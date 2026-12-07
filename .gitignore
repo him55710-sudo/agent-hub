@@ -13,3 +13,26 @@ secrets/
 # 개인정보 원본 (등본·신분증·계좌) — 커밋 금지
 *.주민등록등본.pdf
 private/
+
+# Local runtime state and generated diagnostics
+artifacts/
+.codex*/
+**/.codex*/
+**/node_modules/
+**/.next/
+**/coverage/
+**/__pycache__/
+*.py[cod]
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.cpuprofile
+*.tsbuildinfo
+*.exe
+*.zip
+*.tar.gz
+
+# Application and contest materials that may contain personal information
+contests/2026-11-27-kalis-*
+contests/**/*.hwpx

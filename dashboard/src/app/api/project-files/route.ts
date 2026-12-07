@@ -82,7 +82,9 @@ export async function GET(req: Request) {
   if (!dir) return jsonError("local", "Windows 허브에서 열어 주세요.", 404);
   try {
     const query = new URL(req.url).searchParams,
-      items = [...agentFinals(readRuns(dir)), ...list(dir)].sort((a, b) =>
+      runs = readRuns(dir),
+      items = [...agentFinals(runs), ...list(dir).map(item=>item.runId ?
+        {...item,project:runs.find(run=>run.id===item.runId)?.project || item.project}:item)].sort((a, b) =>
         b.at.localeCompare(a.at),
       );
     if (query.has("search"))

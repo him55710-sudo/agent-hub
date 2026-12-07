@@ -1,0 +1,26 @@
+[Unit]
+Description=AUTOSS Studio workspace and coordination server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=autoss-studio
+Group=autoss-studio
+WorkingDirectory=/opt/autoss-studio/dashboard
+EnvironmentFile=/etc/autoss-studio.env
+Environment=NODE_ENV=production
+Environment=AUTOSS_STUDIO_ONLY=1
+Environment=AUTOSS_STUDIO_DB=/var/lib/autoss-studio/studio.sqlite
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 39251
+StateDirectory=autoss-studio
+StateDirectoryMode=0700
+Restart=always
+RestartSec=5s
+TimeoutStopSec=20s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

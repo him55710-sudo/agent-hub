@@ -56,28 +56,29 @@ export function AgentDiagram({
 }) {
   const internal = (run?.mode || mode) === "codex";
   const [choice, setChoice] = useState<ActiveRole>();
-  const coordinated = steps.some((s) => s.phase === "plan");
+  const coordinator = steps.find(s => s.phase === "plan")?.role;
+  const coordinated = Boolean(coordinator);
   const roles = [...new Set(steps.map((s) => s.role))];
   const selected =
-    choice && roles.includes(choice) ? choice : coordinated ? "Cue" : roles[0];
-  const peers = roles.filter((r) => r !== "Cue");
+    choice && roles.includes(choice) ? choice : coordinator || roles[0];
+  const peers = roles.filter((r) => r !== coordinator);
   const active = run ? activeSteps(run) : [];
   const center = peers.length === 1 ? [29, 50] : [50, 50];
   const live = steps.filter(recorded);
   function state(s: Node) {
     if (!recorded(s))
-      return s.role === "Cue" && coordinated
+      return s.role === coordinator && coordinated
         ? "배정 · 종합"
         : roleNames[s.role];
     if (run?.paused && active.some((a) => a.id === s.id)) return "일시정지";
     return stageState(s);
   }
-  const cueSteps = steps.filter((s) => s.role === "Cue");
+  const cueSteps = steps.filter((s) => s.role === coordinator);
   const cue =
     cueSteps.find((s) => recorded(s) && s.status !== "done") || cueSteps.at(-1);
   const detail = steps.filter((s) => s.role === selected);
   function node(role: ActiveRole, xy: number[]) {
-    const s = role === "Cue" ? cue! : steps.find((n) => n.role === role)!;
+    const s = role === coordinator ? cue! : steps.find((n) => n.role === role)!;
     const working = recorded(s) && active.some((n) => n.id === s.id);
     const collecting =
       s.phase === "synthesis" &&
@@ -93,7 +94,7 @@ export function AgentDiagram({
       <button
         type="button"
         key={role}
-        className={"coord-node" + (role === "Cue" ? " coord-center" : "")}
+        className={"coord-node" + (role === coordinator ? " coord-center" : "")}
         style={{ left: xy[0] + "%", top: xy[1] + "%" }}
         aria-pressed={role === selected}
         onClick={() => setChoice(role)}
@@ -113,7 +114,7 @@ export function AgentDiagram({
       <div className="coord-caption">
         <strong>
           {coordinated
-            ? internal ? "Codex 내부 조율" : "실제 Cue 중앙 조율"
+            ? internal ? "Codex 내부 조율" : "실제 " + coordinator + " 중앙 조율"
             : roles.length === 1
               ? "에이전트 직접 호출"
               : "기존 순차 인계"}
@@ -131,7 +132,7 @@ export function AgentDiagram({
         <div
           className="coord-canvas"
           role="group"
-          aria-label={internal ? "Codex 내부 역할의 업무 배정 및 결과 회수 구조" : "실제 Cue 중심 업무 배정 및 결과 회수 구조"}
+          aria-label={internal ? "Codex 내부 역할의 업무 배정 및 결과 회수 구조" : "실제 " + coordinator + " 중심 업무 배정 및 결과 회수 구조"}
         >
           <svg
             aria-hidden="true"
@@ -153,7 +154,7 @@ export function AgentDiagram({
               );
             })}
           </svg>
-          {node("Cue", center)}
+          {node(coordinator!, center)}
           {peers.map((role, i) => node(role, positions[peers.length][i]))}
         </div>
       ) : (
@@ -177,7 +178,7 @@ export function AgentDiagram({
         <h4>
           {internal ? codexRoleLabel(selected) : selected}{" "}
           <small>
-            {coordinated && selected === "Cue"
+            {coordinated && selected === coordinator
               ? "중앙 조율자"
               : roleNames[selected]}
           </small>

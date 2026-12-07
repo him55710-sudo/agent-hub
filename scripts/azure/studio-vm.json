@@ -1,0 +1,97 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "adminIpCidr": { "type": "string" },
+    "sshPublicKey": { "type": "string" },
+    "location": { "type": "string", "defaultValue": "eastus" }
+  },
+  "variables": {
+    "name": "autoss-studio-core",
+    "location": "[parameters('location')]",
+    "vnet": "autoss-studio-core-vnet",
+    "nsg": "autoss-studio-core-nsg",
+    "nic": "autoss-studio-core-nic",
+    "pip": "autoss-studio-core-ip",
+    "admin": "studioadmin",
+    "tags": { "workload": "autoss-studio", "environment": "pilot" }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('nsg')]",
+      "location": "[variables('location')]",
+      "tags": "[variables('tags')]",
+      "properties": {
+        "securityRules": [
+          { "name": "admin-ssh", "properties": { "priority": 100, "direction": "Inbound", "access": "Allow", "protocol": "Tcp", "sourcePortRange": "*", "sourceAddressPrefix": "[parameters('adminIpCidr')]", "destinationPortRange": "22", "destinationAddressPrefix": "*" } },
+          { "name": "public-web", "properties": { "priority": 110, "direction": "Inbound", "access": "Allow", "protocol": "Tcp", "sourcePortRange": "*", "sourceAddressPrefix": "Internet", "destinationPortRanges": ["80", "443"], "destinationAddressPrefix": "*" } }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('vnet')]",
+      "location": "[variables('location')]",
+      "tags": "[variables('tags')]",
+      "properties": {
+        "addressSpace": { "addressPrefixes": ["10.223.16.0/24"] },
+        "subnets": [{ "name": "studio", "properties": { "addressPrefix": "10.223.16.0/27" } }]
+      }
+    },
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('pip')]",
+      "location": "[variables('location')]",
+      "tags": "[variables('tags')]",
+      "sku": { "name": "Standard", "tier": "Regional" },
+      "properties": { "publicIPAllocationMethod": "Static", "publicIPAddressVersion": "IPv4" }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('nic')]",
+      "location": "[variables('location')]",
+      "tags": "[variables('tags')]",
+      "dependsOn": ["[resourceId('Microsoft.Network/networkSecurityGroups', variables('nsg'))]", "[resourceId('Microsoft.Network/publicIPAddresses', variables('pip'))]", "[resourceId('Microsoft.Network/virtualNetworks', variables('vnet'))]"],
+      "properties": {
+        "networkSecurityGroup": { "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('nsg'))]" },
+        "ipConfigurations": [{ "name": "studio", "properties": {
+          "privateIPAllocationMethod": "Dynamic",
+          "subnet": { "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnet'), 'studio')]" },
+          "publicIPAddress": { "id": "[resourceId('Microsoft.Network/publicIPAddresses', variables('pip'))]" }
+        } }]
+      }
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2024-11-01",
+      "name": "[variables('name')]",
+      "location": "[variables('location')]",
+      "tags": "[variables('tags')]",
+      "dependsOn": ["[resourceId('Microsoft.Network/networkInterfaces', variables('nic'))]"],
+      "properties": {
+        "hardwareProfile": { "vmSize": "Standard_D2als_v6" },
+        "storageProfile": {
+          "imageReference": { "publisher": "Canonical", "offer": "ubuntu-24_04-lts", "sku": "server", "version": "latest" },
+          "osDisk": { "name": "autoss-studio-core-os", "createOption": "FromImage", "diskSizeGB": 32, "managedDisk": { "storageAccountType": "StandardSSD_LRS" } }
+        },
+        "securityProfile": { "securityType": "TrustedLaunch", "uefiSettings": { "secureBootEnabled": true, "vTpmEnabled": true } },
+        "osProfile": {
+          "computerName": "[variables('name')]",
+          "adminUsername": "[variables('admin')]",
+          "linuxConfiguration": {
+            "disablePasswordAuthentication": true,
+            "provisionVMAgent": true,
+            "ssh": { "publicKeys": [{ "path": "[format('/home/{0}/.ssh/authorized_keys', variables('admin'))]", "keyData": "[parameters('sshPublicKey')]" }] }
+          }
+        },
+        "networkProfile": { "networkInterfaces": [{ "id": "[resourceId('Microsoft.Network/networkInterfaces', variables('nic'))]", "properties": { "primary": true } }] },
+        "diagnosticsProfile": { "bootDiagnostics": { "enabled": false } }
+      }
+    }
+  ]
+}

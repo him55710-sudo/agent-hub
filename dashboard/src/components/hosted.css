@@ -1,0 +1,18 @@
+body:has(.hosted-workspace) { background: #fff; color: #202123; }
+.hosted-workspace { color: #202123; color-scheme: light; font-family: Pretendard, system-ui, sans-serif; }
+.hosted-workspace header { border-color: #e8e8e8; }
+.hosted-workspace header h1 { letter-spacing: -1px; }
+.hosted-workspace .text-slate-400, .hosted-workspace .text-slate-300 { color: #707176; }
+.hosted-workspace details, .hosted-workspace > section:last-child { border-color: #e6e6e6; background: #fafafa; border-radius: 20px; }
+.hosted-workspace tr { border-color: #e8e8e8; }
+.hosted-workspace .google-login-button { width: auto; min-height: 44px; font-size: 14px; }
+.hosted-workspace th, .hosted-workspace td { padding: 10px 8px; }
+.hosted-workspace details { overflow-x: auto; }
+.hosted-workspace input { background: #f1f1f1; color: #202123; }
+@media (max-width: 600px) {
+  .hosted-workspace { padding: max(18px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom)); }
+  .hosted-workspace header { position: sticky; top: 0; z-index: 10; background: #fffffff5; padding-top: 10px; }
+  .hosted-workspace header p { font-size: 12px; overflow-wrap: anywhere; }
+  .hosted-workspace details { padding: 16px; }
+  .hosted-workspace summary { line-height: 1.7; }
+}

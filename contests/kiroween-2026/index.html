@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afterlight — outage rehearsal</title>
+<style>
+  :root{color-scheme:dark;background:#100f18;color:#f4eee6;font:1rem/1.55 system-ui,sans-serif}
+  body{margin:0} main{max-width:65rem;margin:auto;padding:clamp(1.2rem,6vw,5rem) 1.25rem}
+  h1,h2{font-family:Georgia,serif;line-height:1.05} h1{font-size:clamp(3.5rem,10vw,7rem);margin:0;color:#ffc582}
+  h2{font-size:1.8rem;margin:.5rem 0 1rem} header p{color:#d5c9da;max-width:45rem}
+  .meter{margin:2rem 0 1.5rem} progress{display:block;width:100%;height:.65rem;accent-color:#ffae67;margin-top:.5rem}
+  .rooms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1rem}
+  fieldset{margin:0;min-width:0;border:1px solid #4c4258;border-radius:1rem;padding:1rem 1.2rem 1.25rem;background:#201a2c}
+  fieldset[data-lit=true]{border-color:#e2a466;background:#332437} legend{color:#ffc582;padding:0 .5rem}
+  label{display:flex;gap:.7rem;align-items:flex-start;padding:.6rem 0;cursor:pointer}
+  input{width:1.2rem;height:1.2rem;flex:none;margin:.15rem 0;accent-color:#ffae67}
+  input:focus-visible{outline:2px solid #fff;outline-offset:4px} aside{margin-top:1.5rem;color:#d5c9da}
+</style>
+<main>
+  <header>
+    <h1>Afterlight</h1>
+    <p>Walk through three rooms before the lights go out. Check off what you’ve prepared and pick up where you left off.</p>
+  </header>
+  <div class="meter">
+    <label for="progress"><span id="status" aria-live="polite">0 of 6 tasks ready</span></label>
+    <progress id="progress" max="6" value="0"></progress>
+  </div>
+  <div class="rooms">
+    <fieldset><legend>Hall</legend><h2>Find the light</h2>
+      <label><input id="light" type="checkbox">Choose a flashlight you can reach in the dark.</label>
+      <label><input id="batteries" type="checkbox">Check that the flashlight works and that its spare batteries fit.</label>
+    </fieldset>
+    <fieldset><legend>Kitchen</legend><h2>Gather essentials</h2>
+      <label><input id="water" type="checkbox">Set aside drinking water for your household.</label>
+      <label><input id="food" type="checkbox">Set aside food that needs no refrigeration or cooking.</label>
+    </fieldset>
+    <fieldset><legend>Study</legend><h2>Keep in touch</h2>
+      <label><input id="charger" type="checkbox">Charge a power bank and keep a compatible cable nearby.</label>
+      <label><input id="contacts" type="checkbox">Write down a household contact number and your utility’s outage reporting number.</label>
+    </fieldset>
+  </div>
+  <aside id="storage-note">Progress is saved in this browser.</aside>
+</main>
+<script>
+  const storageKey = "afterlight.prepared.v1";
+  const tasks = [...document.querySelectorAll("input[type=checkbox]")];
+  const progress = document.querySelector("#progress");
+  const status = document.querySelector("#status");
+  const storageNote = document.querySelector("#storage-note");
+  let canSave = true;
+  try {
+    const restored = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    if (Array.isArray(restored)) tasks.forEach(task => { task.checked = restored.includes(task.id); });
+  } catch {
+    storageNote.textContent = "Saved progress could not be read. You can still use the checklist.";
+  }
+  function update(save) {
+    const done = tasks.filter(task => task.checked).map(task => task.id);
+    progress.value = done.length;
+    status.textContent = done.length + " of " + tasks.length + " tasks ready";
+    for (const room of document.querySelectorAll("fieldset")) {
+      room.dataset.lit = [...room.querySelectorAll("input")].every(task => task.checked);
+    }
+    if (save && canSave) {
+      try { localStorage.setItem(storageKey, JSON.stringify(done)); }
+      catch { canSave = false; storageNote.textContent = "This browser cannot save progress. Keep this page open to retain your checklist."; }
+    }
+  }
+  tasks.forEach(task => task.addEventListener("change", () => update(true)));
+  update(false);
+</script>

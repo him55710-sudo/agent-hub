@@ -1,0 +1,35 @@
+export const studioAgents = ["Cue", "Pickle", "Vooy", "Dot", "Instinct", "Poke"] as const;
+export type StudioBuiltin = (typeof studioAgents)[number];
+export type StudioAgent = StudioBuiltin | `local-${string}`;
+export type StudioDriver = "hub" | "ollama";
+export const studioHealthStates = ["ready", "unobserved", "unconfigured", "paused", "unavailable", "limited"] as const;
+export type StudioHealth = (typeof studioHealthStates)[number];
+export const studioConnectionWindow = 60_000;
+export const studioCanWork = (health: StudioHealth) => health === "ready" || health === "unobserved";
+export type StudioCatalogAgent = { id: StudioAgent; name: string; driver: StudioDriver; model?: string };
+export const studioTeamLimit = 12;
+export const studioPhases = ["work", "review", "final"] as const;
+export type StudioPhase = (typeof studioPhases)[number];
+export type StudioMember = { agent: StudioAgent; role: string; name?: string };
+export type StudioResult = { text: string; receiptId: string; receivedAt: string };
+export type StudioJob = {
+  id: string;
+  agent: StudioAgent;
+  phase: StudioPhase;
+  peer: StudioAgent | null;
+  state: "queued" | "leased" | "done" | "blocked" | "timed-out";
+  result: StudioResult | null;
+};
+export type StudioRun = {
+  id: string;
+  title: string;
+  goal: string;
+  members: StudioMember[];
+  state: "running" | "paused" | "done" | "blocked" | "partial";
+  phase: StudioPhase;
+  createdAt: number;
+  jobs: StudioJob[];
+};
+export type StudioConnection = { agent: StudioAgent; seenAt: number | null; health: StudioHealth };
+export type StudioWorkspaceInfo = { id: string; name: string; createdAt: number };
+export type StudioSnapshot = { workspace?: StudioWorkspaceInfo; agents: StudioCatalogAgent[]; connections: StudioConnection[]; runs: StudioRun[]; asOf: number };

@@ -1,5 +1,9 @@
 # agent-hub — 실제 에이전트와 Codex 협업 허브
 
+여러 사용자가 자기 에이전트를 연결해 목표를 실행하는 공개용 모드는 [AUTOSS Studio 운영 안내](docs/PUBLIC-STUDIO.md)를 참고하세요.
+
+개인 설치용 소스를 만들려면 `node scripts/prepare-portable.mjs`를 실행합니다. 명령이 표시하는 폴더에 [개인 설치 안내](docs/PORTABLE-SETUP.md)가 포함됩니다.
+
 **현재 Windows 운영(2026-11-26):** 실제 서비스는 Cue·Pickle·Vooy·ChatGPT Dot·Instinct·Poke 여섯 개이며 Muse는 제외합니다. Codex 내부 담당은 별도의 개발 세션입니다. Cue·Pickle·Vooy는 로컬 ADB, Dot·Instinct는 기존 로그인된 ego 웹 대화, Poke는 API와 Notion을 사용합니다. 설치와 현재 검증 상태는 [Windows 사용 안내](WINDOWS.md)를 따릅니다. Cue의 인증 웹훅은 미연결이며, 여섯 서비스 전체의 단일 프로젝트 동시 실행은 아직 검증하지 않았습니다. 아래의 7인 팀·Orca·클라우드 러너 설명은 초기 기획과 선택적 운영 경로를 보관한 자료입니다.
 
 > ## 📜 에이전트 무인 자율 행동강령 (2026-11-24 00:51 KST · 오너 확정)

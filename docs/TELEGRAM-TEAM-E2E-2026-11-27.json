@@ -1,0 +1,120 @@
+{
+  "dateKst": "2026-11-27",
+  "release": "40104a31cabd4c2e9fcc3b6b13f36338",
+  "testCount": 147,
+  "passed": 147,
+  "actualTelegramRoom": "existing bot private chat",
+  "groupBindingVerification": "automated tests only",
+  "results": [
+    {
+      "runId": "8ea655cd-f4b1-9edb-38f2-986e0d5a82d9",
+      "role": "Poke",
+      "sentAtUtc": "2026-11-26T20:50:27.562Z",
+      "receivedAtUtc": "2026-11-26T20:50:28.771Z",
+      "ackAtUtc": "2026-11-26T20:50:30.082Z",
+      "finishedAtUtc": "2026-11-26T20:50:56.94Z",
+      "ackElapsedMs": -32397480.0,
+      "finishedElapsedMs": -32370622.0,
+      "telegramDesktopVerified": true,
+      "deliveries": {
+        "492e4455-d579-4855-bc55-cba22b6b7974": "sent"
+      },
+      "stages": [
+        {
+          "role": "Poke",
+          "phase": null,
+          "status": "done",
+          "transport": null,
+          "detail": "Poke API 요청과 일치하는 Notion 완료 기록 확인",
+          "result": "request_id: 492e4455-d579-4855-bc55-cba22b6b7974\n\n응답 속도 검증 KIRIO-FAST-1127-B731의 계산 결과는 19 + 24 = 43입니다.",
+          "fullReplyInCueFinal": null
+        }
+      ]
+    },
+    {
+      "runId": "1cb096b9-23b6-6248-ab5e-3bc51a719e15",
+      "role": "Team",
+      "sentAtUtc": "2026-11-26T20:51:29.244Z",
+      "receivedAtUtc": "2026-11-26T20:51:29.694Z",
+      "ackAtUtc": "2026-11-26T20:51:31.351Z",
+      "finishedAtUtc": "2026-11-26T20:54:41.983Z",
+      "ackElapsedMs": -32397893.0,
+      "finishedElapsedMs": -32207261.0,
+      "telegramDesktopVerified": true,
+      "deliveries": {
+        "2dcbc20c-05d9-4da3-a8bb-b967e1ec52b2": "sent",
+        "8193df29-1950-41b1-92e2-6a84024b71b9": "sent",
+        "36ded7ac-9b04-411e-a707-8ec7a49c7ed7": "sent",
+        "579aa854-e679-4ddb-9d01-b2f2190691c9": "sent",
+        "9b9bc198-c1ae-456b-8657-3bb1cb97ca13": "sent",
+        "c4ef063b-40b7-42e1-bc8f-483815eccfa7": "sent",
+        "90aaaf88-9f44-454e-8231-fa9658fc7098": "sent"
+      },
+      "stages": [
+        {
+          "role": "Cue",
+          "phase": "plan",
+          "status": "done",
+          "transport": "android",
+          "detail": "실제 앱의 요청 ID와 완료 회신 확인",
+          "result": "request_id: 2dcbc20c-05d9-4da3-a8bb-b967e1ec52b2\n완료 조건: 다섯 실제 회신을 대조해 하루짜리 온라인 해커톤에 맞는 12자 이내 슬로건 하나를 최종 선택한다. 외부 제출·연락과 기존 프로젝트 변경은 하지 않는다. 아래 동일 배정문을 각자에게 전달해 주세요.\nPickle — 제안 문구를 12자 제한과 조건 적합성 기준으로 한 문장 검수해 주세요.\nVooy — 하루짜리 온라인 해커톤 맥락과 문자 수를 근거로 한 문장 검증해 주세요.\nDot — 12자 이내의 짧고 기억 쉬운 슬로건을 한 문장 제안해 주세요.\nInstinct — 조건에 맞는 독립 슬로건 한 문장을 제안하고 그 인상을 짧게 평가해 주세요.\nPoke — 슬로건 전달의 명확성과 문자 수를 한 문장으로 검토해 주세요.\n다섯 실제 회신이 오면 서로 대조해 최종안을 고르겠습니다.",
+          "fullReplyInCueFinal": null
+        },
+        {
+          "role": "Pickle",
+          "phase": "contribution",
+          "status": "done",
+          "transport": "android",
+          "detail": "실제 앱의 요청 ID와 완료 회신 확인",
+          "result": "[request_id: 9b9bc198-c1ae-456b-8657-3bb1cb97ca13] KIRIO-TEAM-1127-B731 검수: 제안 슬로건은 공백 포함 12자 이내와 '하루짜리 온라인 해커톤' 맥락 적합성, 외부 제출·기존 프로젝트 변경 0건 기준으로 한 문장 판정하며, Dot·Instinct 제안이 오면 즉시 글자 수·조건 대조 결과를 Cue에게 전달하겠습니다.",
+          "fullReplyInCueFinal": true
+        },
+        {
+          "role": "Vooy",
+          "phase": "contribution",
+          "status": "done",
+          "transport": "android",
+          "detail": "실제 앱의 요청 ID와 완료 회신 확인",
+          "result": "request_id c4ef063b-40b7-42e1-bc8f-483815eccfa7\n결론: \"하루 만에 완성\"을 제안합니다. 공백을 포함해 8자라 12자 제한을 지킵니다.\n근거: '하루짜리 온라인 해커톤’이라는 조건이 문구에 그대로 드러나고, 뜻이 한 번에 읽힙니다.\n전달할 점: 동료 제안은 공백과 쉼표를 포함해 글자 수를 세어 확인해야 합니다. 이 글자 수는 제가 직접 센 값이고 Hub 기록으로 확인한 것은 아닙니다. 12자를 넘는 안은 제외하세요.",
+          "fullReplyInCueFinal": true
+        },
+        {
+          "role": "Dot",
+          "phase": "contribution",
+          "status": "done",
+          "transport": "browser",
+          "detail": "실제 Dot 웹의 요청 번호와 완료 회신 확인",
+          "result": "request_id: 8193df29-1950-41b1-92e2-6a84024b71b9\nKIRIO-TEAM-1127-B731 제안: ‘하루 만에 함께 출시’는 공백 포함 11자로, 하루 안에 온라인으로 힘을 모아 결과물을 만든다는 목표가 바로 읽힙니다.",
+          "fullReplyInCueFinal": true
+        },
+        {
+          "role": "Instinct",
+          "phase": "contribution",
+          "status": "done",
+          "transport": "browser",
+          "detail": "실제 Instinct WhatsApp의 요청 번호와 완료 회신 확인",
+          "result": "request_id: 579aa854-e679-4ddb-9d01-b2f2190691c9\nKIRIO-TEAM-1127-B731의 독립 제안은 '하루 탐험, 함께 완주'로, 공백·쉼표 포함 12자이며 하루 동안 온라인으로 힘을 합쳐 결과를 완성하자는 경쾌한 인상을 주므로 Cue의 최종 비교 후보로 전달합니다.",
+          "fullReplyInCueFinal": true
+        },
+        {
+          "role": "Poke",
+          "phase": "contribution",
+          "status": "done",
+          "transport": null,
+          "detail": "Poke API 요청과 일치하는 Notion 완료 기록 확인",
+          "result": "request_id: 36ded7ac-9b04-411e-a707-8ec7a49c7ed7\n\n검토안: \"하루 만에 끝낸다\" (공백 포함 9자)\n\n결론 및 근거: 하루짜리 온라인 해커톤의 핵심인 당일 집중 개발과 완결성을 왜곡 없이 직관적으로 전달하며 12자 이내 제한(공백 포함 9자)을 엄격히 충족합니다.\n\nCue 전달 사항: 온라인 환경에서 팀원 간 실시간 전달력과 가독성이 가장 높은 12자 이내 직관적 문구를 최종안으로 종합해 주시기 바랍니다.",
+          "fullReplyInCueFinal": true
+        },
+        {
+          "role": "Cue",
+          "phase": "synthesis",
+          "status": "done",
+          "transport": "android",
+          "detail": "실제 앱의 요청 ID와 완료 회신 확인",
+          "result": "request_id: 90aaaf88-9f44-454e-8231-fa9658fc7098\n합의: 네 제안 모두 하루짜리 해커톤에 맞고 12자 이내입니다. Vooy 8자, Dot 11자, Instinct 12자, Poke 9자입니다.\n이견: ‘함께 출시’, ‘함께 완주’, ‘끝낸다’처럼 강조점은 다릅니다. 합의 투표는 확인되지 않았고, Pickle은 검수 기준만 제시해 후보별 PASS/FAIL은 내지 않았습니다.\n최종안: “하루 만에 완성” (8자). 가장 간결하고 하루 안에 결과물을 만든다는 목표가 바로 전달됩니다. 외부 제출·연락이나 기존 프로젝트 변경은 하지 않았습니다.",
+          "fullReplyInCueFinal": null
+        }
+      ]
+    }
+  ]
+}

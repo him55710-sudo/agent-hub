@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeTeamJson } from "../src/lib/team-feed";
 import { CUE_EMAIL, TEAM_GMAIL } from "../src/lib/team-channels";
-import { validateCueWebhook, queueCueWebhook, sendCueWebhook, receiveCueWebhook, cueWebhookJobs, cueWebhookStatus, correlatedCueReply, type CueReply } from "../src/lib/cue-webhook";
+import { validateCueWebhook, queueCueWebhook, queueCueWebhookVerification, controlCueWebhook, cueWebhookPreferred, sendCueWebhook, receiveCueWebhook, cueWebhookJobs, cueWebhookStatus, correlatedCueReply, type CueReply } from "../src/lib/cue-webhook";
 import { cueWebhookProjectStep, cueWebhookResult, retryCueWebhook, usesCueWebhookStep } from "../src/lib/project-cue";
 import { usesNativeProjectStep } from "../src/lib/project-android";
 import { projectServiceNote } from "../src/lib/project-notion";
@@ -56,6 +56,46 @@ test("HTTP acceptance persists once but cannot complete a project or create a No
   const projected={...f.step,...cueWebhookProjectStep(f.dir,f.run,0)};
   assert.equal(projected.status,"waiting");assert.equal(cueWebhookResult(projected),undefined);assert.equal(projectServiceNote(f.run,projected),undefined);
   assert.ok(!JSON.stringify(cueWebhookStatus(f.dir)).includes(secrets.headerValue));
+});
+
+test("an isolated verification needs the real result marker before enabling project routing", async t => {
+  const f = fixture(t), checkId = "22222222-2222-4222-8222-222222222222";
+  writeTeamJson(join(f.root, "connections"), "cue-webhook.json", { ...f.config, useWebhook: false });
+  assert.throws(() => controlCueWebhook(f.dir, "select"), /결과 메일/);
+  const check = queueCueWebhookVerification(f.dir, checkId);
+  assert.equal(queueCueWebhookVerification(f.dir, "33333333-3333-4333-8333-333333333333").id, checkId);
+  assert.equal(check.verification, true);
+  let sent = 0;
+  const request = (async (_url: unknown, options?: RequestInit) => {
+    sent++;
+    assert.equal(JSON.parse(String(options?.body)).request_id, checkId);
+    return new Response("accepted");
+  }) as typeof fetch;
+  await sendCueWebhook(f.dir, id, request, unlock);
+  await sendCueWebhook(f.dir, checkId, request, unlock);
+  await sendCueWebhook(f.dir, checkId, request, unlock);
+  assert.equal(sent, 1);
+  assert.equal(cueWebhookStatus(f.dir).verification?.state, "accepted");
+  assert.equal(cueWebhookStatus(f.dir).verifiedAt, undefined);
+  const r = reply();
+  const read = (actualResult: string) => (async (name: string) => name === "gmail.search_emails"
+    ? { emails: [{ id: r.messageId, thread_id: r.threadId }] }
+    : { messages: [{ id: r.messageId, internal_date: String(Date.parse(r.at)), payload: {
+      mime_type: "text/plain", headers: [{ name: "from", value: r.from }, { name: "to", value: r.to }, { name: "subject", value: r.subject.replaceAll(id, checkId) }],
+      body: { content: r.body.replaceAll(id, checkId).replace("actual reviewed deliverable", actualResult) },
+    } }] }) as typeof callConnectedApp;
+  await receiveCueWebhook(f.dir, checkId, read("CUE-WEBHOOK-CHECK 27"));
+  assert.equal(cueWebhookStatus(f.dir).verification?.state, "accepted");
+  assert.throws(() => controlCueWebhook(f.dir, "select"));
+  const calls = cueWebhookJobs(f.dir);
+  calls.find(job => job.id === checkId)!.nextCheck = 0;
+  writeTeamJson(f.dir, "cue-webhook-jobs.json", calls);
+  await receiveCueWebhook(f.dir, checkId, read("CUE-WEBHOOK-CHECK 28"));
+  assert.equal(cueWebhookStatus(f.dir).verification?.state, "reply");
+  assert.equal(cueWebhookPreferred(f.dir), false);
+  controlCueWebhook(f.dir, "select");
+  assert.equal(cueWebhookPreferred(f.dir), true);
+  assert.equal(cueWebhookJobs(f.dir).find(job => job.id === id)?.state, "queued");
 });
 
 test("an interrupted send never resends and a correlated real email can recover it",async t=>{
