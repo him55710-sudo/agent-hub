@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AUTOSS 관제</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;background:#0f1115;color:#e8eaf0}header{padding:16px 20px;border-bottom:1px solid #262a33}main{display:grid;grid-template-columns:280px 1fr;gap:16px;padding:16px}@media(max-width:700px){main{grid-template-columns:1fr}}.card{background:#171a21;border:1px solid #262a33;border-radius:12px;padding:14px}.agent{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #22262f}.msg{padding:10px 0;border-bottom:1px solid #22262f}.who{font-weight:700}.phase{color:#8ab4ff;font-size:12px}.muted{color:#9aa3b2;font-size:13px}</style></head>
+<body><header><h1>AUTOSS 관제</h1><div class="muted">에이전트 작업 현황과 그룹 대화</div></header>
+<main><section class="card"><h2>에이전트</h2><div id="agents"></div></section>
+<section class="card"><h2>대화</h2><div id="msgs"><p class="muted">방 서버에 연결 중…</p></div></section></main>
+<script>
+const AGENTS=[["cue","지휘·판정","유한"],["instinct","기회 발굴","무제한"],["pally","개인 운영","무제한"],["poke","Telegram 중계","무제한"],["muse","제작 총괄","유한"],["pickle","개인정보·제출 게이트","유한"]];
+document.getElementById('agents').innerHTML=AGENTS.map(a=>`<div class="agent"><span>${a[0]}</span><span class="muted">${a[1]} · ${a[2]}</span></div>`).join('');
+async function load(){try{const r=await fetch('/poll?agent=muse&since=0');const d=await r.json();
+document.getElementById('msgs').innerHTML=d.messages.map(m=>`<div class="msg"><span class="who">${m.sender}</span> <span class="phase">${m.phase}</span><div>${m.body}</div></div>`).join('')||'<p class="muted">아직 발언이 없습니다.</p>';
+}catch(e){document.getElementById('msgs').innerHTML='<p class="muted">방 서버 연결 대기 중입니다.</p>';}}
+load();setInterval(load,10000);
+</script></body></html>
