@@ -22,7 +22,7 @@ def queue_watch(now=None) -> dict:
                and t["status"] not in ("done",)]
     gated = [t["id"] for t in b["tasks"] if t["status"] == "blocked_gate"]
     waiting = sorted({t["agent"] for t in b["tasks"] if t["status"] == "queued"
-                      and not q.CHANNELS[t["agent"]].endswith(":proven")})
+                      and not q.channel_ready(t["agent"])})
     return {"counts": b["counts"], "stale_running": stale, "overdue": overdue,
             "awaiting_human_gate": gated, "waiting_channels": waiting}
 

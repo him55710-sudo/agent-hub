@@ -16,6 +16,12 @@ private/
 
 # Local runtime state and generated diagnostics
 artifacts/
+.autoss_state/
+*pickle_session*
+.pytest_cache/
+autoss/harness/outbox/
+autoss/harness/memory/
+autoss/harness/snapshot.json
 .codex*/
 **/.codex*/
 **/node_modules/
