@@ -46,7 +46,7 @@ def attain(counts: dict) -> dict:
             "total": total, "percent": round(done / total * 100, 1) if total else 0.0}
 
 
-def campaign_table(tasks: list, now: float) -> list:
+def campaign_table(tasks: list) -> list:
     """캠페인별 열린 건수·완료·실패(전체 테이블 기준)."""
     rows = {}
     for camp in q.campaign_list():
@@ -69,11 +69,11 @@ def campaign_table(tasks: list, now: float) -> list:
 def bottlenecks(tasks: list, now: float) -> dict:
     """발송 불가 대기·유휴 에이전트·정체 실행·게이트 적체."""
     waiting: dict = {}
-    idle_work = 0
+    queued_total = 0
     for task in tasks:
         if task["status"] != "queued":
             continue
-        idle_work += 1
+        queued_total += 1
         if q.channel_ready(task["agent"]):
             continue  # 디스패처가 집을 수 있는 대기: 병목이 아니다
         entry = waiting.setdefault(task["agent"], {
@@ -104,7 +104,7 @@ def bottlenecks(tasks: list, now: float) -> dict:
     return {
         "waiting_channels": sorted(waiting.values(), key=lambda e: -e["count"]),
         "idle_agents": idle,
-        "queued_on_ready_channels": idle_work - sum(e["count"] for e in waiting.values()),
+        "queued_on_ready_channels": queued_total - sum(e["count"] for e in waiting.values()),
         "stale_running": stale,
         "gate_backlog": gate_backlog,
     }
@@ -264,7 +264,7 @@ def run(now: float | None = None) -> dict:
         "counts": counts,
         "attainment": attain(counts),
         "agents": agents,
-        "campaigns": campaign_table(tasks, now),
+        "campaigns": campaign_table(tasks),
         "bottlenecks": bottleneck,
         "pipeline": pipe,
         "proposals": proposal_rows,

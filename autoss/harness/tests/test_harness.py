@@ -209,8 +209,7 @@ def test_repeated_runs_do_not_pile_up_duplicate_proposals():
     second = self_recursion.run()
     titles = [t["title"] for t in q.all_tasks() if "재배치 검토" in t["title"]]
     assert len(titles) == 1
-    assert second["proposals"] == []
-    assert second["proposals"] or True  # no new gated task, the first one still waits
+    assert second["proposals"] == []  # 첫 제안이 아직 열려 있어 새로 만들지 않는다
 
 
 def test_stalled_contest_pipeline_seeds_one_discover_task():
