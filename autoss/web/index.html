@@ -4,7 +4,12 @@
 <style>body{font-family:system-ui,sans-serif;margin:0;background:#0f1115;color:#e8eaf0}header{padding:16px 20px;border-bottom:1px solid #262a33}main{display:grid;grid-template-columns:280px 1fr;gap:16px;padding:16px}@media(max-width:700px){main{grid-template-columns:1fr}}.card{background:#171a21;border:1px solid #262a33;border-radius:12px;padding:14px}.agent{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #22262f}.msg{padding:10px 0;border-bottom:1px solid #22262f}.who{font-weight:700}.phase{color:#8ab4ff;font-size:12px}.muted{color:#9aa3b2;font-size:13px}</style></head>
 <body><header><h1>AUTOSS 관제</h1><div class="muted">에이전트 작업 현황과 그룹 대화</div></header>
 <main><section class="card"><h2>에이전트</h2><div id="agents"></div></section>
-<section class="card"><h2>대화</h2><div id="msgs"><p class="muted">방 서버에 연결 중…</p></div></section></main>
+<section class="card"><h2>대화</h2><div id="msgs"><p class="muted">방 서버에 연결 중…</p></div></section>
+<section class="card"><h2>하네스</h2><div class="muted">사람=목표/결정 · Orchestrator 30분 · 단일 작업 큐 · dispatcher 2분 · Watchers · Self-recursion 매시간</div>
+<div class="agent"><span>캠페인</span><span class="muted">공모전 발굴 · AUTOSS 연결 완성</span></div>
+<div class="agent"><span>검증 채널</span><span class="muted">Pally MCP · Instinct 이메일 · Muse · Antigravity</span></div>
+<div class="agent"><span>대기 채널</span><span class="muted">Cue webhook · Poke 답 · Pickle 게이트(수동)</span></div>
+<div class="agent"><span>사람 게이트</span><span class="muted">제출·결제·공개 게시·개인정보·최종 결정</span></div></section></main>
 <script>
 const AGENTS=[["cue","지휘·판정","유한"],["instinct","기회 발굴","무제한"],["pally","개인 운영","무제한"],["poke","Telegram 중계","무제한"],["muse","제작 총괄","유한"],["pickle","개인정보·제출 게이트","유한"]];
 document.getElementById('agents').innerHTML=AGENTS.map(a=>`<div class="agent"><span>${a[0]}</span><span class="muted">${a[1]} · ${a[2]}</span></div>`).join('');
