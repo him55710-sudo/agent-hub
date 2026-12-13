@@ -13,10 +13,9 @@ SNAPSHOT = Path(__file__).with_name("snapshot.json")
 
 def tick() -> dict:
     b = q.board(); w = watchers.queue_watch()
-    open_by_campaign = {}
-    for t in b["tasks"]:
-        if t["status"] in ("queued", "running", "blocked_gate"):
-            open_by_campaign[t["campaign_id"]] = open_by_campaign.get(t["campaign_id"], 0) + 1
+    # Open counts come from the whole table: the board only shows the newest 100 tasks, so a
+    # campaign whose tasks had scrolled out of that window used to be re-seeded every tick.
+    open_by_campaign = q.open_counts_by_campaign()
     seeded = []
     for camp in b["campaigns"]:
         if camp["status"] == "active" and open_by_campaign.get(camp["id"], 0) == 0:

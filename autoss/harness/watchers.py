@@ -1,4 +1,11 @@
-"""Watchers: dumb scripts, no LLM. Report facts; orchestrator decides."""
+"""Watchers: dumb scripts, no LLM. Report facts; orchestrator decides.
+
+`queue_watch` reports the queue as it is, without guessing:
+  - `waiting_channels`: agents whose channel cannot deliver, with the queued tasks behind them
+    (`waiting_tasks` keeps the ids and age so a stuck channel is visible, not just the name);
+  - `overdue`: past-deadline tasks that a worker could still act on; gated tasks have their own
+    deadline clock because a human, not a worker, is what they wait for (`overdue_gated`).
+"""
 from __future__ import annotations
 import json, os, subprocess, sys, time
 from pathlib import Path
@@ -19,12 +26,19 @@ def queue_watch(now=None) -> dict:
     now = now or time.time(); b = q.board()
     stale = [t["id"] for t in b["tasks"] if t["status"] == "running" and now - t["updated"] > 3600]
     overdue = [t["id"] for t in b["tasks"] if t["deadline"] and t["deadline"] < now
-               and t["status"] not in ("done",)]
+               and t["status"] not in ("done", "blocked_gate")]
+    overdue_gated = [t["id"] for t in b["tasks"] if t["deadline"] and t["deadline"] < now
+                     and t["status"] == "blocked_gate"]
     gated = [t["id"] for t in b["tasks"] if t["status"] == "blocked_gate"]
-    waiting = sorted({t["agent"] for t in b["tasks"] if t["status"] == "queued"
-                      and not q.channel_ready(t["agent"])})
+    held = [t for t in b["tasks"] if t["status"] == "queued" and not q.channel_ready(t["agent"])]
+    waiting = sorted({t["agent"] for t in held})
+    waiting_tasks = sorted(
+        ({"id": t["id"], "agent": t["agent"], "channel": q.CHANNELS.get(t["agent"], "?"),
+          "minutes": round((now - (t["created"] or now)) / 60, 1)} for t in held),
+        key=lambda e: -e["minutes"])
     return {"counts": b["counts"], "stale_running": stale, "overdue": overdue,
-            "awaiting_human_gate": gated, "waiting_channels": waiting}
+            "overdue_gated": overdue_gated, "awaiting_human_gate": gated,
+            "waiting_channels": waiting, "waiting_tasks": waiting_tasks}
 
 if __name__ == "__main__":
     print(json.dumps({"ts": time.time(), **pc_bus_health(), **queue_watch()},

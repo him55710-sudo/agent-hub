@@ -26,6 +26,11 @@
  * The session file holds a live credential. It lives in .autoss_state/ (gitignored) and is
  * written with mode 0600. Nothing here prints, logs or commits a token.
  *
+ * HTTP failures are diagnosed, not just reported: an HTML body is an edge block (CloudFront/WAF),
+ * a JSON `detail` is the server refusing, and both come with a `hint` for the next step
+ * (`kind`/`status`/`detail`/`hint` in --json output). A 403 at login is a network-front-door
+ * problem, not a bad phone number.
+ *
  * Commands:
  *   login  --phone <E164> [--carrier lgu|skt|kt]
  *   send   --text "..." [--room <id>] [--wait] [--timeout 120]
@@ -81,11 +86,90 @@ const opts = {
 let OUT = []; // extra fields printed with the JSON result
 
 class BridgeError extends Error {
-  constructor(reason, message, exitCode = EXIT.api) {
+  constructor(reason, message, exitCode = EXIT.api, extra = {}) {
     super(message);
     this.reason = reason;
     this.exitCode = exitCode;
+    // Optional diagnosis of an HTTP failure (status, kind, detail, hint) so callers and the CLI
+    // can tell a JSON refusal apart from an HTML edge block instead of reporting a bare 403.
+    Object.assign(this, extra);
   }
+}
+
+const HTML_MARKERS = [/<!doctype html/i, /<html[\s>]/i, /<head[\s>]/i, /<body[\s>]/i];
+
+function looksLikeHtml(text) {
+  if (typeof text !== "string" || text.trim() === "") return false;
+  const head = text.slice(0, 4096);
+  return HTML_MARKERS.some((marker) => marker.test(head));
+}
+
+function htmlTitle(text) {
+  const match = /<title[^>]*>([\s\S]{0,200}?)<\/title>/i.exec(text || "");
+  return match ? match[1].replace(/\s+/g, " ").trim() : "";
+}
+
+function htmlEdgeName(text) {
+  const hay = String(text || "");
+  const names = [];
+  if (/cloudfront/i.test(hay)) names.push("CloudFront");
+  if (/request blocked/i.test(hay)) names.push("WAF: Request blocked");
+  if (/akamai/i.test(hay)) names.push("Akamai");
+  const address = /<address>([^<]{0,120})<\/address>/i.exec(hay);
+  if (address) names.push(address[1].trim());
+  return names.join(", ");
+}
+
+const HTML_BLOCK_HINT = [
+  "403 + HTML 은 서버 앞단(CloudFront/WAF)이 API 요청 자체를 막았다는 뜻입니다 — 요청이 앱이 아니라고 판단됐거나, 허용 지역(한국) 밖이거나, 그 IP가 막힌 경우입니다.",
+  "확인 순서: (1) 이 기기가 한국 IP인지(해외 VM·VPN·프록시면 차단됨), (2) 앱과 같은 헤더로 가는지(이 브리지는 앱 프로필을 그대로 씁니다), (3) 한국 IP PC에서 login 을 한 번 성공시킨 뒤 그 세션 파일을 쓰는 방법.",
+  "세션 파일은 토큰 로테이션 때문에 두 기기에서 동시에 쓰면 서로를 죽입니다. 옮겨 쓸 때는 한 기기에서만 쓰세요.",
+].join(" ");
+
+/**
+ * Explains a non-2xx response: was it JSON (server said why) or an HTML block page in front of
+ * the API? Returns { kind, detail, status, summary, hint } so the CLI can say what to do next.
+ */
+function diagnoseHttpFailure({ method, requestPath, status, text, parsed }) {
+  const html = looksLikeHtml(text);
+  const object = parsed && typeof parsed === "object" ? parsed : null;
+  const rawDetail = object ? object.detail ?? object.error ?? object.message : undefined;
+  const detail = rawDetail === undefined || rawDetail === null ? null : String(rawDetail);
+  const kind = html ? "html_block" : object ? (detail ? "json_detail" : "json") : text ? "text" : "empty";
+  const loginPath = requestPath.startsWith("/api/login-sessions");
+  let summary = "";
+  let hint = "";
+
+  if (kind === "html_block") {
+    const title = htmlTitle(text);
+    const edge = htmlEdgeName(text);
+    summary = `응답이 JSON이 아니라 HTML 차단 페이지입니다${title ? ` (title: ${title})` : ""}${edge ? ` [${edge}]` : ""}`;
+    if (status === 403) {
+      hint = HTML_BLOCK_HINT;
+      if (loginPath) {
+        hint += " login 단계에서 막히면 번호·SMS 문제가 아니라 네트워크 앞단 문제이므로, SMS 를 기다리지 말고 위 (1)~(3)을 먼저 확인하세요.";
+      }
+    } else if (status === 429) {
+      hint = "요청이 너무 잦습니다. 1~2분 뒤 다시 시도하세요.";
+    } else if (status >= 500) {
+      hint = "서버(또는 앞단) 오류입니다. 잠시 뒤 재시도하고, 계속되면 앱에서도 같은지 확인하세요.";
+    } else {
+      hint = `서버 앞단이 ${status} 로 막았습니다. 잠시 뒤 재시도하고, 계속되면 응답 본문의 문구를 확인하세요.`;
+    }
+  } else if (kind === "json_detail" || kind === "json") {
+    if (kind === "json") summary = `JSON 오류 응답: ${JSON.stringify(object).slice(0, 160)}`;
+    if (status === 403) {
+      hint = "403 + JSON 은 서버가 요청을 읽고 거절한 경우입니다: 세션·가입 상태·요청 본문(번호·carrier·code)을 확인하고, 필요하면 login 을 다시 실행하세요.";
+    } else if (status === 429) {
+      hint = "요청이 너무 잦습니다. 1~2분 뒤 다시 시도하세요.";
+    } else if (status >= 500) {
+      hint = "서버 오류입니다. 잠시 뒤 재시도하고, 계속되면 앱에서도 같은지 확인하세요.";
+    }
+  } else {
+    summary = text ? `본문: ${String(text).replace(/\s+/g, " ").slice(0, 160)}` : "응답 본문이 비어 있습니다";
+  }
+
+  return { kind, detail, status, summary, hint };
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -313,10 +397,19 @@ async function refreshLoginSession(sessionToken, baseUrl) {
         EXIT.noSession,
       );
     }
+    const diagnosis = diagnoseHttpFailure({
+      method: "POST",
+      requestPath: "/api/login-sessions/refresh",
+      status: response.status,
+      text,
+      parsed: body,
+    });
     throw new BridgeError(
       "refresh_failed",
-      `세션 갱신 실패: POST /api/login-sessions/refresh → ${response.status}${detail ? `: ${detail}` : ""}`,
+      `세션 갱신 실패: POST /api/login-sessions/refresh → ${response.status}` +
+        (detail ? `: ${detail}` : diagnosis.summary ? ` — ${diagnosis.summary}` : ""),
       EXIT.api,
+      { status: response.status, kind: diagnosis.kind, detail: diagnosis.detail, hint: diagnosis.hint },
     );
   }
   if (!body || typeof body.login_session_token !== "string" || body.login_session_token === "") {
@@ -423,10 +516,18 @@ async function api(method, requestPath, { body, auth = "bearer", headers = {}, q
         );
       }
     }
+    const diagnosis = diagnoseHttpFailure({ method, requestPath, status: response.status, text, parsed });
+    const suffix = detail ? `: ${detail}` : diagnosis.summary ? ` — ${diagnosis.summary}` : "";
     throw new BridgeError(
       "api_error",
-      `${method} ${requestPath} → ${response.status}${detail ? `: ${detail}` : ""}`,
+      `${method} ${requestPath} → ${response.status}${suffix}`,
       response.status === 401 ? EXIT.noSession : EXIT.api,
+      {
+        status: response.status,
+        kind: diagnosis.kind,
+        detail: diagnosis.detail,
+        hint: diagnosis.hint,
+      },
     );
   }
   return parsed;
@@ -755,6 +856,9 @@ async function cmdStatus() {
     result.sync_ok = false;
     result.sync_error = error.message;
     result.ok = false;
+    if (error.hint) result.hint = error.hint;
+    if (error.kind) result.failure_kind = error.kind;
+    if (error.status) result.http_status = error.status;
     if (error.exitCode === EXIT.noSession) result.reason = "session_dead";
   }
   emit(result);
@@ -1014,7 +1118,15 @@ main()
   .catch((error) => {
     if (error instanceof BridgeError) {
       process.stderr.write(`pickle_bridge: ${error.message}\n`);
-      if (opts.json) console.log(JSON.stringify({ ok: false, reason: error.reason, message: error.message }, null, 2));
+      if (error.hint) process.stderr.write(`힌트: ${error.hint}\n`);
+      if (opts.json) {
+        const payload = { ok: false, reason: error.reason, message: error.message };
+        if (error.status) payload.status = error.status;
+        if (error.kind) payload.kind = error.kind;
+        if (error.detail) payload.detail = error.detail;
+        if (error.hint) payload.hint = error.hint;
+        console.log(JSON.stringify(payload, null, 2));
+      }
       process.exitCode = error.exitCode;
       return;
     }

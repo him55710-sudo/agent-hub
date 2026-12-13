@@ -83,7 +83,15 @@ def dispatch_one(execute=False) -> dict | None:
                 q.finish(task["id"], output, ok=ok)
                 task["status"] = "done" if ok else "failed"
     else:
-        q.finish(task["id"], f"recorded for {agent} worker (dry-run={not execute})", ok=True)
+        if not q.channel_ready(agent):
+            # Nothing can be delivered on a waiting channel: hold the task instead of recording a
+            # completion that never happened (claim_next already filters these, this is the guard
+            # for a channel that went away between claim and dispatch).
+            q.defer(task["id"], f"{agent} channel not ready ({q.CHANNELS.get(agent, '?')})")
+            task["status"] = "queued"
+        else:
+            q.finish(task["id"], f"queued for {agent} worker ({q.CHANNELS.get(agent)}); "
+                                  f"this dispatcher did not send it", ok=True)
     return task
 
 

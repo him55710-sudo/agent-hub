@@ -16,17 +16,52 @@ Knowledgebase, Memory, Self-recursion 매시간, 외부 머신 분산)를 AUTOSS
 | Campaigns | `queue.py` campaigns 테이블 | 구축 |
 | 단일 Task queue | `queue.py` tasks 테이블 (SQLite) | 구축 |
 | dispatcher 2분 주기 | `dispatcher.py --loop 120` | 구축, 상시 루프는 PC/VM 데몬 필요 |
-| Workers | Pally MCP, Instinct 이메일, Muse, Antigravity, Vooy 비동기, **Pickle API 브리지** | Pally·Instinct·Pickle 검증, Cue·Poke 대기 |
+| Workers | Pally MCP, Instinct 이메일, Muse, Antigravity, Vooy 비동기, **Pickle API 브리지**(선택) | Pally·Instinct 검증, Poke 시험 발송 확인, Cue 대기 |
 | Watchers 스크립트 | `watchers.py` (PC 버스, 큐 정체, 마감, 게이트 대기) | 구축 |
 | Knowledgebase | `knowledgebase/` + Notion 작업 DB + GitHub Markdown | 구조 구축, Notion 반영 승인 대기 |
 | Memory | `memory/` lessons + 공유 기억(Drive/Notion/GitHub) | 구축 |
-| Self-recursion 매시간 | `self_recursion.py` + 매시간 스케줄 | 구축, 스케줄 등록 |
+| Self-recursion 매시간 | `self_recursion.py` + 매시간 스케줄 (일일 성과·병목 리포트 `memory/daily-*.md`·`.json`) | 구축, 스케줄 등록 |
 | 외부 머신 분산 | Muse VM(제어면) + 집 PC(실행기) + 에이전트 서비스 | 운영 중 |
 
-## Pickle 채널 — `pickle_bridge.mjs` (openpickle 프로토콜)
+## 매일 이어지는 공모전·대회 파이프라인
 
-Pickle은 게이트 담당이자 실제 대화 상대다. 예전에는 GUI 어댑터가 없어
-`gate:manual`로 손으로만 전달했는데, 이제 `junhoyeo/openpickle`이 문서화한
+에이전트는 **쉬지 않고 매일** 공모전·대회를 발굴하고 작품·서류를 만들어 둔다. 사람이 매번
+"다음 거"를 정해 주지 않아도 큐에 공모전 과제가 비지 않게 하는 것이 목적이다.
+
+1. **발굴·제작** (`discover`·`produce`·`code`, 무제한 에이전트) — 매일 후보를 스코어링하고
+   다음 마감에 맞춰 제출 패키지를 만든다. **영상 공모전은 제외**(사용자 지시 2026-11-28).
+2. **완성본 인계** — 다 만든 패키지(제출서류·안내·체크리스트)는 Pickle에게 `review` 과제로
+   넘긴다. Pickle 채널은 아래 둘 중 검증된 경로를 쓴다:
+   - `[TO:Pickle]` 제목의 Gmail 발송(5분 감시로 확인되는 주력 경로),
+   - `agent-hub` 저장소 커밋(산출물·요약을 `contests/`에 두고 커밋 메시지로 알림).
+3. **Pickle 검수** — Pickle이 빠진 항목·형식·마감을 확인한다.
+4. **최종 제출 = 게이트** — 실제 제출은 `submit` 종류의 `blocked_gate` 과제다. 사람 승인 없이는
+   디스패처가 절대 집지 않는다. 승인 뒤 Pickle이 **팀 제출 담당자(외부 제출 파트너)의 피클**에게
+   건네 그쪽에서 제출을 마무리한다.
+
+`self_recursion.py`는 이 흐름이 멈췄는지(열린 공모전 과제 0건 **그리고** 최근 24시간 완료 0건)를
+매시간 확인하고, 멈췄으면 `discover` 과제를 한 건 다시 심는다(`add_task_once`로 중복 방지).
+파이프라인 재촉은 내부 과제일 뿐이며, 4번 제출 게이트는 그대로다.
+
+## 자가개선 산출물 — `memory/daily-YYYY-MM-DD.md` / `.json`
+
+매시간 `self_recursion.py`가 하루 한 파일에 점검 구간을 덧붙인다(`AUTOSS_MEMORY_DIR`로 위치 변경 가능).
+
+- 완료·실패·대기·진행·게이트 대기 건수와 **목표 달성률**(완료 / 완료+실패+대기+진행+게이트 대기)
+- 에이전트별 할당·완료·실패·대기·게이트 건수, 완료율, 평균 처리 시간, 최장 미처리
+- 병목: 발송 불가 채널에 쌓인 대기(건수·최장 대기), 열린 과제가 없는 유휴 에이전트,
+  1시간 넘게 `running`인 정체 실행, 게이트 적체(종류·최장)
+- 재배치 제안: 막힌 채널의 과제를 옮길 후보 목록과 함께 **게이트 과제**로 올린다
+  (`final_decision` → `blocked_gate`). 같은 제안은 열려 있는 동안 다시 만들지 않는다.
+- 공모전 파이프라인 상태(열린 건수·최근 24시간 완료·재촉 여부)
+
+JSON은 `{date, updated_at, latest, runs[]}`(최근 96회)로 기계 판독용 요약을 남긴다.
+
+## Pickle 채널 — `pickle_bridge.mjs` (openpickle 프로토콜, 선택 채널)
+
+Pickle은 게이트 담당이자 실제 대화 상대다. 기본 경로는 위의 `[TO:Pickle]` Gmail과
+`agent-hub` 커밋이고, 이 브리지는 **세션을 확보했을 때 쓰는 실시간 채널**이다. 예전에는
+GUI 어댑터가 없어 `gate:manual`로 손으로만 전달했는데, 이제 `junhoyeo/openpickle`이 문서화한
 iOS 앱 API와 같은 경로로 **직접 송수신**한다.
 
 - 엔드포인트: `POST /api/login-sessions/phone-code` → `POST /api/login-sessions`
@@ -56,6 +91,25 @@ node autoss/harness/pickle_bridge.mjs listen
 세션 파일은 기기마다 따로 만든다(기기별 로그인 세션). 다른 기기로 옮기려면 그 기기에서
 `login`을 한 번 더 하면 되고, 앱 로그인은 그대로 유지된다.
 
+### 403 진단 (2026-12-14 추가)
+
+`POST /api/login-sessions/phone-code` 등이 **403**이면 응답 본문을 파싱해 원인을 나눈다.
+
+- **HTML 차단 페이지**(CloudFront/WAF) → `kind: "html_block"`. 서버 앞단이 API 요청 자체를
+  막은 것이다. 확인 순서: (1) 그 기기가 한국 IP인지(해외 VM·VPN·프록시면 차단), (2) 앱과 같은
+  헤더로 가는지, (3) 한국 IP PC에서 `login`을 성공시킨 뒤 그 세션 파일을 쓰는 방법.
+  login 단계에서 막히면 **번호·SMS 문제가 아니라 네트워크 앞단 문제**이므로 SMS를 기다리지 않는다.
+- **JSON `detail`**(서버가 읽고 거절) → `kind: "json_detail"`. 세션·가입 상태·요청 본문을 확인한다.
+- 세션 파일은 토큰 로테이션 때문에 **두 기기에서 동시에 쓰면 서로를 죽인다**. 옮겨 쓸 때는 한 기기에서만.
+
+`--json` 출력에는 `status`·`kind`·`detail`·`hint`가 함께 나오고, 사람용 실행에서는 `힌트:` 줄로
+안내가 붙는다. `status`의 `sync` 실패도 같은 진단(`failure_kind`·`http_status`·`hint`)을 남긴다.
+
+### 현재 상태 (2026-12-14)
+
+- Muse VM에서 403(HTML 차단), 집 PC에서도 SMS 미수신 → **세션 미발급**. 브리지는 선택 채널로 둔다.
+- 그동안 Pickle 전달은 `[TO:Pickle]` Gmail(5분 감시)과 `agent-hub` 커밋으로 한다.
+
 ### 디스패처 연동
 
 - `queue.CHANNELS["pickle"] = "bridge:proven"`이고, `channel_ready("pickle")`은
@@ -81,7 +135,9 @@ node autoss/harness/pickle_bridge.mjs listen
 - 무제한 에이전트(Instinct·Pally·Poke·Vooy)가 발산, 유한 에이전트
   (Cue·Muse·Pickle)는 수렴·판정·게이트에만 투입.
 - Self-recursion의 규칙 변경 제안도 게이트 작업으로 생성된다.
-  하네스가 자기 규칙을 스스로 바꾸지 않는다.
+  하네스가 자기 규칙을 스스로 바꾸지 않는다. 대기 채널 재배치 제안도 게이트다.
+- 공모전은 발굴·제작·Pickle 검수까지 자동으로 이어지고, **대외 최종 제출만 게이트**다.
+  영상 공모전은 다루지 않는다(사용자 지시).
 - 브리지는 토큰을 출력·로그·커밋하지 않는다. 세션 파일은 0600, `.autoss_state/`는 gitignore.
 
 ## 실행
@@ -99,8 +155,9 @@ python3 -m pytest tests/    # 하네스 + Pickle 브리지 테스트
 ## 남은 병목
 
 1. Cue webhook 시험 POST 404 — 답 대기, 이메일 대안 요청됨.
-2. Poke 시험 메일 답 대기.
-3. Pickle 브리지는 구축·테스트 완료. 남은 것은 **현수가 기기에서 `login`을 한 번 실행하는 것**
-   (SMS 코드는 본인만 받는다) — 그 전까지 Pickle 과제는 `queued`로 대기한다.
+2. Poke는 시험 메시지 1건 성공(2026-12-14 확인)이지만, 디스패처에 Poke 발송 경로가 아직 없어
+   `queue.CHANNELS`는 `email:waiting`으로 둔다(경로를 연결한 뒤 proven으로 올린다 — 가짜 완료 금지).
+3. Pickle 브리지는 403/SMS 미수신으로 세션 미발급. `[TO:Pickle]` Gmail·`agent-hub` 커밋이 주력이고,
+   세션이 생기면 `login` 한 번으로 켜진다(403 진단 내장).
 4. Notion 역할 기록 승인 대기.
 5. dispatcher 2분 상시 루프를 PC 예약 작업으로 올리는 것(큐 DB 공유 필요).
